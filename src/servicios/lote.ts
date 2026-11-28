@@ -10,6 +10,8 @@ import { consultarSri, interpretarSri, normalizarPlaca, placaValida, resumenDePl
 import { servidorConsultas, usaServidorPropio } from './servidorPropio'
 import { pedirAmt } from '../placas/consulta'
 import { investigacionAmt, unirInvestigaciones } from '../placas/informe'
+import { cambiosParaVehiculo } from '../dominio/sincronia'
+import { unidadesCatalogo } from './sincronizar'
 
 type Pedir = (url: string, init?: RequestInit) => Promise<Response>
 
@@ -47,6 +49,10 @@ export async function publicacionDePlaca(placa: string, perfil: Perfil, ajustes:
     // Igual que la consulta individual: con clave de Google AI Studio, Gemini completa lo que falte (marcado «verificar»)
     const google = ajustes.claveGemini && f.vehiculo.modelo ? await investigarGoogle(f.vehiculo, ajustes.claveGemini).catch(() => null) : null
     if (google) f = fusionar(f.vehiculo, f.origenes, google, 'google')
+    // Si la placa ya está en el catálogo, trae su precio y lo que el vendedor completó o corrigió allí
+    const unidad = unidadesCatalogo.get(placa)
+    const delCatalogo = unidad && cambiosParaVehiculo(f.vehiculo, f.origenes, unidad, true)
+    if (delCatalogo) f = { ...f, vehiculo: { ...f.vehiculo, ...delCatalogo.v }, origenes: { ...f.origenes, ...delCatalogo.o } }
     const ctx = { v: f.vehiculo, perfil, beneficios: ajustes.beneficios, ubicacion: ajustes.ubicacion }
     const fecha = new Date().toISOString()
     const seleccion = { tituloId: titulos(ctx)[0]?.id ?? '', descId: descripciones(ctx)[0]?.id ?? '', retoques: {} }

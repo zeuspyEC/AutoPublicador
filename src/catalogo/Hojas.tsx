@@ -88,7 +88,7 @@ function TablaIndice({ unidades, indice }: { unidades: Unidad[]; indice: number[
               <td>{f.marca || f.modelo ? <><strong>{f.marca}</strong> {f.modelo}</> : <>Placa <strong>{u.placa}</strong></>}</td>
               <td>{f.anio}</td>
               <td>{cc}</td>
-              <td className="num"><strong>{precio(u.precio)}</strong></td>
+              <td className="num">{(u.precioAnterior ?? 0) > u.precio && <s>{precio(u.precioAnterior!)}</s>}<strong>{precio(u.precio)}</strong></td>
             </tr>
           )
         })}
@@ -150,6 +150,7 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
             {verificada && <p className="h-verificado">{Icono.escudo}Verificado en {listaFuentes(fuentes, true)}</p>}
             <div className="h-precio">
               <small>Precio {u.negociable ? '· negociable' : '· fijo'}</small>
+              {(u.precioAnterior ?? 0) > u.precio && <p className="h-antes">Antes <s>{precio(u.precioAnterior!)}</s><b>Nuevo precio</b></p>}
               <strong>{precio(u.precio)}</strong>
               <span>{!c.consultado ? '' : c.pendientes <= 0 ? 'Sin valores pendientes en el SRI' : u.deudas === 'incluidas' ? 'Incluye los valores pendientes del SRI'
                 : <>Con valores del SRI al día: <b>{dinero(c.totalAlDia)}</b></>}</span>

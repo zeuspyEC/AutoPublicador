@@ -47,6 +47,12 @@ export function vigentes(v: Vehiculo): { nombre: string; linea: string; menciona
 /** Líneas de las etiquetas vigentes que el texto todavía no menciona. */
 export const faltanEn = (v: Vehiculo, texto: string) => vigentes(v).filter((e) => !e.menciona.test(texto) && !e.menciona.test(plano(texto))).map((e) => e.linea)
 
+/** «llantas nuevas, aros;sensores + alarma» → ['Llantas nuevas', 'Aros', 'Sensores', 'Alarma']: cada característica por separado. */
+export function partirLista(s: string): string[] {
+  return s.split(/\s*[,;\n+]\s*/).map((x) => x.trim().replace(/\s+/g, ' ').replace(/[.]+$/, ''))
+    .filter(Boolean).map((x) => x.charAt(0).toLocaleUpperCase('es') + x.slice(1))
+}
+
 /** Por qué no se puede crear una etiqueta propia ('' = se puede). */
 export function motivoInvalida(texto: string, existentes: string[]): string {
   const t = texto.trim()

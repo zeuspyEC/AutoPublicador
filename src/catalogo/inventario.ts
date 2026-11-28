@@ -29,6 +29,33 @@ export interface Unidad {
   negociable: boolean
   estado: EstadoUnidad
   actualizado?: string
+  precioAnterior?: number // si el precio bajó: se muestra «Antes $X» en el PDF, WhatsApp y AutoPublicador
+  manual?: Partial<Record<CampoManual, string>> // correcciones del vendedor cuando las fuentes no traen el dato o lo traen mal
+}
+
+/** Datos de la ficha que el vendedor puede completar o corregir a mano (mandan sobre las fuentes oficiales). */
+export type CampoManual = 'marca' | 'modelo' | 'anio' | 'cilindraje' | 'carroceria' | 'puertas' | 'traccion' | 'pais'
+export const CAMPOS_MANUALES: { campo: CampoManual; nombre: string; ayuda: string; numerico?: boolean }[] = [
+  { campo: 'marca', nombre: 'Marca', ayuda: 'Chevrolet' },
+  { campo: 'modelo', nombre: 'Modelo', ayuda: 'Aveo Family' },
+  { campo: 'anio', nombre: 'Año', ayuda: '2012', numerico: true },
+  { campo: 'cilindraje', nombre: 'Cilindraje', ayuda: '1.6 o 150 cc' },
+  { campo: 'carroceria', nombre: 'Carrocería', ayuda: 'Sedán, SUV…' },
+  { campo: 'puertas', nombre: 'Puertas', ayuda: '4', numerico: true },
+  { campo: 'traccion', nombre: 'Tracción', ayuda: '4x2, 4x4…' },
+  { campo: 'pais', nombre: 'País de origen', ayuda: 'Ecuador, Japón…' },
+]
+
+/** «1,6» → «1.6 L»; «1600» → «1.6 L»; «150cc» → «150 cc». Vacío si no parece un cilindraje. */
+export function formatoCilindraje(s: string): string {
+  const t = s.trim().toLowerCase().replace(',', '.').replace(/\s+/g, '')
+  if (!t) return ''
+  const cc = t.match(/^(\d{2,4})c\.?c\.?$/)
+  if (cc) return `${cc[1]} cc`
+  const n = +t.replace(/(l|lts?|litros?)$/, '')
+  if (!(n > 0)) return s.trim()
+  if (n >= 600) return `${(Math.round(n / 100) / 10).toFixed(1)} L` // 1600 → 1.6 L
+  return `${n % 1 ? n : n.toFixed(1)} L`
 }
 
 export const UNIDAD_VACIA: Omit<Unidad, 'placa' | 'precio' | 'agregado'> = {
@@ -112,9 +139,22 @@ export function completarConHistorial(u: Unidad, pubs: Publicacion[]): Unidad {
   const p = pubs.find((x) => normalizarPlaca(x.placa ?? '') === u.placa)
   if (!p) return u
   const v = p.vehiculo
+  // Los datos de la ficha que el vendedor escribió o corrigió en AutoPublicador completan lo que las fuentes no trajeron
+  // (lo investigado en Wikipedia o Google no: puede ser de otra versión del modelo)
+  const o = oficialesDe(u)
+  const manual = { ...u.manual }
+  for (const [c, k] of MAPA_MANUAL) {
+    const origen = p.origenes?.[k]
+    if (!manual[c]?.trim() && !o[c] && v[k] && origen !== 'wikipedia' && origen !== 'google') manual[c] = String(v[k])
+  }
   return { ...u, version: u.version || v.version, kilometraje: u.kilometraje || v.kilometraje, color: u.color || v.color,
-    transmision: u.transmision || v.transmision, combustible: u.combustible || v.combustible }
+    transmision: u.transmision || v.transmision, combustible: u.combustible || v.combustible, manual }
 }
+
+/** Dato corregible del catálogo ↔ campo del vehículo en AutoPublicador. */
+export const MAPA_MANUAL: [CampoManual, 'marca' | 'modelo' | 'anio' | 'motor' | 'carroceria' | 'puertas' | 'traccion' | 'procedencia'][] = [
+  ['marca', 'marca'], ['modelo', 'modelo'], ['anio', 'anio'], ['cilindraje', 'motor'], ['carroceria', 'carroceria'], ['puertas', 'puertas'], ['traccion', 'traccion'], ['pais', 'procedencia'],
+]
 
 const sinTildes = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
@@ -125,33 +165,71 @@ export interface Ficha {
   datos: [string, string][] // ficha técnica en orden, solo lo que hay
 }
 
-/** Ficha técnica: SRI primero (más completo), ATM como respaldo; lo del vendedor completa lo que no tiene ninguna fuente. */
-export function fichaDe(u: Unidad): Ficha {
+/** Lo que dicen las fuentes oficiales de los datos corregibles (se muestra como sugerencia junto a cada campo). */
+export function oficialesDe(u: Unidad): Record<CampoManual, string> {
   const r = u.consulta
   const b = r?.sri.encontrada ? r.sri.base ?? {} : {}
   const t = r?.atm.encontrada ? r.atm : undefined
   const marcaCruda = String(b.descripcionMarca ?? t?.marca ?? '').trim()
-  const marca = ALIAS_MARCA[marcaCruda.toLowerCase()] ?? titulo(marcaCruda)
-  const modelo = titulo(b.descripcionModelo ?? t?.modelo ?? '')
-  const anio = String(b.anioAuto ?? t?.anio ?? '').match(/\d{4}/)?.[0] ?? ''
   const h = r ? interpretacion(r)?.hallazgos ?? [] : []
   const de = (campo: string) => { const x = h.find((y) => y.campo === campo); return x ? x.opciones?.[0] ?? x.valor : '' }
   const motor = de('motor')
-  const cilindraje = !motor ? '' : /cc/i.test(motor) ? motor : `${motor} L`
+  const q = u.amt?.encontrada ? u.amt.vehiculo : undefined
+  return {
+    marca: ALIAS_MARCA[marcaCruda.toLowerCase()] ?? titulo(marcaCruda),
+    modelo: titulo(b.descripcionModelo ?? t?.modelo ?? ''),
+    anio: String(b.anioAuto ?? t?.anio ?? '').match(/\d{4}/)?.[0] ?? '',
+    cilindraje: !motor ? '' : /cc/i.test(motor) ? motor : `${motor} L`,
+    carroceria: de('carroceria') || tipoAmt(q?.tipo, q?.subtipo).clase,
+    puertas: de('puertas'),
+    traccion: de('traccion'),
+    pais: titulo(b.descripcionPais),
+  }
+}
+
+/** Valor final de un dato corregible: lo escrito por el vendedor manda; si no escribió nada, el de las fuentes. */
+export function valorFicha(u: Unidad, campo: CampoManual, oficiales = oficialesDe(u)): string {
+  const m = u.manual?.[campo]?.trim()
+  if (!m) return oficiales[campo]
+  if (campo === 'cilindraje') return formatoCilindraje(m)
+  if (campo === 'anio') return m.match(/\d{4}/)?.[0] ?? ''
+  return campo === 'marca' || campo === 'modelo' ? m : m.charAt(0).toLocaleUpperCase('es') + m.slice(1)
+}
+
+/** Datos importantes que no tiene ninguna fuente ni escribió el vendedor (para pedirlos en el editor). */
+export function faltantesDe(u: Unidad): string[] {
+  const o = oficialesDe(u)
+  const falta: string[] = []
+  for (const c of CAMPOS_MANUALES.filter((x) => ['marca', 'modelo', 'anio', 'cilindraje', 'carroceria'].includes(x.campo))) if (!valorFicha(u, c.campo, o)) falta.push(c.nombre.toLowerCase())
+  if (!u.kilometraje && !kilometraje(u.amt).ultima) falta.push('kilometraje')
+  if (!u.transmision) falta.push('transmisión')
+  if (!u.combustible) falta.push('combustible')
+  if (!u.color) falta.push('color')
+  return falta
+}
+
+/** Ficha técnica: lo corregido por el vendedor, luego el SRI (más completo) y la ATM/AMT como respaldo. */
+export function fichaDe(u: Unidad): Ficha {
+  const r = u.consulta
+  const b = r?.sri.encontrada ? r.sri.base ?? {} : {}
+  const o = oficialesDe(u)
+  const val = (c: CampoManual) => valorFicha(u, c, o)
+  const h = r ? interpretacion(r)?.hallazgos ?? [] : []
+  const de = (campo: string) => { const x = h.find((y) => y.campo === campo); return x ? x.opciones?.[0] ?? x.valor : '' }
+  const marca = val('marca'), modelo = val('modelo'), anio = val('anio')
   const km = u.kilometraje.replace(/\D/g, '')
   const odometro = kilometraje(u.amt).ultima // el de la última revisión técnica, si el vendedor no escribió otro
   const pagado = String(b.ultimoAnioPagado ?? '').match(/\d{4}/)?.[0] ?? ''
-  const q = u.amt?.encontrada ? u.amt.vehiculo : undefined
   const rev = ultimaRevision(u)
   const rt = resumenRtv(u.amt)
   const uso = kilometraje(u.amt).porAnio
   const datos: [string, string][] = [
-    ['Marca', marca], ['Modelo', modelo], ['Versión', u.version], ['Año', anio], ['Cilindraje', cilindraje],
+    ['Marca', marca], ['Modelo', modelo], ['Versión', u.version], ['Año', anio], ['Cilindraje', val('cilindraje')],
     ['Kilometraje', km ? kmTexto(+km) : odometro ? `${kmTexto(odometro.km)} (RTV ${odometro.fecha.slice(5, 7)}/${odometro.fecha.slice(0, 4)})` : ''],
     ['Transmisión', u.transmision || de('transmision')], ['Combustible', u.combustible], ['Color', u.color || de('color')], ['Matrícula pagada hasta', pagado],
     ['Revisión técnica', rev ? `${estadoRtv(rev.estado)} · ${fecha(rev.fecha)}` : ''], ['RTV vigente hasta', rt?.vigenteHasta ? fecha(rt.vigenteHasta) : ''],
-    ['Uso promedio', uso ? `${kmTexto(uso)} por año` : ''], ['Carrocería', de('carroceria') || tipoAmt(q?.tipo, q?.subtipo).clase], ['Puertas', de('puertas')],
-    ['País de origen', titulo(b.descripcionPais)], ['Placa', u.placa],
+    ['Uso promedio', uso ? `${kmTexto(uso)} por año` : ''], ['Carrocería', val('carroceria')], ['Puertas', val('puertas')], ['Tracción', val('traccion')],
+    ['País de origen', val('pais')], ['Placa', u.placa],
   ]
   return { marca, modelo, anio, datos: datos.filter(([, v]) => v) }
 }
@@ -237,7 +315,8 @@ export function textoWhatsApp(lista: Unidad[], contacto: { telefono: string; ubi
     const c = cuentasDe(u)
     const extra = !c.consultado ? '' : c.pendientes <= 0 ? ' · sin valores pendientes'
       : u.deudas === 'incluidas' ? ' (incluye los valores pendientes)' : ` + ${dinero(c.pendientes)} de valores pendientes en el SRI`
-    l.push(`${i + 1}. ${nombreCorto(u)} — *${precio(u.precio)}*${extra}`)
+    const antes = (u.precioAnterior ?? 0) > u.precio ? ` (antes ~${precio(u.precioAnterior!)}~)` : ''
+    l.push(`${i + 1}. ${nombreCorto(u)} — *${precio(u.precio)}*${antes}${extra}`)
   })
   const fuentes = [...new Set(lista.flatMap(fuentesDe))].sort((a, b) => ['SRI', 'ATM', 'AMT'].indexOf(a) - ['SRI', 'ATM', 'AMT'].indexOf(b))
   if (fuentes.length) l.push('', `Datos verificados en ${listaFuentes(fuentes, true)}.`)

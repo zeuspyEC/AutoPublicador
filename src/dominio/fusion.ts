@@ -38,8 +38,8 @@ export function fusionar(v: Vehiculo, origenes: Origenes, r: Investigacion, orig
     if (!actual) {
       ;(nv as unknown as Record<string, unknown>)[h.campo] = valor
       no[h.campo] = origen
-    } else if (oficial && CAMPOS_OFICIALES.includes(h.campo) && comparable(actual) !== comparable(valor) && no[h.campo] !== 'manual') {
-      // El SRI manda sobre el texto (pero no sobre lo que el vendedor corrigió a mano)
+    } else if (oficial && CAMPOS_OFICIALES.includes(h.campo) && comparable(actual) !== comparable(valor) && no[h.campo] !== 'manual' && no[h.campo] !== 'catalogo') {
+      // El SRI manda sobre el texto (pero no sobre lo que el vendedor corrigió a mano, aquí o en el catálogo)
       diferencias.push({ campo: h.campo, anterior: actual, oficial: valor })
       ;(nv as unknown as Record<string, unknown>)[h.campo] = valor
       no[h.campo] = origen

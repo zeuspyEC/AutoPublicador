@@ -9,9 +9,12 @@ import { aplicarApariencia } from '../servicios/tema'
 import { pedirAmt, pedirConsulta } from '../placas/consulta'
 import { dinero } from '../placas/informe'
 import {
-  alertasDe, completarConHistorial, cuentasDe, desdeHistorial, fechaLarga, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes, nombreCorto, ordenar,
-  paginasIndice, precio, precioDeTexto, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, type Filtro, type Orden, type Unidad,
+  alertasDe, CAMPOS_MANUALES, completarConHistorial, cuentasDe, desdeHistorial, faltantesDe, fechaLarga, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes,
+  nombreCorto, oficialesDe, ordenar, paginasIndice, precio, precioDeTexto, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
+  type Orden, type Unidad,
 } from './inventario'
+import { camposCambiados, precioAnteriorTras } from '../dominio/sincronia'
+import { unidadAlHistorial } from '../servicios/sincronizar'
 import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
 import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion } from './marca'
 import { entregarPdf, generarPdf, HOJA, puedeEntregar } from './pdf'
@@ -73,6 +76,8 @@ export function Catalogo() {
     guardar(nueva, inmediato)
     // Estado de venta compartido con el historial de AutoPublicador (misma placa)
     if (cambios.estado) for (const p of almacen.historial().filter((x) => x.placa === placa)) almacen.cambiarEstado(p.id, cambios.estado)
+    // Precio, precio anterior, datos y correcciones de la ficha: también en las publicaciones de esa placa, al instante
+    if (unidadAlHistorial(nueva, camposCambiados(u, nueva))) setHistorial(almacen.historial())
   }, [guardar])
 
   // Cambios hechos en AutoPublicador (otra pestaña o la app): perfil, ajustes, historial y servidor, al instante
@@ -246,7 +251,14 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
 
   async function agregar() {
     const ahora = new Date().toISOString()
-    const nuevas = filas.map((f) => { const ya = lista.find((u) => u.placa === f.placa); return ya ? { ...ya, precio: f.precio } : { ...UNIDAD_VACIA, placa: f.placa, precio: f.precio, agregado: ahora } })
+    // Placa que ya estaba con otro precio: si bajó, el anterior queda como «Antes» (en el PDF, WhatsApp y AutoPublicador)
+    const nuevas = filas.map((f) => {
+      const ya = lista.find((u) => u.placa === f.placa)
+      if (!ya) return { ...UNIDAD_VACIA, placa: f.placa, precio: f.precio, agregado: ahora }
+      const n = { ...ya, precio: f.precio, precioAnterior: precioAnteriorTras(f.precio, ya.precio, ya.precioAnterior) || undefined }
+      unidadAlHistorial(n, camposCambiados(ya, n))
+      return n
+    })
     const { total, fallas } = await procesar(nuevas)
     setTexto('')
     setAviso(fallas ? `${total - fallas} de ${total} placas consultadas. Las que fallaron se pueden reintentar en la lista.` : `${total} ${total === 1 ? 'vehículo agregado' : 'vehículos agregados'} con sus datos oficiales.`)
@@ -329,6 +341,7 @@ function ItemInventario({ u, fotos, elegido, abierta, alElegir, alAbrir, cambiar
 }) {
   const c = cuentasDe(u)
   const alertas = alertasDe(u)
+  const faltan = faltantesDe(u)
   const [reintentando, setReintentando] = useState(false)
   const reintentar = async () => {
     setReintentando(true)
@@ -342,16 +355,20 @@ function ItemInventario({ u, fotos, elegido, abierta, alElegir, alAbrir, cambiar
         <button type="button" className="item-resumen" onClick={alAbrir} aria-expanded={abierta}>
           <span className={`item-miniatura${fotos[0] ? '' : ' vacia'}`}>{fotos[0] ? <img src={fotos[0].url} crossOrigin="anonymous" alt="" loading="lazy" /> : '📷'}</span>
           <span className="item-texto">
-            <span className="item-nombre">{u.consulta ? nombreCorto(u) : u.error ? 'No se pudo consultar' : 'Consultando…'}</span>
+            <span className="item-nombre">{u.consulta || u.manual?.marca || u.manual?.modelo ? nombreCorto(u) : u.error ? 'No se pudo consultar' : 'Consultando…'}</span>
             <span className="item-etiquetas">
               <span className="chapa">{u.placa}</span>
               {c.consultado && <span className={`item-deuda${c.pendientes > 0 ? ' con' : ''}`}>{c.pendientes > 0 ? `${u.deudas === 'incluidas' ? 'Incluye' : '+'} ${dinero(c.pendientes)}` : 'Sin deudas'}</span>}
               {fotos.length > 0 && <span className="item-chip">{fotos.length} 📷</span>}
               {u.estado !== 'disponible' && <span className={`item-estado ${u.estado}`}>{u.estado === 'vendido' ? 'Vendido' : 'Reservado'}</span>}
               {alertas.length > 0 && <span className="item-alerta" title={alertas.join('\n')}>⚠ {alertas.length}</span>}
+              {(u.consulta || u.error) && faltan.length > 0 && <span className="item-falta" title={`Falta: ${faltan.join(', ')}`}>Faltan {faltan.length} {faltan.length === 1 ? 'dato' : 'datos'}</span>}
             </span>
           </span>
-          <span className="item-precio">{precio(u.precio)}</span>
+          <span className="item-precio">
+            {(u.precioAnterior ?? 0) > u.precio && <s className="item-antes">{precio(u.precioAnterior!)}</s>}
+            {precio(u.precio)}
+          </span>
         </button>
       </div>
       {u.error && <p className="aviso error item-aviso">{u.error} <button type="button" className="boton secundario" disabled={reintentando} onClick={() => void reintentar()}>{reintentando ? 'Consultando…' : 'Reintentar'}</button></p>}
@@ -367,18 +384,39 @@ function ItemInventario({ u, fotos, elegido, abierta, alElegir, alAbrir, cambiar
 function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, children }: {
   u: Unidad; cambiar: (c: Partial<Unidad>, inmediato?: boolean) => void; quitar: () => void; reintentar: () => Promise<void>; reintentando: boolean; alertas: string[]; children: ReactNode
 }) {
-  const [precioTxt, setPrecioTxt] = useState(String(u.precio))
+  // Mientras se escribe, el campo muestra lo escrito; si no, el precio vigente (que puede cambiar desde AutoPublicador u otro teléfono)
+  const [precioTxt, setPrecioTxt] = useState<string | null>(null)
+  const precioBase = useRef(u.precio)
   const fuentes = fuentesDe(u)
+  const oficiales = oficialesDe(u)
+  const faltan = faltantesDe(u)
   const entrada = (campo: 'version' | 'kilometraje' | 'color', etiqueta: string, ayuda = '') => (
-    <label className="campo"><span>{etiqueta}</span><input className="entrada" value={u[campo]} placeholder={ayuda} inputMode={campo === 'kilometraje' ? 'numeric' : undefined} onChange={(e) => cambiar({ [campo]: e.target.value })} /></label>
+    <label className={`campo${faltan.includes(etiqueta.toLowerCase()) ? ' faltante' : ''}`}><span>{etiqueta}</span><input className="entrada" value={u[campo]} placeholder={ayuda} inputMode={campo === 'kilometraje' ? 'numeric' : undefined}
+      onChange={(e) => cambiar({ [campo]: campo === 'kilometraje' ? e.target.value.replace(/\D/g, '') : e.target.value })} /></label>
   )
+  const corregir = (campo: CampoManual, valor: string) => {
+    const manual = { ...u.manual }
+    if (valor.trim()) manual[campo] = valor; else delete manual[campo]
+    cambiar({ manual })
+  }
   return (
     <div className="editor-unidad">
       {alertas.length > 0 && <div className="aviso alertas-unidad"><strong>Solo para ti (no sale en el PDF):</strong><ul>{alertas.map((a) => <li key={a}>{a}</li>)}</ul></div>}
+      {faltan.length > 0 && <p className="aviso faltan-unidad">Las fuentes oficiales no trajeron: <strong>{faltan.join(', ')}</strong>. Complétalos abajo y saldrán en el PDF y en AutoPublicador.</p>}
       {children}
       <div className="campos-unidad">
         <label className="campo"><span>Precio</span>
-          <input className="entrada" inputMode="decimal" value={precioTxt} onChange={(e) => { setPrecioTxt(e.target.value); const n = precioDeTexto(e.target.value); if (n > 0) cambiar({ precio: n }) }} />
+          <input className="entrada" inputMode="decimal" aria-label="Precio" value={precioTxt ?? String(u.precio)}
+            onFocus={() => { precioBase.current = u.precio; setPrecioTxt(String(u.precio)) }} onBlur={() => setPrecioTxt(null)}
+            onChange={(e) => {
+              setPrecioTxt(e.target.value)
+              const n = precioDeTexto(e.target.value)
+              if (n > 0) cambiar({ precio: n, precioAnterior: precioAnteriorTras(n, precioBase.current, u.precioAnterior) || undefined })
+            }} />
+        </label>
+        <label className="campo"><span>Precio anterior</span>
+          <input className="entrada" inputMode="decimal" aria-label="Precio anterior" value={u.precioAnterior ? String(u.precioAnterior) : ''} placeholder="Solo si bajó"
+            onChange={(e) => { const n = precioDeTexto(e.target.value); cambiar({ precioAnterior: n > 0 ? n : undefined }) }} />
         </label>
         {entrada('kilometraje', 'Kilometraje', u.amt?.encontrada ? 'Se usa el de la RTV' : '150000')}
         {entrada('color', 'Color')}
@@ -399,6 +437,25 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
           </select>
         </label>
       </div>
+      {(u.precioAnterior ?? 0) > u.precio && <p className="aviso ok">🔻 Bajó de precio: antes {precio(u.precioAnterior!)}, ahora {precio(u.precio)}. Sale así en el PDF, en WhatsApp y en las publicaciones de esta placa.</p>}
+      <fieldset className="campo ficha-unidad">
+        <legend>Ficha técnica: completa o corrige lo que las fuentes no trajeron bien</legend>
+        <div className="campos-unidad">
+          {CAMPOS_MANUALES.map((x) => {
+            const valor = valorFicha(u, x.campo, oficiales)
+            const corregido = !!u.manual?.[x.campo]?.trim()
+            return (
+              <label key={x.campo} className={`campo${!valor ? ' faltante' : ''}`}>
+                <span>{x.nombre} {corregido ? <em className="origen manual">tuyo</em> : oficiales[x.campo] ? <em className="origen sri">oficial</em> : <em className="origen falta">falta</em>}</span>
+                <input className="entrada" value={u.manual?.[x.campo] ?? ''} inputMode={x.numerico ? 'numeric' : undefined} aria-label={`Corregir ${x.nombre.toLowerCase()}`}
+                  placeholder={oficiales[x.campo] || x.ayuda} onChange={(e) => corregir(x.campo, x.numerico ? e.target.value.replace(/\D/g, '') : e.target.value)} />
+                {corregido && x.campo === 'cilindraje' && <small className="ayuda">En el PDF: {valor || '—'}</small>}
+              </label>
+            )
+          })}
+        </div>
+        <p className="ayuda">Lo que escribas aquí manda sobre las fuentes oficiales; bórralo para volver al dato oficial.</p>
+      </fieldset>
       <fieldset className="campo opciones-unidad">
         <legend>Valores pendientes en el SRI</legend>
         <label className="opcion-cat"><input type="radio" checked={u.deudas === 'aparte'} onChange={() => cambiar({ deudas: 'aparte' }, true)} /> Los paga el comprador aparte</label>

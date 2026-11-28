@@ -1,4 +1,5 @@
-import { LIMITE_TITULO, textoVigente, type Variante } from '../dominio/plantillas'
+import { useState } from 'react'
+import { GRUPOS_TITULO, LIMITE_TITULO, textoVigente, type Variante } from '../dominio/plantillas'
 import { tieneNumeroLimpio } from '../dominio/telefono'
 import type { Seleccion } from '../dominio/retoques'
 import type { Vehiculo } from '../dominio/tipos'
@@ -26,6 +27,12 @@ export function Resultados({ v, titulos, descripciones, seleccion, cambiar, guar
   const textoDe = (tipo: 't' | 'd', x?: Variante) => textoVigente(v, tipo, x, seleccion)
   /** Título y descripción juntos: para enviarlos a otro vendedor o guardarlos en un chat. */
   const completo = [textoDe('t', t), d ? textoDe('d', d) : ''].filter(Boolean).join('\n\n')
+  // Tipo de título que se está viendo (se recuerda en este teléfono)
+  const [grupo, setGrupoEstado] = useState(() => { try { return localStorage.getItem('ap.grupoTitulo') ?? '' } catch { return '' } })
+  const setGrupo = (g: string) => { setGrupoEstado(g); try { localStorage.setItem('ap.grupoTitulo', g) } catch { /* sin almacenamiento */ } }
+  const grupos = GRUPOS_TITULO.map((g) => ({ ...g, n: titulos.filter((x) => x.grupo === g.id).length })).filter((g) => g.n)
+  const grupoVisible = grupos.some((g) => g.id === grupo) ? grupo : ''
+  const visibles = grupoVisible ? titulos.filter((x) => x.grupo === grupoVisible) : titulos
   const retocar =(clave: string, texto: string, base: string) => {
     const { [clave]: _, ...resto } = seleccion.retoques
     cambiar({ ...seleccion, retoques: texto === base ? resto : { ...resto, [clave]: { texto, base } } })
@@ -36,18 +43,29 @@ export function Resultados({ v, titulos, descripciones, seleccion, cambiar, guar
       {v.precio && (
         <div className="precio">
           <span>Precio para Marketplace</span>
+          {+v.precioAnterior > +v.precio && <s className="antes" aria-label={`Antes ${miles(v.precioAnterior)} dólares`}>${miles(v.precioAnterior)}</s>}
           <strong>${miles(v.precio)}</strong>
           <Copiar texto={v.precio} etiqueta="Copiar precio" />
         </div>
       )}
 
-      <h3>Títulos <small>({titulos.length} variantes)</small></h3>
+      <h3>Títulos <small>({titulos.length} variantes en {grupos.length} tipos · todos con precio y tu número)</small></h3>
+      {!v.precio && <p className="aviso">Falta el precio: escríbelo en «Datos del vehículo» y aparecerá en todos los títulos.</p>}
+      <div className="pestanas grupos-titulo" role="tablist" aria-label="Tipo de título">
+        <button type="button" role="tab" aria-selected={!grupoVisible} className={`pestana ${!grupoVisible ? 'activa' : ''}`} onClick={() => setGrupo('')}>Todos<small>{titulos.length}</small></button>
+        {grupos.map((g) => (
+          <button key={g.id} type="button" role="tab" aria-selected={grupoVisible === g.id} className={`pestana ${grupoVisible === g.id ? 'activa' : ''}`} onClick={() => setGrupo(g.id)}>
+            {g.nombre}<small>{g.n}</small>
+          </button>
+        ))}
+      </div>
       <ol className="lista-titulos">
-        {titulos.map((x) => {
+        {visibles.map((x) => {
           const texto = textoDe('t', x)
           const largo = [...texto].length
           return (
             <li key={x.id} className={x === t ? 'elegido' : ''} onClick={() => cambiar({ ...seleccion, tituloId: x.id })}>
+              {!grupoVisible && x.grupo && <span className="tipo-titulo">{x.nombre}</span>}
               <textarea className="texto-titulo" rows={Math.max(2, Math.ceil(largo / 28))} value={texto} onChange={(e) => retocar('t:' + x.id, e.target.value, x.texto)} />
               <div className="fila">
                 <span className={`largo ${largo > LIMITE_TITULO ? 'excede' : ''}`}>{largo}/{LIMITE_TITULO}</span>

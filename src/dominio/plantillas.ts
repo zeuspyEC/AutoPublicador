@@ -10,6 +10,7 @@ export interface Variante {
   id: string
   nombre: string
   texto: string
+  grupo?: string // tipo de título («Remate», «Llévate»…): las variantes se muestran agrupadas
 }
 
 export interface Contexto {
@@ -67,14 +68,6 @@ export const pagos = (v: Vehiculo) => [
   '🚫 NO DAMOS FINANCIAMIENTO.',
 ]
 
-/** Añade el teléfono al final del título y, si no cabe, quita los datos menos importantes (los últimos), nunca el teléfono. */
-function conTelefono(partes: string[], telefono: string): string {
-  const armar = (ps: string[]) => limpiar([limpiar(ps.filter(Boolean).join(' ')).replace(/(\s*[|—/]\s*)+$/, ''), telefono && `📲 ${telefono}`].filter(Boolean).join(' '))
-  const ps = partes.filter(Boolean)
-  while (ps.length > 2 && [...armar(ps)].length > LIMITE_TITULO) ps.pop()
-  return armar(ps)
-}
-
 /** Frase de uso según la carrocería (para el párrafo inicial). */
 function idealPara(v: Vehiculo): string {
   const c = v.carroceria.toLowerCase()
@@ -86,37 +79,135 @@ function idealPara(v: Vehiculo): string {
 }
 
 // ---------- títulos ----------
-export function titulos(c: Contexto): Variante[] {
+/** Tipos de título: cada uno con varias redacciones. Todos llevan el PRECIO y el NÚMERO (regla del negocio). */
+export const GRUPOS_TITULO: { id: string; nombre: string }[] = [
+  { id: 'rebaja', nombre: 'Nuevo precio' },
+  { id: 'vendo', nombre: 'Vendo' },
+  { id: 'cambio', nombre: 'Vendo o cambio' },
+  { id: 'oportunidad', nombre: 'Oportunidad' },
+  { id: 'remate', nombre: 'Remate' },
+  { id: 'llevate', nombre: 'Llévate' },
+  { id: 'ganga', nombre: 'Buen precio' },
+  { id: 'urgente', nombre: 'Se vende ya' },
+  { id: 'contado', nombre: 'De contado' },
+  { id: 'confianza', nombre: 'Papeles y confianza' },
+  { id: 'equipo', nombre: 'Equipado' },
+  { id: 'pregunta', nombre: 'Pregunta' },
+  { id: 'directo', nombre: 'Directo' },
+  { id: 'destacado', nombre: 'Lo destacado' },
+]
+
+/** Parte que nunca se quita al recortar el título (gancho, vehículo y precio). */
+type Parte = string | false | undefined | null | { fijo: string }
+const fijo = (s: string | false | undefined): Parte => (s ? { fijo: s } : false)
+
+/**
+ * Arma el título con el teléfono siempre al final. Si no cabe en el límite de Marketplace, quita las partes opcionales
+ * desde el final; el precio, el vehículo y el teléfono nunca se quitan.
+ */
+function armarTitulo(partes: Parte[], telefono: string, icono = '📲'): string {
+  const ps = partes.filter(Boolean) as (string | { fijo: string })[]
+  const armar = () => limpiar([limpiar(ps.map((p) => (typeof p === 'string' ? p : p.fijo)).join(' ')).replace(/(\s*[|—/·:]\s*)+$/, ''), telefono && `${icono} ${telefono}`].filter(Boolean).join(' '))
+  while ([...armar()].length > LIMITE_TITULO) {
+    let i = ps.length - 1
+    while (i >= 0 && typeof ps[i] !== 'string') i--
+    if (i < 0) break
+    ps.splice(i, 1)
+  }
+  return armar()
+}
+
+/** Precio con el formato de Ecuador: «$11.500». */
+export const precioTitulo = (v: Vehiculo) => (+v.precio > 0 ? `$${miles(v.precio)}` : '')
+/** El precio bajó respecto al anterior (se menciona en títulos, descripciones y respuestas). */
+export const bajoDePrecio = (v: Vehiculo) => +v.precio > 0 && +v.precioAnterior > +v.precio
+
+export function titulos(c: Contexto): (Variante & { grupo: string })[] {
   const v = c.v
   const N = mayus(nombreVehiculo(v, false)), NV = mayus(nombreVehiculo(v))
   const M = motorL(v), A = v.anio, T = transmision(v)
+  const P = precioTitulo(v)
+  const ANT = bajoDePrecio(v) ? `$${miles(v.precioAnterior)}` : ''
+  const ahorro = ANT ? `$${miles(String(+v.precioAnterior - +v.precio))}` : ''
+  const conP = (f: (p: string) => string) => fijo(P && f(P))
   const mat = v.matricula ? `${matriculaCorta(v)} ✅` : ''
+  const km = v.kilometraje ? `${miles(v.kilometraje)} KM` : ''
   const eq = equipoTitulo(v)
   const prueba = v.aTodaPrueba ? 'A TODA PRUEBA' : ''
-  // Cada título es una lista de partes en orden de importancia: si con el teléfono no cabe, se quitan desde el final
-  const lista: [string, string[]][] = [
-    ['gancho-cambio', [v.recibeCambio ? 'VENDO//CAMBIO 🔥' : 'VENDO 🔥', N, A, M, mat, T, prueba, '💯']],
-    ['full-equipo', ['🔥', NV, A, M, v.fullEquipo ? 'FULL EQUIPO' : '', eq ? '/ ' + eq : '', '🚗']],
-    ['oportunidad', ['VENDO DE OPORTUNIDAD', nombreVehiculo(v), A ? `del año ${anioCorto(v)}` : '', v.matricula ? 'papeles al día' : '', v.aTodaPrueba ? 'a toda prueba' : '']],
-    ['explosion', [v.recibeCambio ? 'VENDO//CAMBIO 💥' : 'EN VENTA 💥', NV, A, v.matricula ? matriculaCorta(v) : '', prueba, '💯✅']],
-    ['directo', ['🚗', N, A, M, T, v.matricula ? '| MATRÍCULA AL DÍA' : '', v.negociable ? '| NEGOCIABLE ✅' : '| PRECIO FIJO 🔒']],
-    ['contado', ['💵 DE CONTADO', NV, A, M, '| SIN FINANCIAMIENTO 🚫']],
-    ['traspaso', ['✅', NV, A, v.matricula ? 'PAPELES AL DÍA 📄' : '', 'LISTO PARA TRASPASO']],
-    ['equipado', ['⭐', N, A, eq || (v.fullEquipo ? 'FULL EQUIPO' : T), ofrece(c, /entrega inmediata/i) ? '| ENTREGA INMEDIATA 🔑' : '']],
-  ]
-  if (v.recibeCambio) lista.push(['recibo-auto', ['💥 RECIBO TU AUTO O MOTO 🔄', N, A, M]])
-  if (v.ceroMultas) lista.push(['cero-multas', ['✅ CERO MULTAS', NV, A, M, mat]])
-  if (v.fullEquipo) lista.push(['full', ['⭐ FULL EQUIPO', N, A, M, T, eq]])
-  for (const [i, e] of propias(v).entries()) lista.push([`etiqueta-${i}`, [`🏷️ ${mayus(e)}`, N, A, M]])
+  const entrega = ofrece(c, /entrega inmediata/i)
+  const nego = v.negociable ? 'NEGOCIABLE 🤝' : 'PRECIO FIJO 🔒'
+  const carro = /moto/i.test(v.carroceria) ? 'MOTO' : v.carroceria ? mayus(v.carroceria) : 'CARRO'
+  const lista: [string, string, Parte[], string?][] = []
+  const agregar = (grupo: string, id: string, partes: Parte[], icono?: string) => lista.push([grupo, id, partes, icono])
+
+  // Precio rebajado: va primero porque es lo más llamativo
+  if (ANT) {
+    agregar('rebaja', 'rebaja', ['🔻 BAJÓ DE PRECIO', fijo(N), fijo(A), fijo(`ANTES ${ANT} ➡️ AHORA ${P}`), M, T])
+    agregar('rebaja', 'rebaja-nuevo', ['💥 NUEVO PRECIO', fijo(P), fijo(NV), fijo(A), fijo(`(ANTES ${ANT})`), M, mat])
+    agregar('rebaja', 'rebaja-de-a', [fijo(`DE ${ANT} A SOLO ${P}`), '🔥', fijo(N), fijo(A), M, T, prueba])
+    agregar('rebaja', 'rebaja-ahorro', [`🤑 AHORRA ${ahorro}:`, fijo(N), fijo(A), fijo(`AHORA ${P}`), `ANTES ${ANT}`, mat], '📞')
+  }
+  agregar('vendo', 'gancho-cambio', [v.recibeCambio ? 'VENDO//CAMBIO 🔥' : 'VENDO 🔥', fijo(N), fijo(A), M, conP((p) => p), mat, T, prueba, '💯'])
+  agregar('vendo', 'explosion', [v.recibeCambio ? 'VENDO//CAMBIO 💥' : 'EN VENTA 💥', fijo(NV), fijo(A), conP((p) => p), v.matricula ? matriculaCorta(v) : '', prueba, '💯✅'])
+  agregar('vendo', 'se-vende', ['SE VENDE', fijo(NV), fijo(A), conP((p) => `EN ${p}`), '✅', M, T, km])
+  agregar('vendo', 'vendo-hermoso', ['🚗 VENDO HERMOSO', fijo(N), fijo(A), conP((p) => `· ${p}`), M, T, v.color ? mayus(v.color) : ''], '📞')
+  if (v.recibeCambio) {
+    agregar('cambio', 'recibo-auto', ['💥 RECIBO TU AUTO O MOTO 🔄', fijo(N), fijo(A), conP((p) => p), M])
+    agregar('cambio', 'cambio-moto', ['CAMBIO POR MOTO O CARRO 🏍️🚗', fijo(N), fijo(A), conP((p) => p), mat])
+    agregar('cambio', 'vendo-o-cambio', ['🔄 VENDO O CAMBIO', fijo(NV), fijo(A), conP((p) => p), '¡TRAE TU CARRO!', M])
+    agregar('cambio', 'parte-de-pago', ['🔁 TU CARRO COMO PARTE DE PAGO', fijo(N), fijo(A), conP((p) => p), T], '💬')
+  }
+  agregar('oportunidad', 'oportunidad', ['VENDO DE OPORTUNIDAD', fijo(nombreVehiculo(v)), fijo(A && `del año ${anioCorto(v)}`), conP((p) => `en ${p}`), v.matricula ? 'papeles al día' : '', v.aTodaPrueba ? 'a toda prueba' : ''])
+  agregar('oportunidad', 'oportunidad-rayo', ['⚡ OPORTUNIDAD ⚡', fijo(N), fijo(A), M, conP((p) => `SOLO ${p}`), mat])
+  agregar('oportunidad', 'aprovecha', ['🔥 ¡APROVECHA!', fijo(NV), fijo(A), conP((p) => `A ${p}`), T, km])
+  agregar('oportunidad', 'oportunidad-unica', ['💎 OPORTUNIDAD ÚNICA:', fijo(N), fijo(A), conP((p) => p), '| NO TE LO PIERDAS ✅'], '📞')
+  if (P) {
+    agregar('remate', 'remate', ['🔥 REMATO', fijo(N), fijo(A), fijo(P), v.negociable ? '¡NEGOCIABLE! 💥' : '💥', M, T])
+    agregar('remate', 'remate-total', ['💥 REMATE 💥', fijo(NV), fijo(A), fijo(`EN ${P}`), M, mat])
+    agregar('remate', 'precio-remate', ['🔨 PRECIO DE REMATE', fijo(P), fijo(N), fijo(A), M, T])
+    agregar('remate', 'remato-ya', ['REMATO YA 🔥', fijo(N), fijo(A), M, fijo(P), prueba], '💬')
+    agregar('llevate', 'llevate', ['🔑 LLÉVATE ESTE', fijo(N), fijo(A), fijo(`POR SOLO ${P}`), M, T])
+    agregar('llevate', 'llevalo-hoy', ['¡LLÉVALO HOY! 🚗', fijo(NV), fijo(A), fijo(P), mat])
+    agregar('llevate', 'llevatelo', ['🚗 LLÉVATELO', fijo(`EN ${P}`), fijo(N), fijo(A), M, entrega ? '| ENTREGA INMEDIATA 🔑' : T])
+    agregar('llevate', 'manejalo', ['🛞 MANÉJALO HOY', fijo(N), fijo(A), fijo(P), T, prueba], '📞')
+    agregar('ganga', 'precio-ocasion', ['💰 PRECIO DE OCASIÓN', fijo(N), fijo(A), fijo(P), M, mat])
+    agregar('ganga', 'ganga', ['🤑 GANGA', fijo(NV), fijo(A), fijo(`SOLO ${P}`), T, km])
+    agregar('ganga', 'buen-precio', ['💲 BUEN PRECIO:', fijo(P), fijo(N), fijo(A), M, km])
+    agregar('ganga', 'precio-justo', ['👌 PRECIO JUSTO', fijo(N), fijo(A), fijo(P), prueba, '✅'], '💬')
+    agregar('urgente', 'urgente', ['⏰ VENDO URGENTE', fijo(N), fijo(A), fijo(P), M, T])
+    agregar('urgente', 'se-vende-ya', ['🚨 SE VENDE YA', fijo(NV), fijo(A), fijo(P), mat])
+    agregar('urgente', 'hoy', ['¡HOY! 📣', fijo(N), fijo(A), fijo(`A ${P}`), '¡EL PRIMERO QUE LLEGUE SE LO LLEVA!'], '📞')
+  }
+  agregar('contado', 'contado', ['💵 DE CONTADO', fijo(NV), fijo(A), conP((p) => p), M, '| SIN FINANCIAMIENTO 🚫'])
+  agregar('contado', 'al-contado', ['💵', fijo(N), fijo(A), conP((p) => `${p} AL CONTADO`), M, T])
+  agregar('contado', 'efectivo-tarjeta', ['💳 EFECTIVO O TARJETA:', fijo(N), fijo(A), conP((p) => p), M], '📞')
+  agregar('confianza', 'traspaso', ['✅', fijo(NV), fijo(A), conP((p) => p), v.matricula ? 'PAPELES AL DÍA 📄' : '', 'LISTO PARA TRASPASO'])
+  if (v.matricula) agregar('confianza', 'matricula', ['📄 MATRÍCULA', fijo(matriculaCorta(v)), '✅', fijo(N), fijo(A), conP((p) => p), v.ceroMultas ? 'CERO MULTAS' : ''])
+  if (v.ceroMultas) agregar('confianza', 'cero-multas', ['✅ CERO MULTAS', fijo(NV), fijo(A), conP((p) => p), M, mat])
+  if (ofrece(c, /mec[aá]nico/i)) agregar('confianza', 'mecanico', ['🔧 TRAE TU MECÁNICO', fijo(N), fijo(A), conP((p) => p), M, '| SIN COMPROMISO'], '💬')
+  agregar('equipo', 'full-equipo', ['🔥', fijo(NV), fijo(A), M, conP((p) => p), v.fullEquipo ? 'FULL EQUIPO' : '', eq ? '/ ' + eq : '', '🚗'])
+  agregar('equipo', 'equipado', ['⭐', fijo(N), fijo(A), conP((p) => p), eq || (v.fullEquipo ? 'FULL EQUIPO' : T), entrega ? '| ENTREGA INMEDIATA 🔑' : ''])
+  if (v.fullEquipo) agregar('equipo', 'full', ['⭐ FULL EQUIPO', fijo(N), fijo(A), conP((p) => p), M, T, eq])
+  if (v.equipamiento.length >= 3) agregar('equipo', 'con-todo', ['🛠️', fijo(N), fijo(A), conP((p) => p), 'CON', equipoTitulo(v, 3)], '📞')
+  agregar('pregunta', 'buscas', [`¿BUSCAS ${carro === 'MOTO' ? 'UNA' : 'UN'} ${carro} CONFIABLE? 👀`, fijo(N), fijo(A), conP((p) => p), M])
+  agregar('pregunta', 'primer-carro', [carro === 'MOTO' ? '¿TU PRIMERA MOTO? 🏍️' : '¿TU PRIMER CARRO? 🚗', fijo(N), fijo(A), conP((p) => p), T, prueba])
+  if (v.recibeCambio) agregar('pregunta', 'cambias', ['¿QUIERES CAMBIAR DE CARRO? 🔄', fijo(N), fijo(A), conP((p) => p), 'RECIBO EL TUYO'], '💬')
+  agregar('directo', 'directo', ['🚗', fijo(N), fijo(A), M, T, conP((p) => p), v.matricula ? '| MATRÍCULA AL DÍA' : '', v.negociable ? '| NEGOCIABLE ✅' : '| PRECIO FIJO 🔒'])
+  agregar('directo', 'ficha', [fijo([NV, A, M, T].filter(Boolean).join(' · ')), conP((p) => `· ${p}`), km && `· ${km}`])
+  agregar('directo', 'precio-primero', [conP((p) => `${p} |`), fijo(N), fijo(A), M, T, v.matricula ? `| ${matriculaCorta(v)}` : ''])
+  agregar('directo', 'precio-trato', [fijo(N), fijo(A), conP((p) => p), nego, M], '📞')
+  for (const [i, e] of propias(v).entries()) agregar('destacado', `etiqueta-${i}`, [`🏷️ ${mayus(e)}`, fijo(N), fijo(A), conP((p) => p), M])
   // Títulos que solo aparecen cuando el dato que los sostiene existe (nada se inventa)
-  if (v.kilometraje && +v.kilometraje < 150000) lista.push(['kilometraje', ['✅', N, A, `SOLO ${miles(v.kilometraje)} KM 🛣️`, mat]])
-  if (/único dueño/i.test(v.notas)) lista.push(['unico-dueno', ['👤 ÚNICO DUEÑO', NV, A, M, mat, '💯']])
-  if (v.recibeCambio) lista.push(['cambio-moto', ['CAMBIO POR MOTO O CARRO 🏍️🚗', N, A, mat]])
-  if (/suv|jeep|camioneta|pickup/i.test(v.carroceria) || /4x4/i.test(v.traccion)) lista.push(['familia', ['🚙', N, A, v.traccion ? mayus(v.traccion) : '', 'IDEAL PARA LA FAMILIA Y EL CAMPO ✅', M, T]])
-  if (v.negociable && v.precio) lista.push(['remate', ['🔥 REMATO', N, A, '¡NEGOCIABLE! 💥', M, T]])
+  if (v.kilometraje && +v.kilometraje < 150000) agregar('destacado', 'kilometraje', ['✅', fijo(N), fijo(A), fijo(`SOLO ${miles(v.kilometraje)} KM 🛣️`), conP((p) => p), mat])
+  if (/único dueño/i.test(v.notas)) agregar('destacado', 'unico-dueno', ['👤 ÚNICO DUEÑO', fijo(NV), fijo(A), conP((p) => p), M, mat, '💯'])
+  if (v.aTodaPrueba) agregar('destacado', 'toda-prueba', ['💯 A TODA PRUEBA', fijo(N), fijo(A), conP((p) => p), M, T], '💬')
+  if (/suv|jeep|camioneta|pickup/i.test(v.carroceria) || /4x4/i.test(v.traccion)) agregar('destacado', 'familia', ['🚙', fijo(N), fijo(A), conP((p) => p), v.traccion ? mayus(v.traccion) : '', 'IDEAL PARA LA FAMILIA Y EL CAMPO ✅', M, T])
   const telefono = tel(c)
+  const nombres = Object.fromEntries(GRUPOS_TITULO.map((g) => [g.id, g.nombre]))
   return lista
-    .map(([id, partes]) => ({ id, nombre: `Título ${id}`, texto: conTelefono(partes, telefono) }))
+    .map(([grupo, id, partes, icono]) => ({ id, grupo, nombre: nombres[grupo] ?? grupo, texto: armarTitulo(partes, telefono, icono) }))
+    // Red de seguridad: ningún título puede afirmar lo que las etiquetas niegan
+    .filter((x) => !contradice(v, x.texto))
     .filter((x, i, arr) => arr.findIndex((y) => y.texto === x.texto) === i)
 }
 
@@ -351,7 +442,26 @@ export function descripciones(c: Contexto): Variante[] {
     `📲 ${telefono} · ${nombre}, Vendedor Autorizado 💯`,
   )
 
+  // Precio rebajado: plantilla propia que lo anuncia arriba (solo si el precio de verdad bajó)
+  const rebaja = bajoDePrecio(v) && lineas(
+    '🔻 ¡BAJÓ DE PRECIO! 🔻',
+    `${mayus(limpiar(`${vehiculo} ${motorL(v)} ${v.anio}`))}`,
+    `❌ Antes: $${miles(v.precioAnterior)}`,
+    `✅ AHORA: $${miles(v.precio)}${sufijoPrecio(v, ' (negociable)')}`,
+    `🤑 Te ahorras $${miles(String(+v.precioAnterior - +v.precio))}`,
+    '',
+    ...detalles(v, '✔️').slice(1, 7),
+    '',
+    ...ben.slice(0, 3).map((b) => `✅ ${b}`),
+    '',
+    ...pagos(v),
+    '',
+    `📍 ${ubic(c)}`,
+    `👉 Aprovecha el nuevo precio. ${nombre}, Vendedor Autorizado 💯 📲 ${telefono}`,
+  )
+
   return [
+    ...(rebaja ? [{ id: 'rebaja', nombre: '¡Bajó de precio!', texto: rebaja }] : []),
     { id: 'completa', nombre: 'Completa: detalles + beneficios', texto: completa },
     { id: 'contacto-primero', nombre: 'Contacto primero (mayúsculas)', texto: contactoPrimero },
     { id: 'descuento', nombre: v.negociable ? 'Precio negociable' : 'Precio fijo', texto: descuento },
@@ -371,13 +481,17 @@ export function descripciones(c: Contexto): Variante[] {
     const datos = d.id === 'corta' || d.id === 'minima' ? [] : [...detalles(v, '▫️'), v.combustible && !v.motor ? `▫️ Combustible: ${v.combustible}` : '']
       .filter((l): l is string => !!l && !l.split(': ').slice(1).join(': ').split(/(?: \(| de (?=\d+ puertas)|, )/).map((x) => x.replace(/[).]+$/, '').trim().toLocaleLowerCase('es')).every((x) => minus.includes(x)))
     const precio = precioLinea(v)
-    const faltaPrecio = precio && (!d.texto.includes(`$${miles(v.precio)}`) || (precio.includes('(antes') && d.id !== 'minima' && d.id !== 'corta'))
+    const faltaPrecio = precio && (!d.texto.includes(`$${miles(v.precio)}`) || (precio.includes('(antes') && !['minima', 'corta', 'rebaja'].includes(d.id)))
     const cuerpo = faltaPrecio && d.texto.includes(`$${miles(v.precio)}`) ? d.texto.split('\n').map((l) => (l.includes(`$${miles(v.precio)}`) && !l.includes('antes') ? precio : l)).join('\n') : d.texto
-    const extra = [...datos, ...(faltaPrecio && cuerpo === d.texto && !d.texto.includes('(antes') ? [precio] : [])]
-    extra.push(...faltanEn(v, [cuerpo, ...extra].join('\n')))
-    if (!extra.length) return { ...d, texto: cuerpo }
-    const ls = cuerpo.split('\n'), i = ls.findIndex((l) => l.startsWith('💵'))
-    return { ...d, texto: [...ls.slice(0, i), ...extra, ...ls.slice(i)].join('\n') }
+    const precioExtra = faltaPrecio && cuerpo === d.texto && !d.texto.includes('(antes') ? [precio as string] : []
+    const etiq = faltanEn(v, [cuerpo, ...datos, ...precioExtra].join('\n'))
+    if (!datos.length && !precioExtra.length && !etiq.length) return { ...d, texto: cuerpo }
+    // Lo que falta va en bloques propios separados por una línea en blanco: nunca pegado al precio ni a las formas de pago
+    const ls = cuerpo.split('\n')
+    let i = ls.findIndex((l) => l.startsWith('💵'))
+    if (v.precio && i > 0 && ls[i - 1].includes(`$${miles(v.precio)}`)) i--
+    const bloques = [datos, etiq].filter((g) => g.length).flatMap((g) => [...g, ''])
+    return { ...d, texto: [...ls.slice(0, i), '', ...bloques, ...precioExtra, ...ls.slice(i)].join('\n') }
   }).map((d) => ({ ...d, texto: `${telefono ? `📲 ${nombre}: ${telefono}\n\n` : ''}${d.texto}`.replace(/\n{3,}/g, '\n\n').trim() }))
 }
 
@@ -410,13 +524,13 @@ export function comentarios(c: Contexto): Variante[] {
   const lista: (Variante | false)[] = [
     { id: 'disponible', nombre: 'Sigue disponible', texto: `✅ ¡Sigue disponible! Escríbeme al 📲 ${telefono} y te envío más fotos y detalles del ${vehiculo}.` },
     { id: 'cita', nombre: 'Agendar cita', texto: `Hola 👋 Sí, el ${vehiculo} está disponible. ¿Te gustaría agendar una cita para verlo? Estamos en ${ubic(c)} 📍. Pide la cita a nombre de ${nombre}.` },
-    { id: 'precio', nombre: 'Sobre el precio', texto: `💬 El precio${v.precio ? ` de $${miles(v.precio)}` : ''} ${v.negociable ? 'es conversable en el patio 🤝' : 'es fijo 🔒'}${conDeuda(v) ? `, considerando los $${dinero(v.deuda)} pendientes de matrícula` : ''}. Escríbeme al 📲 ${telefono} y lo vemos.` },
+    { id: 'precio', nombre: 'Sobre el precio', texto: `💬 ${bajoDePrecio(v) ? `¡Bajó de precio! Antes $${miles(v.precioAnterior)}, ahora $${miles(v.precio)}, y ${v.negociable ? 'aún es conversable en el patio 🤝' : 'es precio fijo 🔒'}` : `El precio${v.precio ? ` de $${miles(v.precio)}` : ''} ${v.negociable ? 'es conversable en el patio 🤝' : 'es fijo 🔒'}`}${conDeuda(v) ? `, considerando los $${dinero(v.deuda)} pendientes de matrícula` : ''}. Escríbeme al 📲 ${telefono} y lo vemos.` },
     v.recibeCambio && { id: 'cambio', nombre: 'Recibo cambio', texto: `🔄 Sí recibimos tu auto o moto como parte de pago (la diferencia es de contado: efectivo o tarjeta). Mándame fotos y el año de tu vehículo al 📲 ${telefono}.` },
     { id: 'pagos', nombre: '¿Dan financiamiento?', texto: `🚫 No damos financiamiento. 💵 La venta es solo de contado: efectivo o tarjeta${v.recibeCambio ? ', y 🔄 recibimos tu auto o moto como parte de pago' : ''}. Escríbeme al 📲 ${telefono}.` },
     { id: 'papeles', nombre: 'Papeles y mecánico', texto: [v.matricula ? `Tiene la matrícula ${v.matricula.toLowerCase()}${v.ceroMultas ? ' y cero multas' : ''}.` : v.ceroMultas ? 'Tiene cero multas.' : '', ofrece(c, /mec[aá]nico/i) ? 'Puedes traer a tu mecánico de confianza 🔧.' : '', `Escríbeme al 📲 ${telefono} y te paso los detalles.`].filter(Boolean).map((x, i) => (i ? x : `📄 ${x}`)).join(' ') },
-    { id: 'destacados', nombre: 'Lo que ofrece', texto: `⭐ ${vehiculo}: ${vigentes(v).map((e) => e.nombre.toLocaleLowerCase('es')).join(' · ')}. Escríbeme al 📲 ${telefono}.` },
+    { id: 'destacados', nombre: 'Lo que ofrece', texto: `⭐ ${vehiculo}: ${[...v.equipamiento.slice(0, 4).map(minusculaInicial), ...vigentes(v).map((e) => minusculaInicial(e.nombre))].filter((x, i, a) => a.findIndex((y) => y.toLocaleLowerCase('es') === x.toLocaleLowerCase('es')) === i).join(' · ')}. Escríbeme al 📲 ${telefono}.` },
     { id: 'horario', nombre: 'Horario y ubicación', texto: horario ? `⏰ Atendemos ${horario.charAt(0).toLowerCase() + horario.slice(1)}. Te espero en ${ubic(c)} 📍 — ${nombre}` : `📍 Te espero en ${ubic(c)}. Escríbeme para coordinar la visita 📲 ${telefono} — ${nombre}` },
-    { id: 'subir', nombre: 'Para subir la publicación', texto: `⬆️ ¡Disponible! ${limpiar(`${vehiculo} ${v.anio}`)} 💯 Escríbeme 📲 ${telefono}` },
+    { id: 'subir', nombre: 'Para subir la publicación', texto: `⬆️ ${bajoDePrecio(v) ? '¡Nuevo precio!' : '¡Disponible!'} ${limpiar(`${vehiculo} ${v.anio}`)}${v.precio ? ` a $${miles(v.precio)}` : ''} 💯 Escríbeme 📲 ${telefono}` },
   ]
   const mias = (c.respuestas ?? []).filter((r) => r.texto.trim()).map((r) => ({ id: 'propia-' + r.id, nombre: r.nombre.trim() || 'Mi respuesta', texto: rellenarRespuesta(c, r.texto) }))
   return [...(lista.filter(Boolean) as Variante[]), ...mias]

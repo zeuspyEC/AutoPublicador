@@ -92,8 +92,12 @@ describe('plantillas', () => {
     const t = titulos(ctx)
     expect(t.length).toBeGreaterThanOrEqual(6)
     expect(new Set(t.map((x) => x.texto)).size).toBe(t.length)
-    expect(t[0].texto).toBe('VENDO//CAMBIO 🔥 PEUGEOT 206 2008 1.6L AL DÍA 2025 ✅ A TODA PRUEBA 💯 📲 0987--654--321')
-    expect(t[1].texto).toBe('🔥 PEUGEOT 206 XT 2008 1.6L / TECHO + PANTALLA 🚗 📲 0987--654--321')
+    expect(t[0].texto).toBe('VENDO//CAMBIO 🔥 PEUGEOT 206 2008 1.6L $4.990 AL DÍA 2025 ✅ A TODA PRUEBA 💯 📲 0987--654--321')
+    expect(t.find((x) => x.id === 'full-equipo')!.texto).toBe('🔥 PEUGEOT 206 XT 2008 1.6L $4.990 / TECHO + PANTALLA 🚗 📲 0987--654--321')
+    // Todos los títulos llevan el precio y el número, y vienen agrupados por tipo
+    for (const x of t) { expect(x.texto, x.id).toContain('$4.990'); expect(x.texto, x.id).toMatch(/0987--654--321$/); expect(x.grupo, x.id).toBeTruthy() }
+    expect(new Set(t.map((x) => x.grupo)).size).toBeGreaterThanOrEqual(10)
+    expect(t.length).toBeGreaterThanOrEqual(40)
     for (const x of t) expect(x.texto).not.toMatch(/\s{2,}|undefined|null/)
   })
   it('las descripciones llevan nombre, ubicación y el teléfono nunca limpio', () => {

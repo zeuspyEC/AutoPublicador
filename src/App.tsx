@@ -22,6 +22,9 @@ import { Respuestas } from './componentes/Respuestas'
 import { etiquetasMarketplace } from './dominio/marketplace'
 import { Resultados } from './componentes/Resultados'
 import { aplicarApariencia, seguirAlSistema } from './servicios/tema'
+import { crearRepositorio } from './catalogo/repositorio'
+import { camposCambiados, cambiosParaUnidad, cambiosParaVehiculo, filtrarCambios, precioAnteriorTras } from './dominio/sincronia'
+import { precioPublicado, unidadAlHistorial, unidadesCatalogo } from './servicios/sincronizar'
 
 type Vista = 'crear' | 'historial' | 'ajustes' | 'respuestas'
 const VISTAS: Vista[] = ['crear', 'historial', 'ajustes', 'respuestas']
@@ -103,6 +106,58 @@ export default function App() {
     return () => window.removeEventListener('storage', alCambiar)
   }, [])
 
+  // Catálogo para clientes (en este teléfono o en el servidor propio): misma placa = mismo vehículo, sincronizado al instante
+  const [repoCatalogo] = useState(crearRepositorio)
+  const placaActual = useRef(placaConsultada)
+  placaActual.current = placaConsultada
+  const editadoAqui = useRef(false) // solo lo que el vendedor cambia aquí viaja al catálogo (abrir una publicación no lo pisa)
+  useEffect(() => {
+    let vivo = true
+    void repoCatalogo.cargar().then((d) => { if (vivo) for (const u of d.unidades) unidadesCatalogo.set(u.placa, u) }).catch(() => { /* sin catálogo */ })
+    const fin = repoCatalogo.escuchar((e) => {
+      if (e.tipo === 'borrada') { unidadesCatalogo.delete(e.placa); return }
+      if (e.tipo !== 'unidad') return
+      const campos = camposCambiados(unidadesCatalogo.get(e.unidad.placa), e.unidad)
+      unidadesCatalogo.set(e.unidad.placa, e.unidad)
+      if (!campos.size) return
+      if (unidadAlHistorial(e.unidad, campos)) setHistorial(almacen.historial())
+      if (e.unidad.placa !== placaActual.current) return
+      const c = filtrarCambios(cambiosParaVehiculo(vActual.current, origenesActuales.current, e.unidad), campos)
+      if (!c) return
+      const nv = { ...vActual.current, ...c.v }, no = { ...origenesActuales.current, ...c.o }
+      vActual.current = nv; origenesActuales.current = no
+      setV(nv); setOrigenes(no)
+    }, () => { /* el estado de la conexión se muestra en el catálogo */ })
+    return () => { vivo = false; fin() }
+  }, [repoCatalogo])
+  useEffect(() => {
+    if (!placaConsultada || !editadoAqui.current) return
+    const t = setTimeout(() => {
+      editadoAqui.current = false
+      const u = unidadesCatalogo.get(placaConsultada)
+      const c = u && cambiosParaUnidad(u, v, origenes)
+      if (!u || !c) return
+      const nueva = { ...u, ...c, actualizado: new Date().toISOString() }
+      unidadesCatalogo.set(nueva.placa, nueva)
+      void repoCatalogo.guardar(nueva).catch(() => { /* se reintenta con el siguiente cambio */ })
+    }, 500)
+    return () => clearTimeout(t)
+  }, [v, origenes, placaConsultada, repoCatalogo])
+
+  /** Con placa: lo que ya se sabe de ella (catálogo o publicaciones anteriores) completa la publicación nueva y detecta si bajó de precio. */
+  function completarConConocido(p: string, id: string) {
+    const u = unidadesCatalogo.get(p)
+    let nv = vActual.current, no = origenesActuales.current
+    const c = u && cambiosParaVehiculo(nv, no, u, true)
+    if (c) { nv = { ...nv, ...c.v }; no = { ...no, ...c.o } }
+    const publicado = precioPublicado(p, id)
+    if (!c?.v.precioAnterior && !nv.precioAnterior && +nv.precio > 0 && publicado > +nv.precio) { nv = { ...nv, precioAnterior: String(publicado) }; no = { ...no, precioAnterior: 'auto' } }
+    if (nv === vActual.current) return
+    vActual.current = nv; origenesActuales.current = no
+    setV(nv); setOrigenes(no)
+    editadoAqui.current = true
+  }
+
   // Texto libre en vivo: con la publicación ya generada, lo que se escribe actualiza los datos que vinieron del texto
   useEffect(() => {
     if (!generado || texto === textoGenerado.current) return
@@ -115,7 +170,7 @@ export default function App() {
         if (a.origenes[k]) no[k] = 'texto'; else delete no[k]
       }
       vActual.current = nv; origenesActuales.current = no
-      setV(nv); setOrigenes(no); setCorrecciones(a.correcciones)
+      setV(nv); setOrigenes(no); setCorrecciones(a.correcciones); editadoAqui.current = true
     }, 350)
     return () => clearTimeout(t)
   }, [texto, generado])
@@ -247,6 +302,8 @@ export default function App() {
     setV(a.vehiculo); setOrigenes(a.origenes); setGenerado(true); if (!mismo) { setIdPublicacion(crypto.randomUUID()); setSeleccion(SELECCION_VACIA) } setCorrecciones(a.correcciones); setDiferencias([]); origenesActuales.current = a.origenes
     setGoogle({ estado: 'inactivo' }); setPegado({ estado: 'inactivo' }); setSri({ estado: 'inactivo' }); setWiki({ estado: 'inactivo' })
     setPlacaConsultada(placa.trim() ? placaNormal : '')
+    if (placa.trim()) completarConConocido(placaNormal, mismo ? idPublicacion : '')
+    editadoAqui.current = true
     setTimeout(() => resultadosRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
     // Con placa: el SRI primero (puede ser la única fuente de marca y modelo). Si el texto ya trae el modelo, todo en paralelo.
     // Con placa, el SRI va primero: Wikipedia y Google investigan el vehículo que realmente registra esa placa
@@ -279,6 +336,7 @@ export default function App() {
     setTexto(descripcion); setPlaca(p.placa); setPlacaConsultada(p.placa); setCorrecciones(a.correcciones); setDiferencias([]); setOrigenes(a.origenes); origenesActuales.current = a.origenes; setV(a.vehiculo)
     setGoogle({ estado: 'inactivo' }); setPegado({ estado: 'inactivo' }); setWiki({ estado: 'inactivo' })
     setSri({ estado: 'listo', resultado: p.resultado })
+    completarConConocido(p.placa, '')
     completarCon(p.resultado, 'sri')
     setGenerado(true); setIdPublicacion(crypto.randomUUID()); setSeleccion(SELECCION_VACIA); setVista('crear')
     buscarWikipedia(vActual.current, n)
@@ -302,8 +360,22 @@ export default function App() {
   }
 
   function cambiar<K extends keyof Vehiculo>(campo: K, valor: Vehiculo[K]) {
+    editadoAqui.current = true
     setV((cv) => ({ ...cv, [campo]: valor }))
     setOrigenes((co) => ({ ...co, [campo]: 'manual' }))
+  }
+
+  /**
+   * Precio editado a mano: si baja respecto al que tenía al empezar a escribir (el publicado), ese queda como
+   * «precio anterior» y todas las plantillas anuncian la rebaja; si vuelve a subir, la rebaja desaparece sola.
+   * Un precio anterior escrito a mano se respeta.
+   */
+  function cambiarPrecio(valor: string, base: number) {
+    editadoAqui.current = true
+    const manual = origenesActuales.current.precioAnterior === 'manual'
+    const ant = manual ? +vActual.current.precioAnterior || 0 : precioAnteriorTras(+valor, base, +vActual.current.precioAnterior || 0)
+    setV((cv) => ({ ...cv, precio: valor, precioAnterior: manual ? cv.precioAnterior : ant ? String(ant) : '' }))
+    setOrigenes((co) => ({ ...co, precio: 'manual', ...(manual ? {} : { precioAnterior: 'auto' as const }) }))
   }
 
   function aplicar(h: Hallazgo, opcion: string) {
@@ -456,7 +528,7 @@ export default function App() {
                   {faltantes.length > 0 && (
                     <p className="aviso">Faltan datos importantes: {faltantes.map((f) => NOMBRE_CAMPO[f]).join(', ')}. Complétalos para una publicación más completa.</p>
                   )}
-                  <FormVehiculo v={v} origenes={origenes} faltantes={faltantes} cambiar={cambiar}
+                  <FormVehiculo v={v} origenes={origenes} faltantes={faltantes} cambiar={cambiar} cambiarPrecio={cambiarPrecio}
                     etiquetas={ajustes.etiquetas} guardarEtiquetas={(e) => { const a = { ...ajustes, etiquetas: e }; almacen.guardarAjustes(a); setAjustes(a) }} />
                 </section>
 

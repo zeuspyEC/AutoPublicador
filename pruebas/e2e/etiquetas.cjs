@@ -13,7 +13,7 @@ const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
   const textos = async () => {
     const r = await p.evaluate(async () => {
       const o = [...document.querySelectorAll('.texto-titulo')].map((x) => x.value)
-      for (const t of document.querySelectorAll('.pestana')) { t.click(); await new Promise((r) => setTimeout(r, 60)); o.push(document.querySelector('.descripcion textarea').value) }
+      for (const t of document.querySelectorAll('.pestanas:not(.grupos-titulo) .pestana')) { t.click(); await new Promise((r) => setTimeout(r, 60)); o.push(document.querySelector('.descripcion textarea').value) }
       return o
     })
     await vista('Respuestas')

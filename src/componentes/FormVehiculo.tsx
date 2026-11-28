@@ -1,24 +1,35 @@
-import { useState } from 'react'
-import { motivoInvalida } from '../dominio/etiquetas'
+import { useRef, useState } from 'react'
+import { motivoInvalida, partirLista } from '../dominio/etiquetas'
 import type { Origen, Origenes, Vehiculo } from '../dominio/tipos'
 
-const ETIQUETA_ORIGEN: Record<Origen, string> = { texto: 'de tu texto', sri: 'SRI', amt: 'revisión técnica (AMT)', wikipedia: 'Wikipedia', google: 'Google', manual: 'editado' }
+const miles = (d: string) => (+d).toLocaleString('es-EC').replace(/,/g, '.')
+const sinTildes = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
+
+const ETIQUETA_ORIGEN: Record<Origen, string> = { texto: 'de tu texto', sri: 'SRI', amt: 'revisión técnica (AMT)', wikipedia: 'Wikipedia', google: 'Google', manual: 'editado', catalogo: 'catálogo', auto: 'automático' }
 
 interface Props {
   v: Vehiculo
   origenes: Origenes
   faltantes: (keyof Vehiculo)[]
   cambiar: <K extends keyof Vehiculo>(campo: K, valor: Vehiculo[K]) => void
+  cambiarPrecio?: (valor: string, base: number) => void // detecta la rebaja respecto al precio con el que se empezó
   etiquetas: string[] // etiquetas propias disponibles
   guardarEtiquetas: (e: string[]) => void
 }
 
 /** Formulario editable con todos los datos del vehículo; cada campo muestra de dónde salió. */
-export function FormVehiculo({ v, origenes, faltantes, cambiar, etiquetas, guardarEtiquetas }: Props) {
+export function FormVehiculo({ v, origenes, faltantes, cambiar, cambiarPrecio, etiquetas, guardarEtiquetas }: Props) {
   const [nuevaEtiqueta, setNuevaEtiqueta] = useState('')
   const [errorEtiqueta, setErrorEtiqueta] = useState('')
   const disponibles = [...new Set([...etiquetas, ...v.etiquetas])]
   const [nuevoEquipo, setNuevoEquipo] = useState('')
+  const precioBase = useRef(0) // precio al empezar a editarlo (el que estaba publicado)
+  /** Agrega cada característica escrita (separadas por coma, «y» o «+»), sin repetir ninguna. */
+  function agregarEquipo() {
+    const nuevos = partirLista(nuevoEquipo).filter((n, i, a) => !v.equipamiento.some((e) => sinTildes(e) === sinTildes(n)) && a.findIndex((x) => sinTildes(x) === sinTildes(n)) === i)
+    if (nuevos.length) cambiar('equipamiento', [...v.equipamiento, ...nuevos])
+    setNuevoEquipo('')
+  }
 
   const marca = (k: keyof Vehiculo) => {
     const o = origenes[k]
@@ -60,11 +71,22 @@ export function FormVehiculo({ v, origenes, faltantes, cambiar, etiquetas, guard
         {texto('color', 'Color')}
         {texto('procedencia', 'Procedencia', { placeholder: 'Ecuador, Argentina…' })}
         {texto('matricula', 'Matrícula', { placeholder: 'Al día 2025' })}
-        {texto('precio', 'Precio ($)', { inputMode: 'numeric' })}
+        <label className={`campo ${faltantes.includes('precio') && !v.precio ? 'faltante' : ''}`}>
+          <span>Precio ($) {marca('precio')}</span>
+          <input value={v.precio} inputMode="numeric" aria-label="Precio"
+            onFocus={() => { precioBase.current = +v.precio || 0 }}
+            onChange={(e) => { const x = e.target.value.replace(/\D/g, ''); if (cambiarPrecio) cambiarPrecio(x, precioBase.current); else cambiar('precio', x) }} />
+        </label>
         {texto('precioAnterior', 'Precio anterior ($)', { inputMode: 'numeric', placeholder: 'opcional' })}
         {texto('deuda', 'Valores pendientes SRI ($)', { inputMode: 'decimal', placeholder: '0.00' })}
       </div>
       <datalist id="lista-combustible"><option>Gasolina</option><option>Diésel</option><option>Híbrido</option><option>Eléctrico</option></datalist>
+      {+v.precioAnterior > +v.precio && +v.precio > 0 ? (
+        <p className="aviso ok rebaja" role="status">
+          🔻 Bajó de precio: antes ${miles(v.precioAnterior)} → ahora ${miles(v.precio)}. Los títulos «Nuevo precio», las descripciones y las respuestas lo anuncian.{' '}
+          <button type="button" className="enlace" onClick={() => cambiar('precioAnterior', '')}>No anunciar la rebaja</button>
+        </p>
+      ) : !v.precio && <p className="aviso">Escribe el precio: todos los títulos lo llevan junto a tu número.</p>}
 
       <div className="campo">
         <span>Equipamiento {marca('equipamiento')}</span>
@@ -74,13 +96,9 @@ export function FormVehiculo({ v, origenes, faltantes, cambiar, etiquetas, guard
               {e} ✕
             </button>
           ))}
-          <form className="agregar" onSubmit={(ev) => {
-            ev.preventDefault()
-            const n = nuevoEquipo.trim()
-            if (n && !v.equipamiento.includes(n)) cambiar('equipamiento', [...v.equipamiento, n])
-            setNuevoEquipo('')
-          }}>
-            <input value={nuevoEquipo} onChange={(e) => setNuevoEquipo(e.target.value)} placeholder="Agregar…" />
+          <form className="agregar" onSubmit={(ev) => { ev.preventDefault(); agregarEquipo() }}>
+            <input value={nuevoEquipo} onChange={(e) => setNuevoEquipo(e.target.value)} placeholder="Agregar (separa con comas)…" aria-label="Agregar equipamiento" />
+            <button type="submit" className="chip mas" aria-label="Agregar equipamiento" disabled={!nuevoEquipo.trim()}>＋</button>
           </form>
         </div>
       </div>
@@ -112,13 +130,16 @@ export function FormVehiculo({ v, origenes, faltantes, cambiar, etiquetas, guard
       </div>
       <form className="fila nueva-etiqueta" onSubmit={(ev) => {
         ev.preventDefault()
-        const n = nuevaEtiqueta.trim().replace(/\s+/g, ' ').replace(/\.$/, '')
-        const motivo = motivoInvalida(n, disponibles)
-        setErrorEtiqueta(motivo)
-        if (motivo) return
-        guardarEtiquetas([...etiquetas, n]); cambiar('etiquetas', [...v.etiquetas, n]); setNuevaEtiqueta('')
+        // Varias a la vez, separadas por comas: cada una queda como su propia etiqueta (nunca todo junto en una)
+        const lista = partirLista(nuevaEtiqueta)
+        if (!lista.length) { setErrorEtiqueta(motivoInvalida('', disponibles)); return }
+        const nuevas: string[] = [], malas: string[] = []
+        for (const n of lista) { const m = motivoInvalida(n, [...disponibles, ...nuevas]); if (m) malas.push(`«${n}»: ${m}`); else nuevas.push(n) }
+        setErrorEtiqueta(malas.join(' '))
+        if (!nuevas.length) return
+        guardarEtiquetas([...etiquetas, ...nuevas]); cambiar('etiquetas', [...v.etiquetas, ...nuevas]); setNuevaEtiqueta(malas.length ? lista.filter((x) => !nuevas.includes(x)).join(', ') : '')
       }}>
-        <input value={nuevaEtiqueta} maxLength={40} onChange={(e) => { setNuevaEtiqueta(e.target.value); setErrorEtiqueta('') }} placeholder="Nueva etiqueta: llantas nuevas, único dueño…" aria-label="Nueva etiqueta" />
+        <input value={nuevaEtiqueta} maxLength={120} onChange={(e) => { setNuevaEtiqueta(e.target.value); setErrorEtiqueta('') }} placeholder="Nuevas etiquetas: llantas nuevas, único dueño…" aria-label="Nueva etiqueta" />
         <button className="boton secundario" type="submit">Agregar</button>
       </form>
       {errorEtiqueta && <p className="aviso">{errorEtiqueta}</p>}

@@ -131,3 +131,69 @@ poco trabajo), **B** (útil), **C** (cuando el negocio crezca). Ninguna pide ser
   11–13 (QR y vitrina pública) y 79–80 (gastos y reporte). Son las que más ventas y tiempo ahorran.
 * Al migrar al servidor contratado: https (88), copia de seguridad diaria (89) y usuarios por vendedor (76).
 * Fotos: siempre en horizontal, de día, con el mismo fondo del patio; la principal de tres cuartos frontal.
+
+## Aplicadas en v0.19.0 (revisión «quisquillosa» probando la app)
+
+Encontradas usando la app como el vendedor (catálogo de 8–9 carros, etiquetas a mano, precios que bajan) y ya corregidas.
+
+**Etiquetas, equipamiento y textos**
+1. Las etiquetas propias ya no quedan pegadas entre el precio y las formas de pago: bloque propio con líneas en blanco (error reportado).
+2. Los datos que una plantilla no traía también van en su propio bloque, separados.
+3. Equipamiento escrito con comas, «;» o «+» se separa en un chip por característica.
+4. Varias etiquetas a la vez separadas por comas: cada una queda como su propia casilla.
+5. Mayúscula inicial automática en chips y etiquetas («llantas nuevas» → «Llantas nuevas»).
+6. Sin repetidos aunque cambien tildes o mayúsculas.
+7. Botón «＋» visible para agregar equipamiento en el celular (antes solo con Enter).
+8. La respuesta «Lo que ofrece» incluye el equipamiento, con « · » entre cada punto y sin repetir.
+9. Si una etiqueta no se puede crear, se explica cuál y por qué, y las demás sí se agregan.
+
+**Títulos**
+10. ≈45 títulos en 14 tipos: Nuevo precio, Vendo, Vendo o cambio, Oportunidad, Remate, Llévate, Buen precio, Se vende ya, De contado, Papeles y confianza, Equipado, Pregunta, Directo y Lo destacado.
+11. Todos llevan el precio.
+12. Todos terminan con el número (con el estilo anti-Facebook del perfil).
+13. Si no cabe en 100 caracteres se quita lo opcional; nunca el vehículo, el precio ni el número.
+14. Pestañas por tipo con la cantidad de cada uno; la última elegida se recuerda.
+15. En «Todos», cada título muestra su tipo.
+16. Aviso «Falta el precio» encima de los títulos.
+17. Red de seguridad: ningún título puede afirmar algo que las casillas niegan (precio fijo, sin cambio…).
+18. Remate, Llévate, Buen precio y Se vende ya solo aparecen con precio (no tienen sentido sin él).
+
+**Precio anterior y rebajas**
+19. Al bajar el precio, el anterior queda guardado solo (origen «automático»).
+20. Si el precio vuelve a subir, la rebaja desaparece sola.
+21. Un precio anterior escrito a mano se respeta.
+22. Con la misma placa ya publicada a un precio mayor, la publicación nueva detecta la rebaja.
+23. Cuatro títulos «Nuevo precio» aparecen primero (antes/ahora, de-a, ahorro).
+24. Descripción «¡Bajó de precio!» con antes, ahora y cuánto se ahorra.
+25. Las respuestas «Sobre el precio» y «Para subir la publicación» anuncian el precio nuevo.
+26. Aviso en el formulario con botón «No anunciar la rebaja».
+27. Precio tachado en la caja «Precio para Marketplace» y en el historial («Bajó de $X a $Y»).
+
+**Catálogo**
+28. Los 8 datos de la ficha (marca, modelo, año, cilindraje, carrocería, puertas, tracción, país) se completan o corrigen a mano.
+29. Cilindraje en cualquier formato: «1,6», «1600», «1.6 L», «150cc».
+30. Cada dato dice «oficial», «tuyo» o «falta»; el dato oficial se ve de sugerencia; borrar vuelve al oficial.
+31. Aviso con lo que no trajeron las fuentes y chip «Faltan N datos» en la lista.
+32. Una placa sin respuesta de ninguna fuente se puede completar a mano y ya muestra su nombre.
+33. Precio anterior automático en el catálogo y campo para escribirlo o quitarlo.
+34. «Antes $X · Nuevo precio» en la hoja del PDF, precio tachado en el índice y en WhatsApp.
+35. Corregido: el campo de precio quedaba desactualizado si el precio cambiaba desde otro lado.
+36. El kilometraje del catálogo solo acepta números.
+37. Volver a pegar una placa con un precio menor detecta la rebaja.
+38. Tracción agregada a la ficha técnica del PDF.
+
+**Sincronía de todo el ecosistema**
+39. Catálogo → publicación abierta en AutoPublicador, al instante (solo los campos que cambiaron).
+40. AutoPublicador → catálogo, al instante (solo lo que el vendedor edita; abrir una publicación no pisa nada).
+41. Catálogo → publicaciones guardadas del historial con esa placa (con título y descripción rehechos).
+42. Publicación nueva con una placa del catálogo: trae precio, datos y correcciones.
+43. «Varias placas» también trae lo del catálogo.
+44. El SRI ya no reemplaza lo que el vendedor corrigió en el catálogo.
+45. Nuevos orígenes visibles en cada campo: «catálogo» y «automático»; insignia «En el catálogo» en el historial.
+46. Lo escrito en AutoPublicador (no lo investigado en Wikipedia/Google) completa la ficha del catálogo si las fuentes no lo trajeron.
+
+**Siguientes recomendadas (no hechas todavía)**
+* Historial de precios con fecha por placa (gráfico de cuándo bajó) y aviso «lleva 30 días sin bajar».
+* Botón «Copiar los 4 títulos de este tipo» para repostear con variedad.
+* Elegir el título «del día» automáticamente para no repetir el mismo en Marketplace.
+* Sincronizar también el historial entre teléfonos con el servidor propio (hoy viaja el catálogo).

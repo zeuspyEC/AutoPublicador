@@ -76,6 +76,14 @@
 .item-estado.reservado { color: var(--alerta); border-color: var(--alerta); }
 .item-estado.vendido { color: var(--peligro); border-color: var(--peligro); }
 .item-alerta { background: transparent; border: 1px solid var(--peligro); color: var(--peligro); }
+.item-falta { font-size: .74rem; font-weight: 700; padding: .1rem .45rem; border-radius: 999px; white-space: nowrap; background: var(--alerta-claro); color: var(--alerta); }
+.item-precio { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
+.item-antes { font-size: .78rem; font-weight: 600; color: var(--texto-2); }
+.ficha-unidad { border: 1px solid var(--borde); border-radius: 12px; padding: .7rem .75rem .5rem; min-width: 0; }
+.ficha-unidad legend { font-weight: 700; padding: 0 .3rem; font-size: .9rem; }
+.ficha-unidad .campo.faltante input { border-color: var(--alerta); }
+.ficha-unidad small.ayuda { margin: .15rem 0 0; }
+.faltan-unidad strong { font-weight: 700; }
 .item-aviso { margin: 0 .75rem .75rem !important; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .editor-unidad { border-top: 1px dashed var(--borde); padding: .9rem .75rem 1rem; display: grid; gap: .75rem; }
 .editor-unidad > * { margin: 0 !important; }
@@ -258,6 +266,10 @@
 .h-indice tbody tr:nth-child(even) td { background: var(--tpc-fondo); }
 .h-indice td strong { color: var(--tpc-marino); }
 .h-indice td.num strong { font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-style: italic; font-size: 19px; }
+.h-indice td.num s { display: block; font-size: 12px; font-weight: 600; color: #6b7280; line-height: 1; }
+.h-antes { font-size: 15px; font-weight: 700; color: var(--tpc-marino); }
+.h-antes s { opacity: .7; }
+.h-antes b { background: var(--tpc-marino); color: var(--tpc-amarillo); padding: 1px 7px; border-radius: 6px; margin-left: 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
 .h-num { font-family: 'Barlow Condensed', sans-serif; font-weight: 800; color: var(--tpc-azul); width: 44px; }
 .h-sigue { margin: 6px 48px 0 !important; text-align: right; color: var(--tpc-gris); font-size: 12px; font-weight: 600; }
 .h-portada-nota { margin: auto 48px 0; display: grid; gap: 10px; color: var(--tpc-gris); font-size: 12.5px; padding-top: 14px; }

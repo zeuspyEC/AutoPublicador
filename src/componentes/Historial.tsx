@@ -7,6 +7,9 @@ import { VEHICULO_VACIO } from '../dominio/tipos'
 import type { EstadoVenta, PlacaConsultada, Publicacion } from '../servicios/almacen'
 import { Copiar } from './Copiar'
 import { VariasPlacas } from './VariasPlacas'
+import { unidadesCatalogo } from '../servicios/sincronizar'
+
+const miles = (d: string) => (+d).toLocaleString('es-EC').replace(/,/g, '.')
 import type { Ajustes, Perfil } from '../dominio/tipos'
 
 interface Props {
@@ -76,6 +79,8 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
                   <div className="meta-historial">
                     <span className={`estado ${estado}`}>{info.icono} {info.nombre}</span>
                     <span title={fecha(p.fecha)}>Guardada {haceCuanto(p.fecha)}</span>
+                    {+p.vehiculo.precioAnterior > +p.vehiculo.precio && +p.vehiculo.precio > 0 && <span className="insignia rebaja">🔻 Bajó de ${miles(p.vehiculo.precioAnterior)} a ${miles(p.vehiculo.precio)}</span>}
+                    {p.placa && unidadesCatalogo.has(p.placa) && <span className="insignia" title="Misma placa en el catálogo: precio y datos sincronizados">📄 En el catálogo</span>}
                   </div>
                   {estado === 'disponible' && dias >= DIAS_RECORDAR && <span className="recordatorio">⏰ Tiene {dias} días: conviene volver a subirla para que aparezca arriba en Marketplace.</span>}
                 </div>

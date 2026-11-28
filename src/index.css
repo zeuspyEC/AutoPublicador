@@ -147,6 +147,9 @@ textarea.entrada { font-size: 1.05rem; }
 .origen.sri { background: var(--primario); color: var(--sobre-primario); }
 .origen.manual { background: var(--alerta-claro); color: var(--alerta); }
 .origen.falta { background: var(--alerta-claro); color: var(--alerta); }
+.origen.amt { background: var(--primario); color: var(--sobre-primario); }
+.origen.catalogo { background: var(--exito-claro); color: var(--exito); border: 1px solid var(--exito); }
+.origen.auto { background: var(--superficie-2); color: var(--texto); border: 1px dashed var(--borde); }
 
 /* ---------- botones ---------- */
 .boton {
@@ -174,7 +177,9 @@ textarea.entrada { font-size: 1.05rem; }
 .chip:disabled { cursor: default; }
 .chip.copiado { background: var(--exito); border-color: var(--exito); color: var(--sobre-primario); }
 .etiquetas-fb { margin-top: 1.2rem; }
-.agregar input { min-height: 36px; padding: .35rem .7rem; border-radius: 999px; width: 150px; }
+.agregar { display: inline-flex; gap: .3rem; align-items: center; flex: 1 1 200px; min-width: 0; }
+.agregar input { min-height: 36px; padding: .35rem .7rem; border-radius: 999px; width: auto; flex: 1; min-width: 0; }
+.chip.mas { min-width: 40px; text-align: center; font-weight: 700; }
 .ejemplos { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .8rem; }
 
 /* perfil: estilos del número */
@@ -193,6 +198,7 @@ textarea.entrada { font-size: 1.05rem; }
 .fuente { display: inline-block; margin-top: .3rem; font-size: .78rem; color: var(--texto-2); }
 .aviso { background: var(--alerta-claro); color: var(--alerta); border-radius: 10px; padding: .5rem .75rem; font-size: .9rem; margin: .4rem 0; }
 .aviso.error { background: transparent; border: 1px solid var(--peligro); color: var(--peligro); }
+.aviso.ok { background: var(--exito-claro); color: var(--exito); }
 .cargando { color: var(--texto-2); }
 .cargando::before { content: '⏳ '; }
 .acciones-google { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .8rem; }
@@ -208,6 +214,12 @@ textarea.entrada { font-size: 1.05rem; }
 .lista-titulos li.elegido { border-color: var(--primario); background: var(--primario-claro); }
 .texto-titulo { font-weight: 700; border: 0; background: transparent; padding: .2rem; min-height: 0; field-sizing: content; /* crece con el texto */ }
 .lista-titulos .fila { margin-top: .2rem; justify-content: space-between; }
+.insignia { font-size: .76rem; font-weight: 700; padding: .05rem .5rem; border-radius: 999px; background: var(--superficie-2); color: var(--texto); border: 1px solid var(--borde); }
+.insignia.rebaja { background: var(--exito-claro); color: var(--exito); border-color: var(--exito); }
+.tipo-titulo { font-size: .72rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--texto-2); }
+.grupos-titulo { margin-bottom: .6rem; }
+.grupos-titulo .pestana small { opacity: .8; margin-left: .2rem; }
+.precio .antes { font-size: .95rem; color: var(--texto-2); text-decoration: line-through; flex: none; }
 .largo { font-size: .78rem; color: var(--texto-2); }
 .largo.excede { color: var(--peligro); font-weight: 700; }
 .pestanas { display: flex; gap: .4rem; overflow-x: auto; padding-bottom: .3rem; scrollbar-width: thin; }

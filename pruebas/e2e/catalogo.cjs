@@ -49,8 +49,8 @@ const LISTA = 'MCW0516 -> 3.990\nPJT-512: $2,800\nJQ051K 1.250\nGSD5678 -> 6.500
     // 3) Editar un vehículo: km, puntos a favor, deudas incluidas, foto
     await p.evaluate(() => [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes('MCW0516')).click())
     const editor = await p.$('.editor-unidad')
-    const campos = await editor.$$('input.entrada')
-    await campos[1].type('185000')
+    const campos = await editor.$$('input.entrada') // [0] = precio
+    await (await editor.$$('label.campo')).reduce(async (hecho, l) => (await hecho) || ((await l.evaluate((x) => x.textContent.startsWith('Kilometraje'))) && (await (await l.$('input')).type('185000'), true)), Promise.resolve(false))
     await (await editor.$('textarea')).type('Llantas nuevas\nRecién afinado')
     await p.evaluate(() => [...document.querySelectorAll('.editor-unidad label')].find((l) => l.textContent.includes('ya los incluye')).querySelector('input').click())
     const subir = await editor.$('.gestor-fotos input[type=file]')

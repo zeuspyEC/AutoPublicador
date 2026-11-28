@@ -40,7 +40,7 @@ export interface Vehiculo {
 }
 
 /** De dónde salió cada dato: así se sabe qué se escribió, qué se investigó y qué se corrigió a mano. */
-export type Origen = 'texto' | 'sri' | 'amt' | 'wikipedia' | 'google' | 'manual'
+export type Origen = 'texto' | 'sri' | 'amt' | 'wikipedia' | 'google' | 'manual' | 'catalogo' | 'auto' // catalogo: llegó del catálogo (misma placa); auto: precio anterior detectado
 export type Origenes = Partial<Record<keyof Vehiculo, Origen>>
 
 export interface Beneficio {
