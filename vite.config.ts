@@ -10,12 +10,13 @@ export default defineConfig({
   base: '/AutoPublicador/',
   plugins: [react()],
   define: { __VERSION__: JSON.stringify(version) },
-  // Dos páginas: la app (/) y la consulta de placas (/placas/)
+  // Tres páginas: la app (/), la consulta de placas (/placas/) y el catálogo para clientes (/catalogo/)
   build: {
     rollupOptions: {
       input: {
         app: fileURLToPath(new URL('./index.html', import.meta.url)),
         placas: fileURLToPath(new URL('./placas/index.html', import.meta.url)),
+        catalogo: fileURLToPath(new URL('./catalogo/index.html', import.meta.url)),
       },
     },
   },

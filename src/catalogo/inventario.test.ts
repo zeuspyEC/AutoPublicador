@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest'
+import type { Publicacion } from '../servicios/almacen'
+import { VEHICULO_VACIO } from '../dominio/tipos'
+import type { RespuestaConsulta } from '../placas/informe'
+import { cuentasDe, desdeHistorial, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precio, precioDeTexto, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
+
+// Misma forma que /consulta/PLACA (valores inventados)
+const consulta = (cambios: Partial<RespuestaConsulta['sri']> = {}): RespuestaConsulta => ({
+  placa: 'ABC1234', consultado: '2026-11-28T15:00:00.000Z',
+  sri: {
+    encontrada: true, registrada: 'ABC1234',
+    base: { codigoVehiculo: 1, descripcionMarca: 'CHEVROLET', descripcionModelo: 'CORSA 5P A/C 1.4L', anioAuto: 2002, descripcionPais: 'COLOMBIA', ultimoAnioPagado: 2025 },
+    rubros: [
+      { codigoRubro: 1, descripcionRubro: 'TASA SPPAT', valorRubro: 41.83, anioDesdePago: 2026, anioHastaPago: 2026 },
+      { codigoRubro: 2, descripcionRubro: '1% TRANSFERENCIA DE DOMINIO', valorRubro: 79.8, anioDesdePago: 2025, anioHastaPago: 2026, codigoTipoDeuda: 'TRANSFERENCIA' },
+    ],
+    pagos: [{ fechaDePago: '2025-02-17 10:00', tipoDeuda: 'MATRICULA', monto: 50 }],
+    resumenPagos: { totalPagos: 29, traspasos: 3, primerPago: '2006-01-27', ultimoPago: '2025-02-17' },
+    impuestoAmbiental: [],
+    ...cambios,
+  },
+  atm: { encontrada: true, registrada: 'ABC1234', marca: 'CHEVROLET', modelo: 'CORSA 5P A/C 1.', anio: '2002', revisiones: [] },
+})
+const unidad = (cambios: Partial<Unidad> = {}): Unidad => ({ ...UNIDAD_VACIA, placa: 'ABC1234', precio: 3990, agregado: '2026-11-28', consulta: consulta(), ...cambios })
+
+describe('catálogo: lista de placas con precio', () => {
+  it('entiende los formatos habituales y el punto de miles de Ecuador', () => {
+    const { filas, malas } = leerLista('MCW0516 -> 3.990\nPXT-716: $3,750\ntst411 3200\nIA123B → 1.250,50\nhola\nABC12 -> 100')
+    expect(filas).toEqual([
+      { placa: 'MCW0516', precio: 3990 }, { placa: 'PXT716', precio: 3750 }, { placa: 'TST411', precio: 3200 }, { placa: 'IA123B', precio: 1250.5 },
+    ])
+    expect(malas).toEqual(['hola', 'ABC12 -> 100'])
+  })
+  it('una placa repetida se queda con el último precio', () => {
+    expect(leerLista('ABC1234 -> 3000\nABC-1234 -> 2.900').filas).toEqual([{ placa: 'ABC1234', precio: 2900 }])
+  })
+  it('precios: miles con punto o coma, centavos con 1 o 2 cifras', () => {
+    expect([precioDeTexto('3.990'), precioDeTexto('3,990'), precioDeTexto('12.500'), precioDeTexto('3990,5'), precioDeTexto('1.250,75'), precioDeTexto('')]).toEqual([3990, 3990, 12500, 3990.5, 1250.75, 0])
+    expect([precio(3990), precio(1250.5)]).toEqual(['$3.990', '$1.250,50'])
+  })
+})
+
+describe('catálogo: ficha, cuentas y razones', () => {
+  it('ficha técnica con datos del SRI, códigos del modelo en mayúsculas y lo que escribió el vendedor', () => {
+    const f = fichaDe(unidad({ kilometraje: '185000', color: 'Rojo' }))
+    expect([f.marca, f.modelo, f.anio]).toEqual(['Chevrolet', 'Corsa 5P A/C 1.4L', '2002'])
+    expect(Object.fromEntries(f.datos)).toMatchObject({ Cilindraje: '1.4 L', Kilometraje: '185.000 km', Color: 'Rojo', 'País de origen': 'Colombia', 'Matrícula pagada hasta': '2025' })
+    expect(f.datos.every(([, v]) => v)).toBe(true) // sin casillas vacías
+  })
+  it('deudas aparte: total = precio + pendientes; incluidas: total = precio', () => {
+    const aparte = cuentasDe(unidad())
+    expect(aparte).toMatchObject({ precio: 3990, pendientes: 121.63, totalAlDia: 4111.63, consultado: true })
+    expect(aparte.rubros.map((r) => r.nombre)).toEqual(['Tasa SPPAT 2026', '1% Transferencia de Dominio 2025–2026'])
+    expect(cuentasDe(unidad({ deudas: 'incluidas' })).totalAlDia).toBe(3990)
+    expect(cuentasDe(unidad({ consulta: undefined }))).toMatchObject({ pendientes: 0, totalAlDia: 3990, consultado: false })
+  })
+  it('razones: primero lo del vendedor, luego solo hechos oficiales', () => {
+    const r = razonesDe(unidad({ destacados: '- Llantas nuevas\n\n• Recién afinado', deudas: 'incluidas' }))
+    expect(r).toEqual([
+      'Llantas nuevas', 'Recién afinado', 'El precio ya incluye los valores pendientes en el SRI ($121,63).',
+      'Marca, modelo y año verificados en dos fuentes oficiales: SRI y ATM.', 'Matrícula pagada hasta 2025.', 'Historial de pagos en el SRI desde 2006.',
+    ])
+    expect(razonesDe(unidad({ consulta: consulta({ rubros: [] }) }))).toContain('Sin valores pendientes en el SRI.')
+  })
+  it('recortar quita los pagos (no se muestran y ocupan espacio)', () => {
+    const r = recortar(consulta())
+    expect(r.sri.pagos).toBeUndefined()
+    expect(r.sri.resumenPagos?.totalPagos).toBe(29)
+  })
+})
+
+describe('catálogo: elegir y enviar', () => {
+  const lista = [
+    unidad({ placa: 'AAA1111', precio: 2550, consulta: consulta({ base: { descripcionMarca: 'MITSUBISHI', descripcionModelo: 'GALANT', anioAuto: 1995 }, rubros: [] }) }),
+    unidad({ placa: 'BBB2222', precio: 3990 }),
+    unidad({ placa: 'CCC3333', precio: 4490, estado: 'vendido' }),
+  ]
+  it('filtra por rango de precio, texto, año y sin deudas; los vendidos no salen salvo que se pidan', () => {
+    expect(filtrar(lista, FILTRO_VACIO).map((u) => u.placa)).toEqual(['AAA1111', 'BBB2222'])
+    expect(filtrar(lista, { ...FILTRO_VACIO, desde: '3.000', hasta: '5.000' }).map((u) => u.placa)).toEqual(['BBB2222'])
+    expect(filtrar(lista, { ...FILTRO_VACIO, texto: 'galant' }).map((u) => u.placa)).toEqual(['AAA1111'])
+    expect(filtrar(lista, { ...FILTRO_VACIO, anioDesde: '2000' }).map((u) => u.placa)).toEqual(['BBB2222'])
+    expect(filtrar(lista, { ...FILTRO_VACIO, sinDeudas: true }).map((u) => u.placa)).toEqual(['AAA1111'])
+    expect(filtrar(lista, { ...FILTRO_VACIO, verVendidos: true })).toHaveLength(3)
+    expect(ordenar(lista, 'precio-desc').map((u) => u.precio)).toEqual([4490, 3990, 2550])
+  })
+  it('texto para WhatsApp con precios, deudas y contacto', () => {
+    const t = textoWhatsApp(lista.slice(0, 2), { telefono: '098 765 4321', ubicacion: 'Quito' }, 'Mi Negocio')
+    expect(t).toContain('*MI NEGOCIO*')
+    expect(t).toContain('1. Mitsubishi Galant 1995 — *$2.550* · sin valores pendientes')
+    expect(t).toContain('2. Chevrolet Corsa 5P A/C 1.4L 2002 — *$3.990* + $121,63 de valores pendientes en el SRI')
+    expect(t).toContain('📞 098 765 4321')
+  })
+  it('trae del historial solo las publicaciones con placa y precio, sin repetir ni vendidas', () => {
+    const pub = (placa: string, precio: string, estado?: Publicacion['estado']): Publicacion => ({
+      id: placa, fecha: '', texto: '', origenes: {}, titulo: '', descripcion: '', placa, estado, vehiculo: { ...VEHICULO_VACIO, precio, kilometraje: '90000', color: 'Gris' },
+    })
+    const nuevas = desdeHistorial([pub('ABC1234', '5000'), pub('XYZ9876', '4200'), pub('XYZ9876', '4100'), pub('DEF5555', ''), pub('GHI7777', '3000', 'vendido')], [unidad()])
+    expect(nuevas.map((u) => [u.placa, u.precio, u.kilometraje, u.color])).toEqual([['XYZ9876', 4200, '90000', 'Gris']])
+  })
+  it('índice: hasta 10 en la portada y 22 por hoja después', () => {
+    expect(paginasIndice(9).map((p) => p.length)).toEqual([9])
+    expect(paginasIndice(40).map((p) => p.length)).toEqual([10, 22, 8])
+  })
+})

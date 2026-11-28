@@ -92,6 +92,8 @@ input, select, textarea, button { font: inherit; color: inherit; }
   padding: .6rem 1rem; padding-top: max(.6rem, env(safe-area-inset-top));
   background: var(--superficie); border-bottom: 1px solid var(--borde);
 }
+.accesos { display: flex; gap: .5rem; overflow-x: auto; padding: .5rem 16px 0; max-width: 920px; margin: 0 auto; scrollbar-width: none; }
+.accesos a { flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 0 .8rem; border-radius: 999px; border: 1px solid var(--borde); background: var(--superficie); color: var(--primario); font-weight: 600; font-size: .88rem; text-decoration: none; }
 .marca-app { display: flex; flex-direction: column; min-width: 0; }
 .marca-app strong { color: var(--primario); font-size: 1.05rem; }
 .marca-app small { color: var(--texto-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

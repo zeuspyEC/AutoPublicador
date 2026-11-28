@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Copiar } from '../componentes/Copiar'
 import { copiar } from '../servicios/almacen'
-import { normalizarPlaca, placaValida, SERVIDOR_PLACAS } from '../servicios/placa'
+import { normalizarPlaca, placaValida } from '../servicios/placa'
+import { pedirAmt, pedirConsulta, titulo } from './consulta'
+import { almacenCatalogo, precio as precioTexto, precioDeTexto, recortar, UNIDAD_VACIA } from '../catalogo/inventario'
+import { contacto as contactoNegocio, LOGO } from '../catalogo/marca'
 import {
   avisosDe, compararFuentes, dinero, fecha, FUENTES_MANUALES, informeTexto, interpretacion, km, kilometraje, NOMBRE_FUENTE, nivelDeVerificacion,
   textoNivel, valoresPendientes, type AmtConsulta, type Fuente, type MedicionAmt, type RespuestaConsulta, type SriConsulta,
 } from './informe'
 
-/** Servidor de consultas; `ap.placas.servidor` permite probar con uno local (wrangler dev). */
-const servidor = () => { try { return localStorage.getItem('ap.placas.servidor') || SERVIDOR_PLACAS } catch { return SERVIDOR_PLACAS } }
 type EstadoAmt = 'cargando' | 'listo' | 'sin-respuesta'
 
 const CLAVE_RECIENTES = 'ap.placas.recientes'
@@ -22,10 +23,6 @@ const TEMAS: Record<Tema, { icono: string; nombre: string; siguiente: Tema }> = 
 
 const leer = <T,>(clave: string, defecto: T): T => { try { return (JSON.parse(localStorage.getItem(clave) ?? 'null') as T) ?? defecto } catch { return defecto } }
 const guardar = (clave: string, v: unknown) => { try { localStorage.setItem(clave, JSON.stringify(v)) } catch { /* sin almacenamiento */ } }
-/** «IMPUESTOS SRI Y TASAS» → «Impuestos SRI y Tasas» (siglas en mayúsculas, preposiciones en minúscula). */
-const titulo = (s?: unknown) => String(s ?? '').toLowerCase().replace(/(^|\s|-)(\p{L})/gu, (_, a, b) => a + b.toUpperCase())
-  .replace(/(?<=\s)(De|Del|La|Las|Los|Y|E|A|En)(?=\s)/g, (m) => m.toLowerCase())
-  .replace(/\b(Sri|Ant|Amt|Atm|Cte|Sppat|Iacv|Rtv|Camv|Cpn|Suv|Usa)\b/g, (m) => m.toUpperCase())
 const si = (x: unknown) => x === true || /^(s|si|sí|true)$/i.test(String(x ?? '').trim())
 
 function aplicarTema(t: Tema) {
@@ -34,32 +31,6 @@ function aplicarTema(t: Tema) {
   else r.dataset.tema = t
   const oscuro = t === 'oscuro' || (t === 'sistema' && matchMedia('(prefers-color-scheme: dark)').matches)
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', oscuro ? '#0b1020' : '#1e3a8a')
-}
-
-/** Revisión técnica de la AMT (ruta aparte): null si no respondió. */
-async function pedirAmt(placa: string, nuevo: boolean): Promise<AmtConsulta | null> {
-  const c = new AbortController()
-  const t = setTimeout(() => c.abort(), 60000)
-  try {
-    const r = await fetch(`${servidor()}/amt/${placa}${nuevo ? '?nuevo=1' : ''}`, { signal: c.signal, headers: { Accept: 'application/json' } })
-    const j = r.ok ? await r.json().catch(() => null) : null
-    return j?.amt && !j.amt.error ? (j.amt as AmtConsulta) : null
-  } catch { return null } finally { clearTimeout(t) }
-}
-
-async function pedirConsulta(placa: string, nuevo: boolean): Promise<RespuestaConsulta> {
-  const c = new AbortController()
-  const t = setTimeout(() => c.abort(), 70000)
-  try {
-    const r = await fetch(`${servidor()}/consulta/${placa}${nuevo ? '?nuevo=1' : ''}`, { signal: c.signal, headers: { Accept: 'application/json' } })
-    const j = await r.json().catch(() => null)
-    if (!r.ok || !j) throw new Error(j?.error ?? `El servidor respondió ${r.status}.`)
-    return j as RespuestaConsulta
-  } catch (e) {
-    if ((e as Error).name === 'AbortError') throw new Error('Las fuentes tardaron demasiado en responder. Intenta otra vez.')
-    if (e instanceof TypeError) throw new Error(navigator.onLine ? 'No se pudo conectar con el servidor de consultas. Intenta otra vez.' : 'No tienes conexión a internet.')
-    throw e
-  } finally { clearTimeout(t) }
 }
 
 export function ConsultaPlacas() {
@@ -124,6 +95,7 @@ export function ConsultaPlacas() {
 
   return (
     <div className="consulta-placas">
+      <MarcaImpresion />
       <header className="cabecera-placas">
         <div>
           <h1>Consulta de placas</h1>
@@ -157,7 +129,7 @@ export function ConsultaPlacas() {
 
       <footer className="pie-placas">
         <p>Solo se muestran datos del vehículo: ningún dato del propietario. Las consultas se guardan 6 horas para no sobrecargar las fuentes oficiales.</p>
-        <p><a href="../">Ir a AutoPublicador</a></p>
+        <p><a href="../">Ir a AutoPublicador</a> · <a href="../catalogo/">Catálogo para clientes</a></p>
       </footer>
     </div>
   )
@@ -230,9 +202,10 @@ function Resultado({ datos, estadoAmt, actualizar }: { datos: RespuestaConsulta;
           <Copiar texto={texto} etiqueta="Copiar informe" principal />
           <a className="boton secundario" href={`https://wa.me/?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer">Enviar por WhatsApp</a>
           <button type="button" className="boton secundario" onClick={() => void compartir()}>Compartir enlace</button>
-          <button type="button" className="boton secundario" onClick={() => print()}>Imprimir o PDF</button>
+          <button type="button" className="boton secundario" onClick={() => print()} title="Informe técnico completo con la marca del negocio">Imprimir informe</button>
           <button type="button" className="boton secundario" onClick={actualizar} title="Vuelve a consultar las fuentes sin usar la copia guardada">Actualizar datos</button>
         </div>
+        {(sri.encontrada || atm.encontrada) && <AlCatalogo datos={datos} />}
       </section>
 
       {avisos.length > 0 && (
@@ -532,5 +505,47 @@ function OtrasFuentes({ placa, conAmt }: { placa: string; conAmt: boolean }) {
         ))}
       </ul>
     </section>
+  )
+}
+
+/** Agrega el vehículo consultado al catálogo para clientes (con su precio) y lleva a su ficha en PDF. */
+function AlCatalogo({ datos }: { datos: RespuestaConsulta }) {
+  const ya = almacenCatalogo.leer().find((u) => u.placa === datos.placa)
+  const [precio, setPrecio] = useState(ya ? String(ya.precio) : '')
+  const [listo, setListo] = useState(!!ya)
+  const valor = precioDeTexto(precio)
+  function agregar() {
+    const lista = almacenCatalogo.leer()
+    const i = lista.findIndex((u) => u.placa === datos.placa)
+    const unidad = { ...UNIDAD_VACIA, ...(i >= 0 ? lista[i] : {}), placa: datos.placa, precio: valor, agregado: new Date().toISOString(), consulta: recortar(datos), error: undefined }
+    if (i >= 0) lista[i] = unidad; else lista.push(unidad)
+    almacenCatalogo.guardar(lista)
+    setListo(true)
+  }
+  return (
+    <form className="al-catalogo no-imprimir" onSubmit={(e) => { e.preventDefault(); if (valor > 0) agregar() }}>
+      <label htmlFor="precio-catalogo">Precio de venta para el catálogo</label>
+      <div className="fila">
+        <input id="precio-catalogo" className="entrada" inputMode="decimal" placeholder="$ 3.990" value={precio} onChange={(e) => { setPrecio(e.target.value); setListo(false) }} />
+        <button type="submit" className="boton principal" disabled={!(valor > 0)}>{ya && listo ? 'Actualizar precio' : 'Agregar al catálogo'}</button>
+        {listo && <a className="boton secundario" href={`../catalogo/?placa=${datos.placa}`}>Ver ficha PDF ({precioTexto(valor)})</a>}
+      </div>
+    </form>
+  )
+}
+
+/** Cabecera y marca de agua del negocio: solo al imprimir o guardar el informe en PDF. */
+function MarcaImpresion() {
+  const [c] = useState(contactoNegocio)
+  const [hoy] = useState(() => new Date().toLocaleDateString('es-EC', { day: 'numeric', month: 'long', year: 'numeric' }))
+  return (
+    <div className="marca-impresion" aria-hidden="true">
+      <img className="marca-impresion-agua" src={LOGO} alt="" />
+      <div className="marca-impresion-cabecera">
+        <img src={LOGO} alt="" />
+        <div><strong>Informe vehicular</strong><span>Datos oficiales del vehículo · {hoy}</span></div>
+        {c.telefono && <p>{c.negocio}<b>{c.telefono}</b></p>}
+      </div>
+    </div>
   )
 }

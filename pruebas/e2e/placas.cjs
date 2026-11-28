@@ -65,6 +65,13 @@ const { abrirApp, navegador, medirContraste, SALIDA } = require('./comun.cjs')
     await contraste('resultado (claro)')
     await foto('resultado-claro')
 
+    // 3a) Agregar al catálogo para clientes con su precio
+    await p.type('#precio-catalogo', '4.500')
+    await p.click('.al-catalogo button[type=submit]')
+    const enCatalogo = await p.evaluate(() => JSON.parse(localStorage.getItem('ap.catalogo') ?? '[]').find((u) => u.placa === 'GSD5678'))
+    exigir(enCatalogo?.precio === 4500 && enCatalogo?.consulta?.sri?.encontrada && !enCatalogo.consulta.sri.pagos, 'agrega la placa al catálogo con su precio y sus datos (sin los pagos)')
+    exigir((await p.$eval('.al-catalogo a', (a) => a.getAttribute('href'))) === '../catalogo/?placa=GSD5678', 'enlace a su ficha PDF en el catálogo')
+
     // 3b) AMT de Quito
     await esperarAmt()
     if (servidor) {
@@ -128,6 +135,8 @@ const { abrirApp, navegador, medirContraste, SALIDA } = require('./comun.cjs')
     await p.emulateMediaType('print')
     const ocultos = await p.evaluate(() => ['.buscador-placa', '.acciones', '.otras-fuentes'].every((s) => { const e = document.querySelector(s); return !e || getComputedStyle(e.closest('.no-imprimir') ?? e).display === 'none' }))
     exigir(ocultos, 'al imprimir se ocultan buscador, botones y enlaces')
+    const marca = await p.evaluate(() => { const m = document.querySelector('.marca-impresion'); return m && getComputedStyle(m).display !== 'none' ? m.textContent : '' })
+    exigir(marca.includes('Informe vehicular') && marca.includes('098 765 4321') && !marca.includes('Vendedor de Prueba'), 'al imprimir: cabecera con la marca y el número (sin el nombre del vendedor)')
     await p.emulateMediaType('screen')
 
     exigir(!errores.length, `sin errores de JavaScript${errores.length ? ': ' + errores.join(' | ') : ''}`)

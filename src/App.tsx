@@ -380,6 +380,10 @@ export default function App() {
           ))}
         </nav>
       </header>
+      <nav className="accesos" aria-label="Otras herramientas">
+        <a href="catalogo/">📄 Catálogo PDF para clientes</a>
+        <a href="placas/">🔎 Consulta de placas</a>
+      </nav>
       {!enLinea && <div className="sin-conexion" role="status">📴 Sin conexión: puedes editar y copiar; la placa y la investigación necesitan internet.</div>}
 
       <main className="contenido">

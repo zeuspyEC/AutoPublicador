@@ -100,11 +100,28 @@
 .otras-fuentes li > div { display: grid; min-width: 0; flex: 1 1 200px; }
 .otras-fuentes small { color: var(--texto-2); }
 
+.al-catalogo { margin-top: .9rem; padding-top: .8rem; border-top: 1px dashed var(--borde); }
+.al-catalogo label { font-weight: 600; font-size: .92rem; }
+.al-catalogo input { max-width: 160px; font-weight: 700; }
+
+/* Marca del negocio: solo en el informe impreso o guardado en PDF */
+.marca-impresion { display: none; }
+
 .pie-placas { color: var(--texto-2); font-size: .85rem; text-align: center; }
 .pie-placas a { color: var(--primario); }
 
 @media print {
-  .no-imprimir, .buscador-placa, .boton.tema, .pie-placas a { display: none !important; }
+  .no-imprimir, .buscador-placa, .boton.tema, .pie-placas a, .cabecera-placas { display: none !important; }
+  body, .consulta-placas { background: #fff !important; }
+  .marca-impresion { display: block; }
+  .marca-impresion-agua { position: fixed; left: 50%; top: 50%; width: 78%; transform: translate(-50%, -50%) rotate(-16deg); opacity: .06; z-index: -1; }
+  .marca-impresion-cabecera { display: flex; align-items: center; gap: 14px; background: #0c1a57; color: #fff; border-bottom: 5px solid #ffe600; border-radius: 10px; padding: 10px 16px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .marca-impresion-cabecera img { height: 52px; background: #ffe600; border-radius: 8px; padding: 4px 8px; }
+  .marca-impresion-cabecera div { flex: 1; display: grid; }
+  .marca-impresion-cabecera strong { font-size: 1.35rem; text-transform: uppercase; font-style: italic; letter-spacing: .02em; }
+  .marca-impresion-cabecera span { color: #ffe600; font-size: .8rem; }
+  .marca-impresion-cabecera p { margin: 0; display: grid; text-align: right; font-size: .78rem; }
+  .marca-impresion-cabecera b { color: #ffe600; font-size: 1.2rem; }
   .consulta-placas { max-width: none; padding: 0; }
   .tarjeta { box-shadow: none; break-inside: avoid; }
   .detalle { display: block; }
