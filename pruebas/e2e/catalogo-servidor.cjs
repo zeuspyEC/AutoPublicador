@@ -21,6 +21,13 @@ const URL_SERVIDOR = `http://localhost:${PUERTO}`
   const app = await abrirApp()
   const pagina = app.url.replace(/\/?$/, '/') + 'catalogo/'
   const { b, p, errores } = await navegador(pagina)
+  // Página publicada (https) → servidor en este equipo: Chrome pide «acceso a la red local»; aquí se concede como lo haría la persona
+  const permitirRedLocal = async (contexto) => {
+    if (!pagina.startsWith('https:')) return
+    const s = await b.target().createCDPSession()
+    await s.send('Browser.grantPermissions', { origin: new URL(pagina).origin, permissions: ['loopbackNetwork'], ...(contexto ? { browserContextId: contexto } : {}) })
+  }
+  await permitirRedLocal()
   const fallos = []
   const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
   const esperar = (pg, f, arg, ms = 15000) => pg.waitForFunction(f, { timeout: ms, polling: 250 }, arg).then(() => true, () => false)
@@ -53,6 +60,7 @@ const URL_SERVIDOR = `http://localhost:${PUERTO}`
 
     // 3) Otro teléfono (otro navegador, sin nada guardado) conectado al mismo servidor
     const ctx = await b.createBrowserContext()
+    await permitirRedLocal(ctx.id)
     const q = await ctx.newPage()
     await q.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     await q.goto(pagina, { waitUntil: 'networkidle0' })

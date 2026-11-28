@@ -32,7 +32,9 @@ vehículos en el teléfono, **«Pasar N de este teléfono al servidor»** (no bo
 
 * **En la misma Wi-Fi:** abre `http://IP-DEL-PC:8790/AutoPublicador/` (el servidor también sirve la app; ejecuta antes
   `npm run build`). Windows puede pedir permiso en el firewall la primera vez: acéptalo para «redes privadas».
-* **Desde la página publicada (https):** el navegador solo deja usar `http://localhost`. Para usar el servidor desde
+* **En este PC desde la página publicada:** Chrome pregunta si `zeuspyec.github.io` puede usar dispositivos de la
+  **red local**: toca **Permitir** (o actívalo en el candado junto a la dirección).
+* **Desde la página publicada (https) en otro equipo:** el navegador solo deja usar `http://localhost`. Para usar el servidor desde
   cualquier lugar necesita una dirección **https**: es lo que tendrá el servidor contratado (ver «Migrar»).
 
 ## Migrar al servidor contratado (en Ecuador)

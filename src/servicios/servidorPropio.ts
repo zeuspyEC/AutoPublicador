@@ -41,6 +41,9 @@ export async function probarServidor(c: ConfigServidor): Promise<{ salud?: Salud
     if (cat.status === 401) return { salud, error: 'La clave no es correcta: cópiala del archivo datos/clave.txt del servidor.' }
     return { salud }
   } catch {
+    // Chrome pide permiso para que una página de internet use un servidor de este equipo o de la red Wi-Fi
+    if (location.protocol === 'https:' && /^http:\/\/(localhost|127\.0\.0\.1)/.test(url))
+      return { error: 'No se pudo conectar. Si Chrome preguntó por el «acceso a la red local», toca «Permitir» (o actívalo en el candado junto a la dirección) y vuelve a probar. Revisa también que el servidor esté encendido.' }
     return { error: 'No se pudo conectar. Revisa que el servidor esté encendido y la dirección.' }
   }
 }
