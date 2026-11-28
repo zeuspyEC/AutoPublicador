@@ -64,11 +64,19 @@ export function placaValida(p: string): boolean {
 export const urlBaseSri = (placa: string) => `${SRI_REST}/BaseVehiculo/obtenerPorNumeroPlacaOPorNumeroCampvOPorNumeroCpn?numeroPlacaCampvCpn=${placa}`
 const urlRubrosSri = (codigo: number) => `${SRI_REST}/ConsultaRubros/obtenerPorCodigoVehiculo?codigoVehiculo=${codigo}`
 
+/** Clave del servidor propio (`ap.servidor`) si la dirección es la suya: puede exigirla también en las consultas. */
+function claveServidorPropio(url: string): Record<string, string> {
+  try {
+    const c = JSON.parse(localStorage.getItem('ap.servidor') ?? 'null') as { url?: string; clave?: string } | null
+    return c?.url && c.clave && url.startsWith(c.url.replace(/\/+$/, '')) ? { 'X-Clave': c.clave } : {}
+  } catch { return {} }
+}
+
 async function conTiempo(pedir: Pedir, url: string, ms: number, mode: RequestMode = 'cors') {
   const c = new AbortController()
   const t = setTimeout(() => c.abort(), ms)
   try {
-    return await pedir(url, mode === 'cors' ? { signal: c.signal, headers: { Accept: 'application/json' } } : { signal: c.signal, mode })
+    return await pedir(url, mode === 'cors' ? { signal: c.signal, headers: { Accept: 'application/json', ...claveServidorPropio(url) } } : { signal: c.signal, mode })
   } finally { clearTimeout(t) }
 }
 

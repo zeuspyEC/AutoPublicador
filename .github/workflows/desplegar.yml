@@ -32,6 +32,10 @@ jobs:
         run: npm run test:integracion
         continue-on-error: true # si Wikipedia no responde en ese momento, no bloquea la publicación
       - run: npm run build
+      - name: App compilada en un zip (el servidor del teléfono la descarga y la sirve en la red Wi-Fi)
+        run: |
+          echo "${GITHUB_SHA::7} $(node -p "require('./package.json').version")" > dist/version.txt
+          (cd dist && zip -qr ../app.zip .) && mv app.zip dist/app.zip
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

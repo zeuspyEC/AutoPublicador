@@ -13,7 +13,7 @@ copia esta carpeta y se cambia la dirección en la app. Hace tres cosas:
 Solo datos del VEHÍCULO: nunca se consultan ni se devuelven datos del propietario. No se saltan captchas ni se imita el
 origen de ningún sitio. El catálogo y las fotos piden la clave de acceso (datos/clave.txt).
 
-Uso:  .venv\\Scripts\\python servidor.py      (o iniciar.bat)     Variables: AP_PUERTO, AP_DATOS, AP_RESPALDO_SRI, AP_ORIGENES
+Uso:  .venv\\Scripts\\python servidor.py      (o iniciar.bat)     Variables: AP_PUERTO, AP_DATOS, AP_APP, AP_RESPALDO_SRI, AP_ORIGENES, AP_CONSULTAS_CON_CLAVE
 """
 from __future__ import annotations
 
@@ -44,7 +44,9 @@ MAX_FOTOS = 15
 MAX_FOTO_BYTES = 6 * 1024 * 1024
 
 ORIGENES = [re.compile(r"^https://zeuspyec\.github\.io$"), re.compile(r"^http://localhost(:\d+)?$"), re.compile(r"^http://127\.0\.0\.1(:\d+)?$"),
-            re.compile(r"^http://192\.168\.\d+\.\d+(:\d+)?$"), re.compile(r"^http://10\.\d+\.\d+\.\d+(:\d+)?$")]
+            re.compile(r"^http://192\.168\.\d+\.\d+(:\d+)?$"), re.compile(r"^http://10\.\d+\.\d+\.\d+(:\d+)?$"),
+            re.compile(r"^http://172\.(1[6-9]|2\d|3[01])\.\d+\.\d+(:\d+)?$")]
+CONSULTAS_CON_CLAVE = os.environ.get("AP_CONSULTAS_CON_CLAVE", "") in ("1", "si", "sí", "true")
 ORIGENES += [re.compile("^" + re.escape(o.strip()) + "$") for o in os.environ.get("AP_ORIGENES", "").split(",") if o.strip()]
 
 SRI = "https://srienlinea.sri.gob.ec/sri-matriculacion-vehicular-recaudacion-servicio-internet/rest"
@@ -432,6 +434,7 @@ CLAVE_APP = web.AppKey("almacen", Almacen)
 CLAVE_FUENTES = web.AppKey("fuentes", Fuentes)
 CLAVE_ACCESO = web.AppKey("clave", str)
 CLAVE_CLIENTES = web.AppKey("clientes", set)
+CLAVE_PROTEGIDAS = web.AppKey("consultas_con_clave", bool)
 
 
 def origen_permitido(origen: str | None) -> bool:
@@ -494,7 +497,8 @@ async def avisar(app: web.Application, evento: dict, excepto: str | None = None)
 async def salud(request: web.Request):
     f = request.app[CLAVE_FUENTES]
     return json_r({"ok": True, "servicio": "AutoPublicador · servidor propio", "version": VERSION, "capacidades": ["sri", "atm", "amt", "catalogo", "fotos", "tiempo-real"],
-                   "fuentes": f.estado, "sriDirecto": time.time() >= f.sri_sin_acceso_hasta, "conectados": len(request.app[CLAVE_CLIENTES])})
+                   "fuentes": f.estado, "sriDirecto": time.time() >= f.sri_sin_acceso_hasta, "conectados": len(request.app[CLAVE_CLIENTES]),
+                   "consultasConClave": request.app[CLAVE_PROTEGIDAS], "red": f"http://{ip_local()}:{PUERTO}"})
 
 
 async def consulta(request: web.Request):
@@ -632,6 +636,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None) -> web
     app = web.Application(middlewares=[cors], client_max_size=MAX_FOTO_BYTES + 1024)
     app[CLAVE_APP] = Almacen(carpeta)
     app[CLAVE_ACCESO] = clave_de_acceso(carpeta)
+    app[CLAVE_PROTEGIDAS] = CONSULTAS_CON_CLAVE
     app[CLAVE_CLIENTES] = set()
 
     async def al_iniciar(a: web.Application):
@@ -648,9 +653,12 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None) -> web
     app.on_cleanup.append(al_cerrar)
     r = app.router
     r.add_get("/salud", salud)
-    r.add_get("/consulta/{placa}", consulta)
-    r.add_get("/amt/{placa}", amt)
-    r.add_get("/placa/{placa}", placa_sri)
+    # Con AP_CONSULTAS_CON_CLAVE=1 (siempre en el teléfono-servidor y si se abre a internet) las consultas también piden
+    # la clave: nadie más puede usar este equipo para consultar placas.
+    protegida = con_clave if CONSULTAS_CON_CLAVE else (lambda h: h)
+    r.add_get("/consulta/{placa}", protegida(consulta))
+    r.add_get("/amt/{placa}", protegida(amt))
+    r.add_get("/placa/{placa}", protegida(placa_sri))
     r.add_get("/catalogo", catalogo)
     r.add_put("/catalogo/{placa}", guardar_unidad)
     r.add_delete("/catalogo/{placa}", borrar_unidad)
@@ -661,7 +669,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None) -> web
     r.add_delete("/fotos/{placa}/{id}", borrar_foto)
     r.add_get("/ws", tiempo_real)
     # La app compilada (npm run build) también se sirve aquí: en la misma red Wi-Fi el teléfono la abre sin internet
-    dist = RAIZ.parent / "dist"
+    dist = Path(os.environ.get("AP_APP", RAIZ.parent / "dist"))  # en el teléfono: la app descargada (app.zip)
     if dist.exists():
         async def ir_a_app(_):
             raise web.HTTPFound("/AutoPublicador/")

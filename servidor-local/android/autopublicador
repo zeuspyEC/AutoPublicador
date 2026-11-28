@@ -1,0 +1,325 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# AutoPublicador · servidor propio en el teléfono (Termux).
+# El servidor corre directo en Termux (Python): más liviano y estable que dentro de Kali (proot), arranca solo al
+# encender el teléfono (Termux:Boot), se reinicia si se cae, hace un respaldo diario y avisa con una notificación.
+#
+#   autopublicador instalar      primera vez (o para reparar): dependencias, código, app, arranque automático
+#   autopublicador iniciar       enciende el servidor (si ya está encendido, solo muestra el estado)
+#   autopublicador detener       lo apaga
+#   autopublicador reiniciar     apaga y enciende
+#   autopublicador estado        dirección, clave, fuentes y conexiones
+#   autopublicador clave         muestra la clave de acceso
+#   autopublicador registro      últimas líneas del registro (en vivo con: registro -f)
+#   autopublicador actualizar    trae la última versión del servidor y de la app, y reinicia
+#   autopublicador respaldo      copia de seguridad ahora (catálogo, fotos y clave) en /sdcard/AutoPublicador/respaldos
+#   autopublicador importar X    trae los datos de otro servidor (carpeta «datos» o su .zip / .tar.gz)
+#   autopublicador publico       acceso desde fuera de la casa con https (Cloudflare, gratis; la dirección cambia al reiniciar)
+#   autopublicador escritorio    enciende también el escritorio de Kali (VNC :1) con tu comando «nh»
+set -u
+
+BASE="$HOME/autopublicador"
+CODIGO="$BASE/codigo"
+APP="$BASE/app"
+DATOS="$BASE/datos"
+VENV="$BASE/.venv"
+REG="$BASE/registro.log"
+PIDF="$BASE/vigilante.pid"
+TPIDF="$BASE/tunel.pid"
+TURL="$BASE/tunel.txt"
+CONF="$BASE/ajustes.conf"
+REPO="https://github.com/zeuspyEC/AutoPublicador"
+SITIO="https://zeuspyec.github.io/AutoPublicador"
+
+# Ajustes (se cambian en ~/autopublicador/ajustes.conf)
+PUERTO=8790
+PUBLICO=0           # 1 = abrir también el acceso https desde internet al encender
+ESCRITORIO=0        # 1 = encender también el escritorio de Kali (VNC) al encender
+RESPALDOS="/sdcard/AutoPublicador/respaldos"
+GUARDAR_RESPALDOS=14
+[ -f "$CONF" ] && . "$CONF"
+
+export AP_PUERTO="$PUERTO" AP_DATOS="$DATOS" AP_APP="$APP" AP_CONSULTAS_CON_CLAVE=1
+YO="$(command -v autopublicador 2>/dev/null || echo "$0")"
+
+ok()    { printf '\033[32m✔\033[0m %s\n' "$*"; }
+info()  { printf '\033[36m•\033[0m %s\n' "$*"; }
+aviso() { printf '\033[33m!\033[0m %s\n' "$*"; }
+falla() { printf '\033[31m✖\033[0m %s\n' "$*" >&2; }
+ahora() { date '+%Y-%m-%d %H:%M:%S'; }
+anotar() { echo "[$(ahora)] $*" >> "$REG"; }
+
+salud() { curl -fsS -m 4 "http://127.0.0.1:$PUERTO/salud" 2>/dev/null; }
+vivo()  { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF" 2>/dev/null)" 2>/dev/null; }
+clave() { cat "$DATOS/clave.txt" 2>/dev/null; }
+dato()  { "$VENV/bin/python" -c "import json,sys; d=json.load(sys.stdin); print(d.get('$1', ''))" 2>/dev/null; }
+hay()   { command -v "$1" >/dev/null 2>&1; }
+
+notificar() { # notificación fija con el estado (necesita la app Termux:API y «pkg install termux-api»)
+  hay termux-notification || return 0
+  local red; red="$(salud | dato red)"
+  termux-notification --id autopublicador --ongoing --priority low \
+    --title "AutoPublicador · servidor encendido" \
+    --content "En este teléfono: http://127.0.0.1:$PUERTO · Wi-Fi: ${red:-sin red}$( [ -s "$TURL" ] && echo " · Internet: $(cat "$TURL")")" \
+    --button1 "Estado" --button1-action "$YO estado > $BASE/estado.txt; termux-toast -g bottom \"\$(head -c 300 $BASE/estado.txt)\"" \
+    --button2 "Reiniciar" --button2-action "$YO reiniciar" \
+    --button3 "Apagar" --button3-action "$YO detener" >/dev/null 2>&1 || true
+}
+alerta() { hay termux-notification && termux-notification --id autopublicador-alerta --title "AutoPublicador" --content "$1" >/dev/null 2>&1 || true; }
+
+rotar_registro() { [ -f "$REG" ] && [ "$(wc -c < "$REG")" -gt 5000000 ] && mv -f "$REG" "$REG.1"; true; }
+
+# ───────────────────────── respaldos ─────────────────────────
+respaldo() {
+  [ -d "$DATOS" ] || { falla "Aún no hay datos que respaldar."; return 1; }
+  local destino="$RESPALDOS"
+  mkdir -p "$destino" 2>/dev/null && touch "$destino/.prueba" 2>/dev/null && rm -f "$destino/.prueba" || destino="$BASE/respaldos"
+  mkdir -p "$destino"
+  local tmp; tmp="$(mktemp -d)"
+  # Copia en caliente de la base (modo WAL): nunca queda a medio escribir aunque el servidor esté trabajando
+  "$VENV/bin/python" - "$DATOS/autopublicador.db" "$tmp/autopublicador.db" <<'PY' || { falla "No se pudo copiar la base de datos."; rm -rf "$tmp"; return 1; }
+import sqlite3, sys
+origen, destino = sys.argv[1], sys.argv[2]
+a, b = sqlite3.connect(origen), sqlite3.connect(destino)
+with b: a.backup(b)
+a.close(); b.close()
+PY
+  cp "$DATOS/clave.txt" "$tmp/" 2>/dev/null
+  [ -d "$DATOS/fotos" ] && cp -r "$DATOS/fotos" "$tmp/"
+  local archivo="$destino/autopublicador-$(date +%Y-%m-%d_%H%M).tar.gz"
+  tar -czf "$archivo" -C "$tmp" . && rm -rf "$tmp"
+  # Se guardan los últimos $GUARDAR_RESPALDOS
+  ls -1t "$destino"/autopublicador-*.tar.gz 2>/dev/null | tail -n +$((GUARDAR_RESPALDOS + 1)) | while read -r viejo; do rm -f -- "$viejo"; done
+  ok "Respaldo: $archivo"
+  date +%Y-%m-%d > "$BASE/ultimo-respaldo"
+}
+respaldo_diario() { [ "$(cat "$BASE/ultimo-respaldo" 2>/dev/null)" = "$(date +%Y-%m-%d)" ] || respaldo >> "$REG" 2>&1 || true; }
+
+# ───────────────────────── vigilantes (en segundo plano) ─────────────────────────
+_vigilar() {
+  echo $$ > "$PIDF"
+  local hijo=0 fallos=0 inicio codigo
+  trap '[ "$hijo" -gt 0 ] && kill "$hijo" 2>/dev/null; exit 0' TERM INT
+  while true; do
+    respaldo_diario
+    anotar "Encendiendo el servidor (puerto $PUERTO)…"
+    ( cd "$CODIGO/servidor-local" && exec "$VENV/bin/python" -u servidor.py ) >> "$REG" 2>&1 &
+    hijo=$!
+    inicio=$(date +%s)
+    # Cada minuto: respaldo del día (una vez) y revisión de que responde; si se colgó 3 minutos seguidos, se reinicia
+    # (se mira cada 5 s si sigue vivo, para volver a encenderlo enseguida si se cae)
+    local sin_respuesta=0 vuelta=0
+    while kill -0 "$hijo" 2>/dev/null; do
+      sleep 5 & wait $!
+      vuelta=$((vuelta + 1)); [ $((vuelta % 12)) -eq 0 ] || continue
+      respaldo_diario
+      if salud >/dev/null; then sin_respuesta=0; else sin_respuesta=$((sin_respuesta + 1)); fi
+      if [ "$sin_respuesta" -ge 3 ]; then anotar "No responde hace 3 minutos: se reinicia."; kill "$hijo" 2>/dev/null; sin_respuesta=0; fi
+    done
+    wait "$hijo"; codigo=$?
+    anotar "El servidor se detuvo (código $codigo). Se vuelve a encender."
+    alerta "El servidor se detuvo y se está volviendo a encender."
+    # Si cae enseguida varias veces seguidas (sin internet, error), espera más para no gastar batería
+    if [ $(( $(date +%s) - inicio )) -lt 30 ]; then fallos=$((fallos + 1)); else fallos=0; fi
+    sleep $(( fallos > 5 ? 60 : 5 ))
+    rotar_registro
+  done
+}
+
+_tunel() {
+  echo $$ > "$TPIDF"
+  local hijo=0
+  trap '[ "$hijo" -gt 0 ] && kill "$hijo" 2>/dev/null; rm -f "$TURL"; exit 0' TERM INT
+  while true; do
+    : > "$BASE/tunel.log"
+    cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PUERTO" >> "$BASE/tunel.log" 2>&1 &
+    hijo=$!
+    for _ in $(seq 1 40); do
+      url="$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$BASE/tunel.log" | head -1)"
+      [ -n "$url" ] && { echo "$url" > "$TURL"; anotar "Acceso desde internet: $url"; notificar; break; }
+      sleep 1
+    done
+    wait "$hijo"
+    rm -f "$TURL"; anotar "El acceso desde internet se cortó; se vuelve a abrir."
+    sleep 10
+  done
+}
+
+# ───────────────────────── comandos ─────────────────────────
+iniciar() {
+  if vivo && salud >/dev/null; then ok "El servidor ya está encendido."; estado; return 0; fi
+  [ -x "$VENV/bin/python" ] || { falla "Falta instalar: ejecuta «autopublicador instalar»."; return 1; }
+  hay termux-wake-lock && termux-wake-lock  # que Android no lo duerma con la pantalla apagada
+  rotar_registro
+  if ! vivo; then nohup bash "$YO" _vigilar >/dev/null 2>&1 & fi
+  info "Encendiendo…"
+  for _ in $(seq 1 45); do salud >/dev/null && break; sleep 1; done
+  if ! salud >/dev/null; then
+    falla "El servidor no respondió. Últimas líneas del registro:"; tail -n 15 "$REG"; return 1
+  fi
+  ok "Servidor encendido."
+  [ "$PUBLICO" = 1 ] && publico >/dev/null
+  [ "$ESCRITORIO" = 1 ] && escritorio
+  notificar
+  estado
+}
+
+detener() {
+  [ -f "$TPIDF" ] && kill "$(cat "$TPIDF")" 2>/dev/null; pkill -f "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:$PUERTO" 2>/dev/null
+  if vivo; then kill "$(cat "$PIDF")" 2>/dev/null; fi
+  for _ in $(seq 1 10); do salud >/dev/null || break; sleep 0.5; done
+  pkill -f "$CODIGO/servidor-local" 2>/dev/null; pkill -f "python -u servidor.py" 2>/dev/null
+  rm -f "$PIDF" "$TPIDF" "$TURL"
+  hay termux-notification-remove && termux-notification-remove autopublicador 2>/dev/null
+  hay termux-wake-unlock && termux-wake-unlock
+  anotar "Servidor apagado a mano."
+  ok "Servidor apagado."
+}
+
+estado() {
+  local s; s="$(salud)"
+  if [ -z "$s" ]; then aviso "El servidor está APAGADO. Enciéndelo con: autopublicador iniciar"; return 1; fi
+  local red; red="$(echo "$s" | dato red)"
+  echo
+  echo "  AutoPublicador · servidor propio $(echo "$s" | dato version) · app $(cut -d' ' -f2 "$APP/version.txt" 2>/dev/null || echo '?')"
+  echo "  ───────────────────────────────────────────────"
+  echo "  En este teléfono:   http://127.0.0.1:$PUERTO        (app: http://127.0.0.1:$PUERTO/AutoPublicador/)"
+  echo "  En la red Wi-Fi:    $red        (app: $red/AutoPublicador/)"
+  [ -s "$TURL" ] && echo "  Desde internet:     $(cat "$TURL")        (app: $(cat "$TURL")/AutoPublicador/)"
+  echo "  Clave de acceso:    $(clave)"
+  echo "  Conectados ahora:   $(echo "$s" | dato conectados)"
+  echo "  Fuentes:            $(echo "$s" | "$VENV/bin/python" -c "import json,sys; f=json.load(sys.stdin).get('fuentes') or {}; print(', '.join(f'{k.upper()} {\"✓\" if v.get(\"ok\") else \"✗\"}' for k,v in f.items()) or 'aún sin consultas')" 2>/dev/null)"
+  echo "  Datos y fotos:      $DATOS   · último respaldo: $(cat "$BASE/ultimo-respaldo" 2>/dev/null || echo 'ninguno')"
+  echo
+}
+
+descargar_app() {
+  local tmp; tmp="$(mktemp -d)"
+  if curl -fsSL -m 180 "$SITIO/app.zip" -o "$tmp/app.zip" && unzip -q -o "$tmp/app.zip" -d "$tmp/app" && [ -f "$tmp/app/index.html" ]; then
+    rm -rf "$APP.viejo"; [ -d "$APP" ] && mv "$APP" "$APP.viejo"
+    mv "$tmp/app" "$APP" && rm -rf "$APP.viejo"
+    ok "App descargada: versión $(cut -d' ' -f2 "$APP/version.txt" 2>/dev/null)"
+  else
+    aviso "No se pudo descargar la app compilada; el servidor funciona igual (la app se abre desde $SITIO)."
+  fi
+  rm -rf "$tmp"
+}
+
+instalar_python() {
+  [ -x "$VENV/bin/python" ] || python -m venv "$VENV" || return 1
+  "$VENV/bin/python" -m pip install -q --upgrade pip
+  # En Android no hay versiones precompiladas: se instalan en Python puro (sin compilar nada) y funcionan igual
+  AIOHTTP_NO_EXTENSIONS=1 MULTIDICT_NO_EXTENSIONS=1 YARL_NO_EXTENSIONS=1 FROZENLIST_NO_EXTENSIONS=1 PROPCACHE_NO_EXTENSIONS=1 \
+    "$VENV/bin/python" -m pip install -q -r "$CODIGO/servidor-local/requisitos.txt" ||
+  AIOHTTP_NO_EXTENSIONS=1 MULTIDICT_NO_EXTENSIONS=1 YARL_NO_EXTENSIONS=1 FROZENLIST_NO_EXTENSIONS=1 PROPCACHE_NO_EXTENSIONS=1 \
+    "$VENV/bin/python" -m pip install -q aiohttp
+}
+
+instalar() {
+  info "1/6 Paquetes de Termux…"
+  yes | pkg update -y >/dev/null 2>&1
+  pkg install -y python git curl unzip tar procps termux-api >/dev/null 2>&1 || pkg install -y python git curl unzip tar procps || { falla "No se pudieron instalar los paquetes."; return 1; }
+  ok "Python $(python -V 2>&1 | cut -d' ' -f2), git y curl listos."
+  [ -d "$HOME/storage" ] || { info "Android pedirá permiso de almacenamiento (para los respaldos en /sdcard): acéptalo."; termux-setup-storage; sleep 4; }
+  mkdir -p "$BASE" "$DATOS"
+
+  info "2/6 Código del servidor…"
+  if [ -d "$CODIGO/.git" ]; then git -C "$CODIGO" pull -q --ff-only || aviso "No se pudo actualizar el código; se usa el que ya estaba."
+  else git clone -q --depth 1 "$REPO" "$CODIGO" || { falla "No se pudo descargar el código."; return 1; }; fi
+  ok "Código en $CODIGO"
+
+  info "3/6 Python del servidor (la primera vez tarda unos minutos)…"
+  instalar_python || { falla "No se pudo preparar Python. Revisa la conexión e intenta otra vez."; return 1; }
+  "$VENV/bin/python" -c "import aiohttp; print('aiohttp', aiohttp.__version__)" && ok "Dependencias instaladas."
+
+  info "4/6 App compilada (para usarla en la red Wi-Fi y sin internet)…"
+  descargar_app
+
+  info "5/6 Arranque automático al encender el teléfono…"
+  cp "$CODIGO/servidor-local/android/autopublicador" "$PREFIX/bin/autopublicador" && chmod +x "$PREFIX/bin/autopublicador"
+  mkdir -p "$HOME/.termux/boot"
+  cp "$CODIGO/servidor-local/android/arranque.sh" "$HOME/.termux/boot/autopublicador" && chmod +x "$HOME/.termux/boot/autopublicador"
+  [ -f "$CONF" ] || cat > "$CONF" <<EOF
+# Ajustes del servidor de AutoPublicador (se aplican al reiniciar: autopublicador reiniciar)
+PUERTO=8790
+PUBLICO=0      # 1 = abrir también el acceso https desde internet al encender
+ESCRITORIO=0   # 1 = encender también el escritorio de Kali (VNC :1) al encender
+GUARDAR_RESPALDOS=14
+EOF
+  ok "Listo: Termux:Boot ejecutará ~/.termux/boot/autopublicador al encender."
+
+  info "6/6 Encendiendo…"
+  detener >/dev/null 2>&1
+  iniciar || return 1
+  cat <<'EOF'
+  Para que arranque SOLO al encender el teléfono y nunca se duerma (una sola vez):
+   1. Instala «Termux:Boot» y «Termux:API» desde F-Droid (la misma tienda de donde instalaste Termux) y ábrelas una vez.
+   2. Ajustes de Android → Aplicaciones → Termux → Batería → «Sin restricciones» (y lo mismo para Termux:Boot).
+   3. Android 12 o superior: Opciones de desarrollador → «Desactivar restricciones de procesos secundarios»
+      (o desde una PC: adb shell settings put global settings_enable_monitor_phantom_procs false).
+  Luego, en la app: Catálogo → «Servidor propio» → la dirección y la clave de arriba.
+EOF
+}
+
+actualizar() {
+  info "Actualizando…"
+  git -C "$CODIGO" pull -q --ff-only || { falla "No se pudo actualizar el código."; return 1; }
+  cp "$CODIGO/servidor-local/android/autopublicador" "$PREFIX/bin/autopublicador"
+  cp "$CODIGO/servidor-local/android/arranque.sh" "$HOME/.termux/boot/autopublicador" 2>/dev/null
+  instalar_python && descargar_app
+  respaldo >/dev/null 2>&1
+  "$PREFIX/bin/autopublicador" reiniciar
+}
+
+importar() {
+  local origen="${1:-}"
+  [ -e "$origen" ] || { falla "Uso: autopublicador importar /sdcard/Download/datos.zip (o la carpeta «datos» del otro servidor)"; return 1; }
+  local tmp; tmp="$(mktemp -d)"
+  case "$origen" in
+    *.zip) unzip -q "$origen" -d "$tmp" ;;
+    *.tar.gz|*.tgz) tar -xzf "$origen" -C "$tmp" ;;
+    *) cp -r "$origen"/. "$tmp/" ;;
+  esac
+  local raiz; raiz="$(dirname "$(find "$tmp" -name autopublicador.db | head -1)")"
+  [ -f "$raiz/autopublicador.db" ] || { falla "No se encontró autopublicador.db en $origen"; rm -rf "$tmp"; return 1; }
+  vivo && { respaldo; detener; }
+  rm -rf "$DATOS.anterior"; [ -d "$DATOS" ] && mv "$DATOS" "$DATOS.anterior"
+  mkdir -p "$DATOS" && cp -r "$raiz"/. "$DATOS/" && rm -f "$DATOS"/*.db-wal "$DATOS"/*.db-shm
+  rm -rf "$tmp"
+  ok "Datos importados (los anteriores quedaron en $DATOS.anterior)."
+  iniciar
+}
+
+publico() {
+  hay cloudflared || { info "Instalando cloudflared…"; pkg install -y cloudflared >/dev/null 2>&1 || { falla "No se pudo instalar cloudflared."; return 1; }; }
+  salud >/dev/null || { falla "Primero enciende el servidor: autopublicador iniciar"; return 1; }
+  if [ -f "$TPIDF" ] && kill -0 "$(cat "$TPIDF")" 2>/dev/null; then :; else nohup bash "$YO" _tunel >/dev/null 2>&1 & fi
+  for _ in $(seq 1 45); do [ -s "$TURL" ] && break; sleep 1; done
+  if [ -s "$TURL" ]; then
+    ok "Acceso desde internet (https): $(cat "$TURL")"
+    info "Las consultas y el catálogo siguen pidiendo la clave. La dirección cambia cada vez que se reinicia."
+  else falla "No se pudo abrir el acceso desde internet. Mira $BASE/tunel.log"; return 1; fi
+}
+
+escritorio() {
+  if hay nh; then
+    nh -c "vncserver -kill :1 >/dev/null 2>&1; vncserver :1 -geometry 1920x1080 -depth 24" >/dev/null 2>&1 && ok "Escritorio de Kali en 127.0.0.1:5901 (bVNC / KeX)." || aviso "No se pudo encender el escritorio de Kali."
+  else aviso "No se encontró el comando «nh» de Kali."; fi
+}
+
+case "${1:-estado}" in
+  instalar) instalar ;;
+  iniciar|encender) iniciar ;;
+  detener|apagar) detener ;;
+  reiniciar) detener >/dev/null; iniciar ;;
+  estado) estado ;;
+  clave) clave ;;
+  registro) shift; [ "${1:-}" = "-f" ] && tail -n 30 -f "$REG" || tail -n 40 "$REG" ;;
+  actualizar) actualizar ;;
+  respaldo) respaldo ;;
+  importar) shift; importar "${1:-}" ;;
+  publico|internet) publico ;;
+  escritorio) escritorio ;;
+  _vigilar) _vigilar ;;
+  _tunel) _tunel ;;
+  *) sed -n '5,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac

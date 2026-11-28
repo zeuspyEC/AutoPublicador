@@ -25,6 +25,12 @@ export function servidorConsultas(): string {
   try { return configServidor()?.url || localStorage.getItem('ap.placas.servidor') || SERVIDOR_PLACAS } catch { return SERVIDOR_PLACAS }
 }
 
+/** Cabecera con la clave si la dirección es la del servidor propio (puede exigirla también en las consultas). */
+export function clavePara(url: string): Record<string, string> {
+  const c = configServidor()
+  return c?.clave && url.startsWith(c.url) ? { 'X-Clave': c.clave } : {}
+}
+
 /** ¿Las consultas van a un servidor propio (en Ecuador, con la AMT) y no al de la nube? */
 export const usaServidorPropio = () => servidorConsultas() !== SERVIDOR_PLACAS
 

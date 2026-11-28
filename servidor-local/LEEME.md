@@ -1,5 +1,8 @@
 # Servidor propio de AutoPublicador
 
+> **En un teléfono Android (Termux), encendido siempre y con arranque automático:** ver [`android/LEEME.md`](android/LEEME.md)
+> (instalación en una línea: `curl -fsSL https://raw.githubusercontent.com/zeuspyEC/AutoPublicador/main/servidor-local/android/instalar.sh | bash`).
+
 Un solo archivo de Python (`servidor.py`) que hace todo lo que la página no puede hacer sola:
 
 | Qué | Ruta | Notas |

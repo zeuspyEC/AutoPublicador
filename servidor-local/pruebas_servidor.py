@@ -120,5 +120,26 @@ class Api(AioHTTPTestCase):
         self.assertEqual((r.headers["X-Cache"], (await r.json())["placa"]), ("HIT", "ABC1234"))
 
 
+class ApiConsultasConClave(Api):
+    """Teléfono-servidor o abierto a internet: las consultas también piden la clave."""
+    async def get_application(self):
+        self._antes, s.CONSULTAS_CON_CLAVE = s.CONSULTAS_CON_CLAVE, True
+        try:
+            return await super().get_application()
+        finally:
+            s.CONSULTAS_CON_CLAVE = self._antes
+
+    async def test_clave_y_cors(self):
+        self.assertEqual((await self.client.get("/consulta/ABC1234")).status, 401)
+        self.assertEqual((await self.client.get("/amt/ABC1234")).status, 401)
+        self.assertEqual((await self.client.get("/placa/ABC1234")).status, 401)
+        self.assertTrue((await (await self.client.get("/salud")).json())["consultasConClave"])
+
+    async def test_cache_de_consultas(self):
+        self.app[s.CLAVE_APP].cache_guardar("consulta/ABC1234", {"placa": "ABC1234", "sri": {"encontrada": True}, "atm": {"encontrada": False}})
+        r = await self.client.get("/consulta/ABC1234", headers=self.h())
+        self.assertEqual((r.status, (await r.json())["placa"]), (200, "ABC1234"))
+
+
 if __name__ == "__main__":
     unittest.main()

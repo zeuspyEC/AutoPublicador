@@ -1,5 +1,5 @@
 // Pedidos al servidor de placas (Cloudflare Worker de /servidor), compartidos por la consulta de placas y el catálogo.
-import { servidorConsultas } from '../servicios/servidorPropio'
+import { clavePara, servidorConsultas } from '../servicios/servidorPropio'
 import type { AmtConsulta, RespuestaConsulta } from './informe'
 
 /** Servidor de consultas: el propio (Python, con la AMT) si está configurado; si no, el de Cloudflare. */
@@ -10,7 +10,8 @@ export async function pedirAmt(placa: string, nuevo: boolean): Promise<AmtConsul
   const c = new AbortController()
   const t = setTimeout(() => c.abort(), 60000)
   try {
-    const r = await fetch(`${servidor()}/amt/${placa}${nuevo ? '?nuevo=1' : ''}`, { signal: c.signal, headers: { Accept: 'application/json' } })
+    const url = `${servidor()}/amt/${placa}${nuevo ? '?nuevo=1' : ''}`
+    const r = await fetch(url, { signal: c.signal, headers: { Accept: 'application/json', ...clavePara(url) } })
     const j = r.ok ? await r.json().catch(() => null) : null
     return j?.amt && !j.amt.error ? (j.amt as AmtConsulta) : null
   } catch { return null } finally { clearTimeout(t) }
@@ -21,7 +22,8 @@ export async function pedirConsulta(placa: string, nuevo: boolean): Promise<Resp
   const c = new AbortController()
   const t = setTimeout(() => c.abort(), 70000)
   try {
-    const r = await fetch(`${servidor()}/consulta/${placa}${nuevo ? '?nuevo=1' : ''}`, { signal: c.signal, headers: { Accept: 'application/json' } })
+    const url = `${servidor()}/consulta/${placa}${nuevo ? '?nuevo=1' : ''}`
+    const r = await fetch(url, { signal: c.signal, headers: { Accept: 'application/json', ...clavePara(url) } })
     const j = await r.json().catch(() => null)
     if (!r.ok || !j) throw new Error(j?.error ?? `El servidor respondió ${r.status}.`)
     return j as RespuestaConsulta
