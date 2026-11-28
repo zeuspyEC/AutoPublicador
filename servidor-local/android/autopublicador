@@ -1,20 +1,24 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# AutoPublicador · servidor propio en el teléfono (Termux).
-# El servidor corre directo en Termux (Python): más liviano y estable que dentro de Kali (proot), arranca solo al
-# encender el teléfono (Termux:Boot), se reinicia si se cae, hace un respaldo diario y avisa con una notificación.
+# AutoPublicador · servidor propio en el teléfono (Termux), con panel de administración remota.
+# Todo corre directo en Termux (Python): arranca solo al encender (Termux:Boot), cada servicio tiene su vigilante que lo
+# vuelve a encender si se cae o se cuelga, hay respaldo diario y avisos por notificación (Termux:API).
 #
-#   autopublicador instalar      primera vez (o para reparar): dependencias, código, app, arranque automático
-#   autopublicador iniciar       enciende el servidor (si ya está encendido, solo muestra el estado)
-#   autopublicador detener       lo apaga
-#   autopublicador reiniciar     apaga y enciende
-#   autopublicador estado        dirección, clave, fuentes y conexiones
-#   autopublicador clave         muestra la clave de acceso
-#   autopublicador registro      últimas líneas del registro (en vivo con: registro -f)
-#   autopublicador actualizar    trae la última versión del servidor y de la app, y reinicia
-#   autopublicador respaldo      copia de seguridad ahora (catálogo, fotos y clave) en /sdcard/AutoPublicador/respaldos
-#   autopublicador importar X    trae los datos de otro servidor (carpeta «datos» o su .zip / .tar.gz)
-#   autopublicador publico       acceso desde fuera de la casa con https (Cloudflare, gratis; la dirección cambia al reiniciar)
-#   autopublicador escritorio    enciende también el escritorio de Kali (VNC :1) con tu comando «nh»
+#   autopublicador instalar        primera vez (o para reparar): dependencias, código, app, panel y arranque automático
+#   autopublicador iniciar         enciende AutoPublicador y el panel (si ya están encendidos, muestra el estado)
+#   autopublicador detener         apaga AutoPublicador (el panel sigue encendido para poder volver a encenderlo)
+#   autopublicador reiniciar       apaga y enciende AutoPublicador
+#   autopublicador apagar-todo     apaga todo: AutoPublicador, panel, túnel y SSH
+#   autopublicador estado          direcciones (app y panel), clave, fuentes y conexiones
+#   autopublicador registro [-f]   registro de AutoPublicador (en vivo con -f) · admin-registro: el del panel
+#   autopublicador actualizar      última versión del servidor, del panel y de la app; si falla, vuelve a la anterior sola
+#   autopublicador revertir        vuelve a la versión anterior a la última actualización
+#   autopublicador respaldo        respaldo ahora (catálogo, fotos, clave, ajustes y usuarios del panel)
+#   autopublicador importar X      restaura un respaldo o trae los datos de otro servidor (.tar.gz, .zip o carpeta)
+#   autopublicador publico         acceso https de la APP desde internet (Cloudflare) · publico-cerrar para cerrarlo
+#   autopublicador admin-clave [U] crea o cambia la contraseña de un usuario del panel (por defecto «admin»)
+#   autopublicador admin-usuario   crear|borrar|revocar|lista NOMBRE [--rol admin|lector]
+#   autopublicador ssh-llave "…"   autoriza una llave pública SSH · ssh-iniciar / ssh-detener
+#   autopublicador limpiar | verificar | dependencias | rotar | escritorio
 set -u
 
 BASE="$HOME/autopublicador"
@@ -23,60 +27,89 @@ APP="$BASE/app"
 DATOS="$BASE/datos"
 VENV="$BASE/.venv"
 REG="$BASE/registro.log"
-PIDF="$BASE/vigilante.pid"
+AREG="$BASE/admin.log"
+PIDF="$BASE/vigilante.pid"          # vigilante de AutoPublicador
+SPIDF="$BASE/servidor.pid"          # proceso de AutoPublicador
+APIDF="$BASE/admin-vigilante.pid"   # vigilante del panel
+ADPIDF="$BASE/admin.pid"            # proceso del panel
 TPIDF="$BASE/tunel.pid"
 TURL="$BASE/tunel.txt"
 CONF="$BASE/ajustes.conf"
 REPO="https://github.com/zeuspyEC/AutoPublicador"
 SITIO="https://zeuspyec.github.io/AutoPublicador"
 
-# Ajustes (se cambian en ~/autopublicador/ajustes.conf)
+# Ajustes (en ~/autopublicador/ajustes.conf; también se cambian desde el panel con historial y reversión)
 PUERTO=8790
-PUBLICO=0           # 1 = abrir también el acceso https desde internet al encender
-ESCRITORIO=0        # 1 = encender también el escritorio de Kali (VNC) al encender
-RESPALDOS="/sdcard/AutoPublicador/respaldos"
+PUBLICO=0
+ESCRITORIO=0
+SSH=0
 GUARDAR_RESPALDOS=14
+HORA_RESPALDO=3
+ADMIN_SOLO_TAILSCALE=0
+ADMIN_PUERTO=8799
+RESPALDOS="/sdcard/AutoPublicador/respaldos"
 [ -f "$CONF" ] && . "$CONF"
 
-export AP_PUERTO="$PUERTO" AP_DATOS="$DATOS" AP_APP="$APP" AP_CONSULTAS_CON_CLAVE=1
 YO="$(command -v autopublicador 2>/dev/null || echo "$0")"
+export AP_PUERTO="$PUERTO" AP_DATOS="$DATOS" AP_APP="$APP" AP_CONSULTAS_CON_CLAVE=1
+export AP_BASE="$BASE" AP_ADMIN_PUERTO="$ADMIN_PUERTO" AP_ADMIN_COMANDO="$YO"
 
-ok()    { printf '\033[32m✔\033[0m %s\n' "$*"; }
-info()  { printf '\033[36m•\033[0m %s\n' "$*"; }
-aviso() { printf '\033[33m!\033[0m %s\n' "$*"; }
-falla() { printf '\033[31m✖\033[0m %s\n' "$*" >&2; }
-ahora() { date '+%Y-%m-%d %H:%M:%S'; }
+if [ -n "${NO_COLOR:-}" ]; then
+  ok() { echo "✔ $*"; }; info() { echo "• $*"; }; aviso() { echo "! $*"; }; falla() { echo "✖ $*" >&2; }
+else
+  ok()    { printf '\033[32m✔\033[0m %s\n' "$*"; }
+  info()  { printf '\033[36m•\033[0m %s\n' "$*"; }
+  aviso() { printf '\033[33m!\033[0m %s\n' "$*"; }
+  falla() { printf '\033[31m✖\033[0m %s\n' "$*" >&2; }
+fi
+ahora()  { date '+%Y-%m-%d %H:%M:%S'; }
 anotar() { echo "[$(ahora)] $*" >> "$REG"; }
+anotar_admin() { echo "[$(ahora)] $*" >> "$AREG"; }
 
-salud() { curl -fsS -m 4 "http://127.0.0.1:$PUERTO/salud" 2>/dev/null; }
-vivo()  { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF" 2>/dev/null)" 2>/dev/null; }
-clave() { cat "$DATOS/clave.txt" 2>/dev/null; }
-dato()  { "$VENV/bin/python" -c "import json,sys; d=json.load(sys.stdin); print(d.get('$1', ''))" 2>/dev/null; }
-hay()   { command -v "$1" >/dev/null 2>&1; }
+salud()       { curl -fsS -m 4 "http://127.0.0.1:$PUERTO/salud" 2>/dev/null; }
+salud_admin() { curl -fsS -m 4 "http://127.0.0.1:$ADMIN_PUERTO/api/ping" 2>/dev/null; }
+vivo_pid()    { [ -f "$1" ] && kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }
+vivo()        { vivo_pid "$PIDF"; }
+vivo_admin()  { vivo_pid "$APIDF"; }
+clave()  { cat "$DATOS/clave.txt" 2>/dev/null; }
+dato()   { "$VENV/bin/python" -c "import json,sys; d=json.load(sys.stdin); print(d.get('$1', ''))" 2>/dev/null; }
+hay()    { command -v "$1" >/dev/null 2>&1; }
+# IP de Tailscale (si la app Tailscale está conectada): la ruta hacia su DNS sale por la interfaz de la VPN
+ip_tailscale() {
+  "$VENV/bin/python" -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('100.100.100.100', 53)); ip=s.getsockname()[0]; print(ip if ip.startswith('100.') else '')" 2>/dev/null
+}
 
-notificar() { # notificación fija con el estado (necesita la app Termux:API y «pkg install termux-api»)
+notificar() { # notificación fija con el estado (app Termux:API y «pkg install termux-api»)
   hay termux-notification || return 0
-  local red; red="$(salud | dato red)"
+  local red ts; red="$(salud | dato red)"; ts="$(ip_tailscale)"
   termux-notification --id autopublicador --ongoing --priority low \
     --title "AutoPublicador · servidor encendido" \
-    --content "En este teléfono: http://127.0.0.1:$PUERTO · Wi-Fi: ${red:-sin red}$( [ -s "$TURL" ] && echo " · Internet: $(cat "$TURL")")" \
+    --content "App: ${red:-http://127.0.0.1:$PUERTO} · Panel: ${ts:+http://$ts:$ADMIN_PUERTO (Tailscale) · }${red:+${red%:*}:$ADMIN_PUERTO}$( [ -s "$TURL" ] && echo " · Internet: $(cat "$TURL")")" \
     --button1 "Estado" --button1-action "$YO estado > $BASE/estado.txt; termux-toast -g bottom \"\$(head -c 300 $BASE/estado.txt)\"" \
     --button2 "Reiniciar" --button2-action "$YO reiniciar" \
-    --button3 "Apagar" --button3-action "$YO detener" >/dev/null 2>&1 || true
+    --button3 "Apagar todo" --button3-action "$YO apagar-todo" >/dev/null 2>&1 || true
 }
 alerta() { hay termux-notification && termux-notification --id autopublicador-alerta --title "AutoPublicador" --content "$1" >/dev/null 2>&1 || true; }
 
-rotar_registro() { [ -f "$REG" ] && [ "$(wc -c < "$REG")" -gt 5000000 ] && mv -f "$REG" "$REG.1"; true; }
+rotar() { # archiva los registros grandes (o todos con «forzar»)
+  local f
+  for f in "$REG" "$AREG" "$BASE/arranque.log"; do
+    [ -f "$f" ] || continue
+    if [ "${1:-}" = forzar ] || [ "$(wc -c < "$f")" -gt 5000000 ]; then mv -f "$f" "$f.1"; : > "$f"; fi
+  done
+  [ "${1:-}" = forzar ] && ok "Registros archivados (*.log.1)."
+  true
+}
 
 # ───────────────────────── respaldos ─────────────────────────
 respaldo() {
-  [ -d "$DATOS" ] || { falla "Aún no hay datos que respaldar."; return 1; }
+  [ -f "$DATOS/autopublicador.db" ] || { falla "Aún no hay datos que respaldar."; return 1; }
   local destino="$RESPALDOS"
   mkdir -p "$destino" 2>/dev/null && touch "$destino/.prueba" 2>/dev/null && rm -f "$destino/.prueba" || destino="$BASE/respaldos"
   mkdir -p "$destino"
   local tmp; tmp="$(mktemp -d)"
   # Copia en caliente de la base (modo WAL): nunca queda a medio escribir aunque el servidor esté trabajando
-  "$VENV/bin/python" - "$DATOS/autopublicador.db" "$tmp/autopublicador.db" <<'PY' || { falla "No se pudo copiar la base de datos."; rm -rf "$tmp"; return 1; }
+  "$VENV/bin/python" - "$DATOS/autopublicador.db" "$tmp/autopublicador.db" <<'PY' || { falla "No se pudo copiar la base de datos."; alerta "Falló el respaldo de la base de datos."; rm -rf "$tmp"; return 1; }
 import sqlite3, sys
 origen, destino = sys.argv[1], sys.argv[2]
 a, b = sqlite3.connect(origen), sqlite3.connect(destino)
@@ -85,43 +118,83 @@ a.close(); b.close()
 PY
   cp "$DATOS/clave.txt" "$tmp/" 2>/dev/null
   [ -d "$DATOS/fotos" ] && cp -r "$DATOS/fotos" "$tmp/"
-  local archivo="$destino/autopublicador-$(date +%Y-%m-%d_%H%M).tar.gz"
-  tar -czf "$archivo" -C "$tmp" . && rm -rf "$tmp"
-  # Se guardan los últimos $GUARDAR_RESPALDOS
+  # Ajustes y usuarios del panel (las contraseñas van solo como hash) en una carpeta aparte: se restauran a pedido
+  mkdir -p "$tmp/config"
+  cp "$CONF" "$tmp/config/" 2>/dev/null; cp "$BASE/admin/usuarios.json" "$tmp/config/" 2>/dev/null
+  local archivo="$destino/autopublicador-$(date +%Y-%m-%d_%H%M%S).tar.gz"
+  if ! tar -czf "$archivo" -C "$tmp" .; then falla "No se pudo escribir $archivo"; alerta "Falló el respaldo (sin espacio o sin permiso)."; rm -rf "$tmp"; return 1; fi
+  rm -rf "$tmp"
   ls -1t "$destino"/autopublicador-*.tar.gz 2>/dev/null | tail -n +$((GUARDAR_RESPALDOS + 1)) | while read -r viejo; do rm -f -- "$viejo"; done
   ok "Respaldo: $archivo"
   date +%Y-%m-%d > "$BASE/ultimo-respaldo"
 }
-respaldo_diario() { [ "$(cat "$BASE/ultimo-respaldo" 2>/dev/null)" = "$(date +%Y-%m-%d)" ] || respaldo >> "$REG" 2>&1 || true; }
+# Una vez al día, a partir de la hora elegida (HORA_RESPALDO)
+respaldo_diario() {
+  [ "$(cat "$BASE/ultimo-respaldo" 2>/dev/null)" = "$(date +%Y-%m-%d)" ] && return 0
+  [ "$(date +%H)" -ge "$HORA_RESPALDO" ] || return 0
+  respaldo >> "$REG" 2>&1 || true
+}
 
 # ───────────────────────── vigilantes (en segundo plano) ─────────────────────────
 _vigilar() {
   echo $$ > "$PIDF"
-  local hijo=0 fallos=0 inicio codigo
-  trap '[ "$hijo" -gt 0 ] && kill "$hijo" 2>/dev/null; exit 0' TERM INT
+  local hijo=0 fallos=0 inicio codigo red_antes="" red
+  trap '[ "$hijo" -gt 0 ] && kill "$hijo" 2>/dev/null; rm -f "$SPIDF"; exit 0' TERM INT
   while true; do
     respaldo_diario
-    anotar "Encendiendo el servidor (puerto $PUERTO)…"
+    anotar "Encendiendo AutoPublicador (puerto $PUERTO)…"
     ( cd "$CODIGO/servidor-local" && exec "$VENV/bin/python" -u servidor.py ) >> "$REG" 2>&1 &
-    hijo=$!
+    hijo=$!; echo "$hijo" > "$SPIDF"
     inicio=$(date +%s)
-    # Cada minuto: respaldo del día (una vez) y revisión de que responde; si se colgó 3 minutos seguidos, se reinicia
-    # (se mira cada 5 s si sigue vivo, para volver a encenderlo enseguida si se cae)
+    # Cada 5 s: ¿sigue vivo? Cada minuto: respaldo del día, ¿responde? (3 minutos sin responder = se reinicia) y ¿cambió la red?
     local sin_respuesta=0 vuelta=0
     while kill -0 "$hijo" 2>/dev/null; do
       sleep 5 & wait $!
       vuelta=$((vuelta + 1)); [ $((vuelta % 12)) -eq 0 ] || continue
       respaldo_diario
-      if salud >/dev/null; then sin_respuesta=0; else sin_respuesta=$((sin_respuesta + 1)); fi
-      if [ "$sin_respuesta" -ge 3 ]; then anotar "No responde hace 3 minutos: se reinicia."; kill "$hijo" 2>/dev/null; sin_respuesta=0; fi
+      if s="$(salud)"; then
+        sin_respuesta=0
+        red="$(echo "$s" | dato red)"
+        if [ -n "$red_antes" ] && [ "$red" != "$red_antes" ]; then anotar "La red cambió: $red_antes → $red"; notificar; fi
+        red_antes="$red"
+      else
+        sin_respuesta=$((sin_respuesta + 1))
+      fi
+      if [ "$sin_respuesta" -ge 3 ]; then anotar "No responde hace 3 minutos: se reinicia."; alerta "AutoPublicador dejó de responder y se reinició."; kill "$hijo" 2>/dev/null; sin_respuesta=0; fi
     done
     wait "$hijo"; codigo=$?
-    anotar "El servidor se detuvo (código $codigo). Se vuelve a encender."
-    alerta "El servidor se detuvo y se está volviendo a encender."
-    # Si cae enseguida varias veces seguidas (sin internet, error), espera más para no gastar batería
+    anotar "AutoPublicador se detuvo (código $codigo). Se vuelve a encender."
+    # Si cae enseguida varias veces seguidas (sin internet, error), espera más para no gastar batería y avisa
     if [ $(( $(date +%s) - inicio )) -lt 30 ]; then fallos=$((fallos + 1)); else fallos=0; fi
+    [ "$fallos" -eq 3 ] && alerta "AutoPublicador se cae al encender. Revisa el registro en el panel."
     sleep $(( fallos > 5 ? 60 : 5 ))
-    rotar_registro
+    rotar
+  done
+}
+
+_vigilar_admin() {
+  echo $$ > "$APIDF"
+  local hijo=0 fallos=0 inicio
+  trap '[ "$hijo" -gt 0 ] && kill "$hijo" 2>/dev/null; rm -f "$ADPIDF"; exit 0' TERM INT
+  while true; do
+    anotar_admin "Encendiendo el panel (puerto $ADMIN_PUERTO)…"
+    ( cd "$CODIGO/servidor-local" && exec "$VENV/bin/python" -u admin.py ) >> "$AREG" 2>&1 &
+    hijo=$!; echo "$hijo" > "$ADPIDF"
+    inicio=$(date +%s)
+    local sin_respuesta=0 vuelta=0
+    while kill -0 "$hijo" 2>/dev/null; do
+      sleep 5 & wait $!
+      vuelta=$((vuelta + 1)); [ $((vuelta % 12)) -eq 0 ] || continue
+      if salud_admin >/dev/null; then sin_respuesta=0; else sin_respuesta=$((sin_respuesta + 1)); fi
+      [ "$sin_respuesta" -ge 3 ] && { anotar_admin "El panel no responde hace 3 minutos: se reinicia."; kill "$hijo" 2>/dev/null; sin_respuesta=0; }
+      # SSH activado pero caído (p. ej., Android lo cerró): se vuelve a encender
+      [ "$SSH" = 1 ] && hay sshd && ! pgrep -x sshd >/dev/null 2>&1 && { sshd 2>>"$AREG" && anotar_admin "SSH vuelto a encender."; }
+    done
+    wait "$hijo"
+    anotar_admin "El panel se detuvo. Se vuelve a encender."
+    if [ $(( $(date +%s) - inicio )) -lt 30 ]; then fallos=$((fallos + 1)); else fallos=0; fi
+    [ "$fallos" -eq 3 ] && alerta "El panel de administración se cae al encender. Revisa admin.log."
+    sleep $(( fallos > 5 ? 60 : 3 ))
   done
 }
 
@@ -131,6 +204,7 @@ _tunel() {
   trap '[ "$hijo" -gt 0 ] && kill "$hijo" 2>/dev/null; rm -f "$TURL"; exit 0' TERM INT
   while true; do
     : > "$BASE/tunel.log"
+    # Solo la APP (puerto $PUERTO). El panel de administración nunca pasa por aquí.
     cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PUERTO" >> "$BASE/tunel.log" 2>&1 &
     hijo=$!
     for _ in $(seq 1 40); do
@@ -144,54 +218,120 @@ _tunel() {
   done
 }
 
-# ───────────────────────── comandos ─────────────────────────
+# ───────────────────────── servicios ─────────────────────────
+iniciar_admin() {
+  if vivo_admin; then return 0; fi
+  [ -f "$CODIGO/servidor-local/admin.py" ] || { aviso "Esta versión no tiene panel: ejecuta «autopublicador actualizar»."; return 0; }
+  nohup bash "$YO" _vigilar_admin >/dev/null 2>&1 &
+  for _ in $(seq 1 30); do salud_admin >/dev/null && break; sleep 1; done
+  salud_admin >/dev/null && ok "Panel de administración encendido (puerto $ADMIN_PUERTO)." || { falla "El panel no respondió:"; tail -n 8 "$AREG"; return 1; }
+}
+
+detener_admin() {
+  vivo_admin && kill "$(cat "$APIDF")" 2>/dev/null
+  vivo_pid "$ADPIDF" && kill "$(cat "$ADPIDF")" 2>/dev/null
+  rm -f "$APIDF" "$ADPIDF"
+  anotar_admin "Panel apagado."
+}
+
 iniciar() {
-  if vivo && salud >/dev/null; then ok "El servidor ya está encendido."; estado; return 0; fi
   [ -x "$VENV/bin/python" ] || { falla "Falta instalar: ejecuta «autopublicador instalar»."; return 1; }
   hay termux-wake-lock && termux-wake-lock  # que Android no lo duerma con la pantalla apagada
-  rotar_registro
-  if ! vivo; then nohup bash "$YO" _vigilar >/dev/null 2>&1 & fi
-  info "Encendiendo…"
-  for _ in $(seq 1 45); do salud >/dev/null && break; sleep 1; done
-  if ! salud >/dev/null; then
-    falla "El servidor no respondió. Últimas líneas del registro:"; tail -n 15 "$REG"; return 1
+  rotar
+  iniciar_admin
+  if vivo && salud >/dev/null; then ok "AutoPublicador ya está encendido."; else
+    if ! vivo; then nohup bash "$YO" _vigilar >/dev/null 2>&1 & fi
+    info "Encendiendo AutoPublicador…"
+    for _ in $(seq 1 45); do salud >/dev/null && break; sleep 1; done
+    if ! salud >/dev/null; then falla "AutoPublicador no respondió. Últimas líneas del registro:"; tail -n 15 "$REG"; return 1; fi
+    ok "AutoPublicador encendido."
   fi
-  ok "Servidor encendido."
   [ "$PUBLICO" = 1 ] && publico >/dev/null
   [ "$ESCRITORIO" = 1 ] && escritorio
+  [ "$SSH" = 1 ] && ssh_iniciar >/dev/null
   notificar
   estado
 }
 
 detener() {
-  [ -f "$TPIDF" ] && kill "$(cat "$TPIDF")" 2>/dev/null; pkill -f "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:$PUERTO" 2>/dev/null
+  publico_cerrar >/dev/null
   if vivo; then kill "$(cat "$PIDF")" 2>/dev/null; fi
   for _ in $(seq 1 10); do salud >/dev/null || break; sleep 0.5; done
-  pkill -f "$CODIGO/servidor-local" 2>/dev/null; pkill -f "python -u servidor.py" 2>/dev/null
-  rm -f "$PIDF" "$TPIDF" "$TURL"
+  vivo_pid "$SPIDF" && kill "$(cat "$SPIDF")" 2>/dev/null
+  rm -f "$PIDF" "$SPIDF"
+  anotar "AutoPublicador apagado a mano."
+  ok "AutoPublicador apagado (el panel sigue encendido)."
+}
+
+apagar_todo() {
+  detener >/dev/null; detener_admin; ssh_detener >/dev/null
   hay termux-notification-remove && termux-notification-remove autopublicador 2>/dev/null
   hay termux-wake-unlock && termux-wake-unlock
-  anotar "Servidor apagado a mano."
-  ok "Servidor apagado."
+  ok "Todo apagado. Para volver: autopublicador iniciar (o reinicia el teléfono)."
+}
+
+# Procesos repetidos o sueltos (p. ej., tras un cierre forzado de Termux): se dejan solo los de los vigilantes
+limpiar() {
+  hay pgrep || { aviso "Falta pgrep (pkg install procps)."; return 1; }
+  local n=0 pid bueno patron
+  for patron in "servidor.py:$SPIDF" "admin.py:$ADPIDF"; do
+    bueno="$(cat "${patron#*:}" 2>/dev/null)"
+    for pid in $(pgrep -f "python -u ${patron%%:*}"); do
+      [ "$pid" = "$bueno" ] && continue
+      kill "$pid" 2>/dev/null && n=$((n + 1)) && echo "Cerrado ${patron%%:*} sobrante (PID $pid)"
+    done
+  done
+  for patron in "_vigilar_admin:$APIDF" "_vigilar\$:$PIDF" "_tunel:$TPIDF"; do
+    bueno="$(cat "${patron#*:}" 2>/dev/null)"
+    for pid in $(pgrep -f "autopublicador ${patron%%:*}"); do
+      [ "$pid" = "$bueno" ] && continue
+      kill "$pid" 2>/dev/null && n=$((n + 1)) && echo "Cerrado vigilante sobrante (PID $pid)"
+    done
+  done
+  for f in "$PIDF" "$SPIDF" "$APIDF" "$ADPIDF" "$TPIDF"; do [ -f "$f" ] && ! vivo_pid "$f" && rm -f "$f" && echo "Quitado $(basename "$f") sin proceso"; done
+  ok "Limpieza hecha: $n proceso(s) sobrante(s) cerrado(s)."
+  anotar "Limpieza de procesos: $n cerrados."
+}
+
+verificar() {
+  [ -f "$DATOS/autopublicador.db" ] || { falla "No hay base de datos."; return 1; }
+  "$VENV/bin/python" - "$DATOS/autopublicador.db" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+r = c.execute("PRAGMA integrity_check").fetchall()
+tablas = [t[0] for t in c.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+filas = {t: c.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tablas}
+print("Integridad:", ", ".join(x[0] for x in r))
+print("Modo:", c.execute("PRAGMA journal_mode").fetchone()[0], "· tablas:", ", ".join(f"{t} ({n})" for t, n in filas.items()))
+sys.exit(0 if r == [("ok",)] else 1)
+PY
 }
 
 estado() {
-  local s; s="$(salud)"
-  if [ -z "$s" ]; then aviso "El servidor está APAGADO. Enciéndelo con: autopublicador iniciar"; return 1; fi
-  local red; red="$(echo "$s" | dato red)"
+  local s ts; s="$(salud)"; ts="$(ip_tailscale)"
   echo
-  echo "  AutoPublicador · servidor propio $(echo "$s" | dato version) · app $(cut -d' ' -f2 "$APP/version.txt" 2>/dev/null || echo '?')"
-  echo "  ───────────────────────────────────────────────"
-  echo "  En este teléfono:   http://127.0.0.1:$PUERTO        (app: http://127.0.0.1:$PUERTO/AutoPublicador/)"
-  echo "  En la red Wi-Fi:    $red        (app: $red/AutoPublicador/)"
-  [ -s "$TURL" ] && echo "  Desde internet:     $(cat "$TURL")        (app: $(cat "$TURL")/AutoPublicador/)"
-  echo "  Clave de acceso:    $(clave)"
-  echo "  Conectados ahora:   $(echo "$s" | dato conectados)"
-  echo "  Fuentes:            $(echo "$s" | "$VENV/bin/python" -c "import json,sys; f=json.load(sys.stdin).get('fuentes') or {}; print(', '.join(f'{k.upper()} {\"✓\" if v.get(\"ok\") else \"✗\"}' for k,v in f.items()) or 'aún sin consultas')" 2>/dev/null)"
-  echo "  Datos y fotos:      $DATOS   · último respaldo: $(cat "$BASE/ultimo-respaldo" 2>/dev/null || echo 'ninguno')"
+  if [ -z "$s" ]; then aviso "AutoPublicador está APAGADO (autopublicador iniciar)."; else
+    local red; red="$(echo "$s" | dato red)"
+    echo "  AutoPublicador · servidor $(echo "$s" | dato version) · app $(cut -d' ' -f2 "$APP/version.txt" 2>/dev/null || echo '?')"
+    echo "  ───────────────────────────────────────────────"
+    echo "  App en este teléfono:  http://127.0.0.1:$PUERTO/AutoPublicador/"
+    echo "  App en el Wi-Fi:       $red/AutoPublicador/"
+    [ -s "$TURL" ] && echo "  App desde internet:    $(cat "$TURL")/AutoPublicador/"
+    echo "  Clave de la app:       $(clave)"
+    echo "  Conectados ahora:      $(echo "$s" | dato conectados)"
+  fi
+  if salud_admin >/dev/null; then
+    local red_admin; red_admin="$(echo "$s" | dato red)"
+    echo "  Panel (Wi-Fi):         ${red_admin:+${red_admin%:*}:$ADMIN_PUERTO}$( [ "$ADMIN_SOLO_TAILSCALE" = 1 ] && echo '  (desactivado: solo Tailscale)')"
+    echo "  Panel (Tailscale):     ${ts:+http://$ts:$ADMIN_PUERTO}${ts:-Tailscale no conectado}"
+  else
+    aviso "El panel de administración está apagado (autopublicador iniciar)."
+  fi
+  echo "  Datos y fotos:         $DATOS · último respaldo: $(cat "$BASE/ultimo-respaldo" 2>/dev/null || echo 'ninguno') (diario a las $HORA_RESPALDO:00)"
   echo
 }
 
+# ───────────────────────── instalación y actualización ─────────────────────────
 descargar_app() {
   local tmp; tmp="$(mktemp -d)"
   if curl -fsSL -m 180 "$SITIO/app.zip" -o "$tmp/app.zip" && unzip -q -o "$tmp/app.zip" -d "$tmp/app" && [ -f "$tmp/app/index.html" ]; then
@@ -214,41 +354,45 @@ instalar_python() {
     "$VENV/bin/python" -m pip install -q aiohttp
 }
 
+copiar_comandos() {
+  cp "$CODIGO/servidor-local/android/autopublicador" "$PREFIX/bin/autopublicador" && chmod +x "$PREFIX/bin/autopublicador"
+  mkdir -p "$HOME/.termux/boot"
+  cp "$CODIGO/servidor-local/android/arranque.sh" "$HOME/.termux/boot/autopublicador" && chmod +x "$HOME/.termux/boot/autopublicador"
+}
+
+admin_cli() { ( cd "$CODIGO/servidor-local" && "$VENV/bin/python" admin.py usuario "$@" ); }
+
 instalar() {
-  info "1/6 Paquetes de Termux…"
+  info "1/7 Paquetes de Termux…"
   yes | pkg update -y >/dev/null 2>&1
   pkg install -y python git curl unzip tar procps termux-api >/dev/null 2>&1 || pkg install -y python git curl unzip tar procps || { falla "No se pudieron instalar los paquetes."; return 1; }
   ok "Python $(python -V 2>&1 | cut -d' ' -f2), git y curl listos."
   [ -d "$HOME/storage" ] || { info "Android pedirá permiso de almacenamiento (para los respaldos en /sdcard): acéptalo."; termux-setup-storage; sleep 4; }
   mkdir -p "$BASE" "$DATOS"
 
-  info "2/6 Código del servidor…"
+  info "2/7 Código del servidor…"
   if [ -d "$CODIGO/.git" ]; then git -C "$CODIGO" pull -q --ff-only || aviso "No se pudo actualizar el código; se usa el que ya estaba."
-  else git clone -q --depth 1 "$REPO" "$CODIGO" || { falla "No se pudo descargar el código."; return 1; }; fi
-  ok "Código en $CODIGO"
+  else git clone -q "$REPO" "$CODIGO" || { falla "No se pudo descargar el código."; return 1; }; fi
+  ok "Código en $CODIGO ($(git -C "$CODIGO" rev-parse --short HEAD))"
 
-  info "3/6 Python del servidor (la primera vez tarda unos minutos)…"
+  info "3/7 Python del servidor (la primera vez tarda unos minutos)…"
   instalar_python || { falla "No se pudo preparar Python. Revisa la conexión e intenta otra vez."; return 1; }
   "$VENV/bin/python" -c "import aiohttp; print('aiohttp', aiohttp.__version__)" && ok "Dependencias instaladas."
 
-  info "4/6 App compilada (para usarla en la red Wi-Fi y sin internet)…"
+  info "4/7 App compilada (para usarla en la red Wi-Fi y sin internet)…"
   descargar_app
 
-  info "5/6 Arranque automático al encender el teléfono…"
-  cp "$CODIGO/servidor-local/android/autopublicador" "$PREFIX/bin/autopublicador" && chmod +x "$PREFIX/bin/autopublicador"
-  mkdir -p "$HOME/.termux/boot"
-  cp "$CODIGO/servidor-local/android/arranque.sh" "$HOME/.termux/boot/autopublicador" && chmod +x "$HOME/.termux/boot/autopublicador"
-  [ -f "$CONF" ] || cat > "$CONF" <<EOF
-# Ajustes del servidor de AutoPublicador (se aplican al reiniciar: autopublicador reiniciar)
-PUERTO=8790
-PUBLICO=0      # 1 = abrir también el acceso https desde internet al encender
-ESCRITORIO=0   # 1 = encender también el escritorio de Kali (VNC :1) al encender
-GUARDAR_RESPALDOS=14
-EOF
-  ok "Listo: Termux:Boot ejecutará ~/.termux/boot/autopublicador al encender."
+  info "5/7 Arranque automático al encender el teléfono…"
+  copiar_comandos
+  [ -f "$CONF" ] || printf 'PUERTO=8790\nPUBLICO=0\nESCRITORIO=0\nSSH=0\nGUARDAR_RESPALDOS=14\nHORA_RESPALDO=3\nADMIN_SOLO_TAILSCALE=0\n' > "$CONF"
+  ok "Termux:Boot ejecutará ~/.termux/boot/autopublicador al encender."
 
-  info "6/6 Encendiendo…"
-  detener >/dev/null 2>&1
+  info "6/7 Usuario del panel de administración…"
+  if [ -s "$BASE/admin/usuarios.json" ] && [ "$(admin_cli lista | wc -l)" -gt 0 ]; then ok "Ya hay usuarios del panel ($(admin_cli lista | cut -f1 | tr '\n' ' '))."
+  else echo; echo "  ┌ ANOTA ESTA CONTRASEÑA (no se vuelve a mostrar; se cambia con «autopublicador admin-clave»)"; admin_cli crear admin | sed 's/^/  │ /'; echo "  └"; fi
+
+  info "7/7 Encendiendo…"
+  detener >/dev/null 2>&1; detener_admin >/dev/null 2>&1
   iniciar || return 1
   cat <<'EOF'
   Para que arranque SOLO al encender el teléfono y nunca se duerma (una sola vez):
@@ -256,23 +400,49 @@ EOF
    2. Ajustes de Android → Aplicaciones → Termux → Batería → «Sin restricciones» (y lo mismo para Termux:Boot).
    3. Android 12 o superior: Opciones de desarrollador → «Desactivar restricciones de procesos secundarios»
       (o desde una PC: adb shell settings put global settings_enable_monitor_phantom_procs false).
-  Luego, en la app: Catálogo → «Servidor propio» → la dirección y la clave de arriba.
+   4. Administración desde fuera de casa: instala Tailscale en este teléfono y en tu PC (misma cuenta) y abre
+      http://IP-TAILSCALE-DEL-TELÉFONO:8799 (la muestra «autopublicador estado»).
 EOF
 }
 
+# Actualiza con red de seguridad: respaldo previo, se guarda la versión actual y, si algo falla, se vuelve a ella sola
 actualizar() {
-  info "Actualizando…"
-  git -C "$CODIGO" pull -q --ff-only || { falla "No se pudo actualizar el código."; return 1; }
-  cp "$CODIGO/servidor-local/android/autopublicador" "$PREFIX/bin/autopublicador"
-  cp "$CODIGO/servidor-local/android/arranque.sh" "$HOME/.termux/boot/autopublicador" 2>/dev/null
-  instalar_python && descargar_app
-  respaldo >/dev/null 2>&1
-  "$PREFIX/bin/autopublicador" reiniciar
+  info "Respaldo previo…"; respaldo >/dev/null 2>&1 || aviso "No se pudo hacer el respaldo previo (se sigue)."
+  local previo; previo="$(git -C "$CODIGO" rev-parse HEAD)"
+  echo "$previo" > "$BASE/version-anterior"
+  rm -rf "$APP.anterior"; [ -d "$APP" ] && cp -r "$APP" "$APP.anterior"
+  info "Código (desde $(git -C "$CODIGO" rev-parse --short HEAD))…"
+  git -C "$CODIGO" fetch -q origin && git -C "$CODIGO" merge -q --ff-only origin/main || { falla "No se pudo traer el código nuevo."; return 1; }
+  if [ "$(git -C "$CODIGO" rev-parse HEAD)" = "$previo" ]; then ok "El código ya estaba al día."; else ok "Código nuevo: $(git -C "$CODIGO" log --oneline -1)"; fi
+  info "Dependencias…"
+  instalar_python || { falla "Fallaron las dependencias: se vuelve a la versión anterior."; revertir; return 1; }
+  "$VENV/bin/python" -m py_compile "$CODIGO/servidor-local/servidor.py" "$CODIGO/servidor-local/admin.py" || { falla "El código nuevo tiene errores: se vuelve a la versión anterior."; revertir; return 1; }
+  info "App…"; descargar_app
+  copiar_comandos
+  info "Reiniciando AutoPublicador con la versión nueva…"
+  bash "$YO" reiniciar >/dev/null 2>&1
+  if ! salud >/dev/null; then falla "La versión nueva no responde: se vuelve a la anterior."; alerta "La actualización falló y se volvió a la versión anterior."; revertir; return 1; fi
+  anotar "Actualizado a $(git -C "$CODIGO" rev-parse --short HEAD)."
+  ok "Actualizado. El panel se reinicia en unos segundos para usar su versión nueva."
+  ( sleep 3; bash "$YO" admin-reiniciar ) >/dev/null 2>&1 &
+}
+
+revertir() {
+  local previo; previo="$(cat "$BASE/version-anterior" 2>/dev/null)"
+  [ -n "$previo" ] || { falla "No hay una versión anterior guardada."; return 1; }
+  git -C "$CODIGO" reset -q --hard "$previo" || { falla "No se pudo volver al código anterior."; return 1; }
+  [ -d "$APP.anterior" ] && { rm -rf "$APP"; cp -r "$APP.anterior" "$APP"; }
+  instalar_python >/dev/null 2>&1
+  copiar_comandos
+  bash "$YO" reiniciar >/dev/null 2>&1
+  anotar "Revertido a $(git -C "$CODIGO" rev-parse --short HEAD)."
+  salud >/dev/null && ok "De vuelta en la versión $(git -C "$CODIGO" rev-parse --short HEAD)." || falla "Revertido, pero AutoPublicador no responde: revisa el registro."
+  ( sleep 3; bash "$YO" admin-reiniciar ) >/dev/null 2>&1 &
 }
 
 importar() {
-  local origen="${1:-}"
-  [ -e "$origen" ] || { falla "Uso: autopublicador importar /sdcard/Download/datos.zip (o la carpeta «datos» del otro servidor)"; return 1; }
+  local origen="${1:-}" con_ajustes="${2:-}"
+  [ -e "$origen" ] || { falla "Uso: autopublicador importar RESPALDO.tar.gz [--con-ajustes]   (también .zip o la carpeta «datos»)"; return 1; }
   local tmp; tmp="$(mktemp -d)"
   case "$origen" in
     *.zip) unzip -q "$origen" -d "$tmp" ;;
@@ -281,23 +451,61 @@ importar() {
   esac
   local raiz; raiz="$(dirname "$(find "$tmp" -name autopublicador.db | head -1)")"
   [ -f "$raiz/autopublicador.db" ] || { falla "No se encontró autopublicador.db en $origen"; rm -rf "$tmp"; return 1; }
-  vivo && { respaldo; detener; }
+  "$VENV/bin/python" -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); sys.exit(0 if c.execute('PRAGMA integrity_check').fetchone()[0]=='ok' else 1)" "$raiz/autopublicador.db" \
+    || { falla "La base de ese respaldo está dañada: no se restaura."; rm -rf "$tmp"; return 1; }
+  if vivo; then respaldo; detener; fi
   rm -rf "$DATOS.anterior"; [ -d "$DATOS" ] && mv "$DATOS" "$DATOS.anterior"
-  mkdir -p "$DATOS" && cp -r "$raiz"/. "$DATOS/" && rm -f "$DATOS"/*.db-wal "$DATOS"/*.db-shm
+  mkdir -p "$DATOS" && cp -r "$raiz"/. "$DATOS/" && rm -rf "$DATOS"/*.db-wal "$DATOS"/*.db-shm "$DATOS/config"
+  if [ "$con_ajustes" = "--con-ajustes" ] && [ -d "$raiz/config" ]; then
+    [ -f "$raiz/config/ajustes.conf" ] && cp "$raiz/config/ajustes.conf" "$CONF"
+    [ -f "$raiz/config/usuarios.json" ] && mkdir -p "$BASE/admin" && cp "$raiz/config/usuarios.json" "$BASE/admin/usuarios.json"
+    ok "También se restauraron los ajustes y los usuarios del panel."
+  fi
   rm -rf "$tmp"
-  ok "Datos importados (los anteriores quedaron en $DATOS.anterior)."
+  ok "Datos restaurados (los anteriores quedaron en $DATOS.anterior)."
+  anotar "Datos restaurados desde $(basename "$origen")."
   iniciar
 }
 
+# ───────────────────────── accesos ─────────────────────────
 publico() {
   hay cloudflared || { info "Instalando cloudflared…"; pkg install -y cloudflared >/dev/null 2>&1 || { falla "No se pudo instalar cloudflared."; return 1; }; }
-  salud >/dev/null || { falla "Primero enciende el servidor: autopublicador iniciar"; return 1; }
-  if [ -f "$TPIDF" ] && kill -0 "$(cat "$TPIDF")" 2>/dev/null; then :; else nohup bash "$YO" _tunel >/dev/null 2>&1 & fi
+  salud >/dev/null || { falla "Primero enciende AutoPublicador: autopublicador iniciar"; return 1; }
+  if vivo_pid "$TPIDF"; then :; else nohup bash "$YO" _tunel >/dev/null 2>&1 & fi
   for _ in $(seq 1 45); do [ -s "$TURL" ] && break; sleep 1; done
   if [ -s "$TURL" ]; then
-    ok "Acceso desde internet (https): $(cat "$TURL")"
-    info "Las consultas y el catálogo siguen pidiendo la clave. La dirección cambia cada vez que se reinicia."
+    ok "Acceso https a la app: $(cat "$TURL")"
+    info "Solo la app (con su clave). El panel de administración no se publica: úsalo por Tailscale."
   else falla "No se pudo abrir el acceso desde internet. Mira $BASE/tunel.log"; return 1; fi
+}
+
+publico_cerrar() {
+  vivo_pid "$TPIDF" && kill "$(cat "$TPIDF")" 2>/dev/null
+  hay pkill && pkill -f "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:$PUERTO" 2>/dev/null
+  rm -f "$TPIDF" "$TURL"
+  ok "Acceso https de la app cerrado."
+}
+
+ssh_iniciar() {
+  hay sshd || { info "Instalando OpenSSH…"; pkg install -y openssh >/dev/null 2>&1 || { falla "No se pudo instalar OpenSSH."; return 1; }; }
+  [ -s "$HOME/.ssh/authorized_keys" ] || { falla "Primero autoriza tu llave: autopublicador ssh-llave \"ssh-ed25519 AAAA… tu-pc\""; return 1; }
+  local cfg="$PREFIX/etc/ssh/sshd_config"
+  # Solo con llave: sin contraseñas
+  grep -q '^PasswordAuthentication no' "$cfg" 2>/dev/null || { sed -i '/^#\{0,1\}PasswordAuthentication/d;/^#\{0,1\}KbdInteractiveAuthentication/d' "$cfg"; printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' >> "$cfg"; }
+  pgrep -x sshd >/dev/null 2>&1 || sshd || { falla "No se pudo encender sshd."; return 1; }
+  ok "SSH encendido en el puerto 8022 (solo con llave). Desde tu PC: ssh -p 8022 $(whoami)@IP-TAILSCALE"
+}
+
+ssh_detener() { hay pkill && pkill -x sshd 2>/dev/null; ok "SSH apagado."; }
+
+ssh_llave() {
+  local llave="${1:-}"
+  echo "$llave" | grep -Eq '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh.com) [A-Za-z0-9+/=]{40,}( .*)?$' \
+    || { falla "Eso no parece una llave pública SSH (empieza con ssh-ed25519 …)."; return 1; }
+  mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+  touch "$HOME/.ssh/authorized_keys" && chmod 600 "$HOME/.ssh/authorized_keys"
+  grep -qF "$llave" "$HOME/.ssh/authorized_keys" || echo "$llave" >> "$HOME/.ssh/authorized_keys"
+  ok "Llave autorizada. Para quitar un acceso, borra su línea de ~/.ssh/authorized_keys."
 }
 
 escritorio() {
@@ -311,15 +519,32 @@ case "${1:-estado}" in
   iniciar|encender) iniciar ;;
   detener|apagar) detener ;;
   reiniciar) detener >/dev/null; iniciar ;;
+  apagar-todo) apagar_todo ;;
   estado) estado ;;
   clave) clave ;;
   registro) shift; [ "${1:-}" = "-f" ] && tail -n 30 -f "$REG" || tail -n 40 "$REG" ;;
+  admin-registro) shift; [ "${1:-}" = "-f" ] && tail -n 30 -f "$AREG" || tail -n 40 "$AREG" ;;
   actualizar) actualizar ;;
+  revertir) revertir ;;
+  dependencias) instalar_python && ok "Dependencias reinstaladas (se usan al reiniciar)." ;;
   respaldo) respaldo ;;
-  importar) shift; importar "${1:-}" ;;
+  importar) shift; importar "${1:-}" "${2:-}" ;;
   publico|internet) publico ;;
+  publico-cerrar) publico_cerrar ;;
   escritorio) escritorio ;;
+  limpiar) limpiar ;;
+  verificar) verificar ;;
+  rotar) rotar forzar ;;
+  ssh-iniciar) ssh_iniciar ;;
+  ssh-detener) ssh_detener ;;
+  ssh-llave) shift; ssh_llave "$*" ;;
+  admin-iniciar) iniciar_admin ;;
+  admin-detener) detener_admin; ok "Panel apagado." ;;
+  admin-reiniciar) vivo_pid "$ADPIDF" && kill "$(cat "$ADPIDF")" 2>/dev/null; vivo_admin || iniciar_admin; ok "Panel reiniciado." ;;
+  admin-clave) shift; u="${1:-admin}"; if admin_cli lista | cut -f1 | grep -qx "$u"; then admin_cli clave "$u"; else admin_cli crear "$u"; fi ;;
+  admin-usuario) shift; admin_cli "$@" ;;
   _vigilar) _vigilar ;;
+  _vigilar_admin) _vigilar_admin ;;
   _tunel) _tunel ;;
-  *) sed -n '5,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '5,21p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

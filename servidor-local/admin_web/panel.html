@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Administración · AutoPublicador</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header class="barra">
+    <div class="marca"><strong>AutoPublicador</strong><small>Administración del servidor</small></div>
+    <span id="conexion" class="conexion" role="status">…</span>
+    <div class="quien"><span id="quien"></span><button type="button" id="salir" class="boton chico" hidden>Salir</button></div>
+  </header>
+
+  <main>
+    <section id="entrar" class="tarjeta entrar" hidden>
+      <h1>Entrar al panel</h1>
+      <p class="ayuda">Solo desde la red de casa o por Tailscale. Los intentos fallidos se bloquean 15 minutos.</p>
+      <form id="form-entrar">
+        <label>Usuario<input name="usuario" autocomplete="username" required autocapitalize="none"></label>
+        <label>Contraseña<input name="clave" type="password" autocomplete="current-password" required></label>
+        <button class="boton principal" type="submit">Entrar</button>
+        <p id="error-entrar" class="error" role="alert"></p>
+      </form>
+    </section>
+
+    <div id="panel" hidden>
+      <div id="avisos" class="avisos"></div>
+
+      <section class="tarjeta">
+        <h2>Resumen</h2>
+        <div id="resumen" class="cifras"></div>
+      </section>
+
+      <section class="tarjeta">
+        <h2>Dispositivo</h2>
+        <div id="dispositivo" class="cifras"></div>
+      </section>
+
+      <section class="tarjeta solo-admin">
+        <h2>Acciones</h2>
+        <div id="acciones" class="acciones"></div>
+        <div id="tarea" class="tarea" hidden>
+          <p id="tarea-titulo"></p>
+          <pre id="tarea-salida" class="consola"></pre>
+        </div>
+      </section>
+
+      <section class="tarjeta">
+        <h2>Procesos</h2>
+        <div id="procesos"></div>
+      </section>
+
+      <section class="tarjeta">
+        <h2>Registros</h2>
+        <div class="fila">
+          <label>Registro
+            <select id="registro">
+              <option value="servidor">AutoPublicador</option>
+              <option value="panel">Panel</option>
+              <option value="tunel">Túnel https</option>
+              <option value="arranque">Arranque</option>
+            </select>
+          </label>
+          <label class="casilla"><input type="checkbox" id="en-vivo"> En vivo</label>
+          <button type="button" id="recargar-registro" class="boton chico">Recargar</button>
+        </div>
+        <pre id="lineas" class="consola alta"></pre>
+      </section>
+
+      <section class="tarjeta">
+        <h2>Configuración</h2>
+        <p class="ayuda">Cada cambio se valida, se guarda una copia de la versión anterior y se aplica solo al componente afectado. Si el servidor no vuelve a responder, se restaura sola.</p>
+        <form id="config" class="config"></form>
+        <div class="fila solo-admin">
+          <button type="button" id="guardar-config" class="boton principal">Guardar y aplicar</button>
+          <select id="historial-config" aria-label="Versiones anteriores"></select>
+          <button type="button" id="revertir-config" class="boton">Volver a esa versión</button>
+        </div>
+        <pre id="salida-config" class="consola" hidden></pre>
+      </section>
+
+      <section class="tarjeta">
+        <h2>Respaldos</h2>
+        <div id="respaldos"></div>
+      </section>
+
+      <section class="tarjeta">
+        <h2>Tareas recientes</h2>
+        <div id="tareas"></div>
+      </section>
+
+      <section class="tarjeta">
+        <h2>Historial de operaciones</h2>
+        <div id="auditoria"></div>
+      </section>
+
+      <section class="tarjeta">
+        <h2>Sesiones y contraseña</h2>
+        <div id="sesiones"></div>
+        <form id="form-clave" class="config">
+          <label>Contraseña actual<input name="actual" type="password" autocomplete="current-password" required></label>
+          <label>Contraseña nueva (mínimo 10)<input name="nueva" type="password" autocomplete="new-password" minlength="10" required></label>
+          <button class="boton" type="submit">Cambiar mi contraseña</button>
+          <p id="msg-clave" role="status"></p>
+        </form>
+      </section>
+    </div>
+  </main>
+  <script src="panel.js"></script>
+</body>
+</html>

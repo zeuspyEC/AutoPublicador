@@ -1,71 +1,116 @@
-# Servidor de AutoPublicador en el teléfono (Android + Termux)
+# Servidor de AutoPublicador en el teléfono (Android + Termux) con administración remota
 
-El teléfono queda como servidor permanente en Ecuador: consultas SRI, ATM y **AMT de Quito**, catálogo, fotos y
-tiempo real. Se enciende solo al prender el teléfono, se vuelve a encender si se cae, hace un respaldo diario y muestra
-una notificación con su dirección.
+El teléfono queda como un pequeño servidor permanente en Ecuador:
 
-**Dónde corre:** directo en Termux (Python), **no dentro de Kali**. Kali en `proot` agrega una capa que gasta más
-batería y memoria y Android la cierra más fácil; el servidor no necesita nada de Kali. Kali y su escritorio VNC siguen
-igual y se pueden encender junto con el servidor (`ESCRITORIO=1`).
+* **AutoPublicador** (puerto 8790): consultas SRI, ATM y AMT de Quito, catálogo, fotos y tiempo real.
+* **Panel de administración** (puerto 8799): estado del teléfono y del servidor, registros en vivo, acciones,
+  configuración con historial y reversión, respaldos, sesiones y auditoría. Se usa desde otro equipo por la red de
+  casa o, desde fuera, por **Tailscale** (VPN cifrada). Nunca se publica en internet.
 
-## 1. Instalar (una sola vez)
+Todo corre directo en Termux (Python), no dentro de Kali: Kali en `proot` gasta más y Android lo cierra más fácil.
+Kali y su escritorio VNC siguen igual (`ESCRITORIO=1` los enciende junto con el servidor).
 
-En Termux:
+## Cómo funciona
+
+```text
+Termux:Boot (al encender) → ~/.termux/boot/autopublicador → autopublicador iniciar
+   ├─ termux-wake-lock (Android no duerme la CPU)
+   ├─ vigilante de AutoPublicador → servidor.py :8790   (reinicia si cae o si no responde 3 min; respaldo diario;
+   │                                                     avisa si cambia la red)
+   ├─ vigilante del panel        → admin.py   :8799     (reinicia si cae o no responde; vuelve a encender SSH si está activado)
+   ├─ túnel https de la APP (opcional, Cloudflare)       (nunca del panel)
+   └─ SSH :8022 solo con llave (opcional)
+```
+
+## 1. Instalar o actualizar (en Termux)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zeuspyEC/AutoPublicador/main/servidor-local/android/instalar.sh | bash
 ```
 
-Hace todo: paquetes, código, Python del servidor, la app compilada, el arranque automático y lo enciende. Al terminar
-muestra la **dirección** y la **clave**.
+Instala paquetes, código, Python, la app compilada, el panel y el arranque automático, y lo enciende. **Muestra una
+sola vez la contraseña del usuario `admin` del panel: anótala** (se cambia con `autopublicador admin-clave`).
+Si ya estaba instalado, después basta con `autopublicador actualizar` (o el botón «Actualizar» del panel).
 
-## 2. Que arranque solo y no se duerma (una sola vez)
+## 2. Permisos y ajustes de Android (una sola vez)
 
-1. Instala **Termux:Boot** y **Termux:API** desde **F-Droid** (la misma tienda de Termux; las de Play Store no son
-   compatibles) y ábrelas una vez.
-2. Ajustes de Android → Aplicaciones → **Termux** (y Termux:Boot) → Batería → **Sin restricciones**.
-3. Android 12 o superior: Opciones de desarrollador → **Desactivar restricciones de procesos secundarios**. Si no
-   aparece, desde una PC con ADB: `adb shell settings put global settings_enable_monitor_phantom_procs false`.
-4. Reinicia el teléfono y comprueba: aparece la notificación «AutoPublicador · servidor encendido».
-
-## 3. Conectar la app
-
-| Desde | Abre | En Catálogo → «Servidor propio» |
+| Qué | Para qué | Dónde |
 |---|---|---|
-| El mismo teléfono | https://zeuspyec.github.io/AutoPublicador/ | `http://127.0.0.1:8790` + clave (Chrome pide «acceso a la red local» → Permitir) |
-| Otro equipo en el mismo Wi-Fi | `http://IP-DEL-TELÉFONO:8790/AutoPublicador/` (la app la sirve el teléfono) | `http://IP-DEL-TELÉFONO:8790` + clave |
-| Fuera de casa | `autopublicador publico` → `https://….trycloudflare.com/AutoPublicador/` | esa dirección https + clave |
+| **Termux:Boot** (F-Droid) y abrirla una vez | Arrancar todo al encender el teléfono | F-Droid (no Play Store: no son compatibles) |
+| **Termux:API** (F-Droid) + `pkg install termux-api` (ya lo hace el instalador) | Notificación fija, avisos de fallos, batería en el panel, wake-lock | F-Droid |
+| Batería **«Sin restricciones»** para Termux y Termux:Boot | Que Android no lo cierre con la pantalla apagada | Ajustes → Aplicaciones → Termux → Batería |
+| **Desactivar restricciones de procesos secundarios** (Android 12+) | Android 12+ cierra procesos «hijos» (los vigilantes) | Opciones de desarrollador; si no aparece: `adb shell settings put global settings_enable_monitor_phantom_procs false` |
+| Almacenamiento (`termux-setup-storage`, lo pide el instalador) | Respaldos en `/sdcard/AutoPublicador/respaldos` | Diálogo de Android |
+| **Tailscale** (Play Store o F-Droid), sesión iniciada, «Siempre activa» | Administrar desde fuera de casa por VPN cifrada | App Tailscale → y en Ajustes → Red → VPN → Tailscale → «VPN siempre activa» |
 
-* La IP del teléfono la muestra `autopublicador estado` (y la notificación). Fíjala en el router (reserva DHCP) para que no cambie.
-* Cada dirección guarda su propio historial en el navegador: para pasar tus publicaciones a otra, usa Ajustes → Respaldo.
-* Con el servidor del teléfono, **las consultas también piden la clave**: nadie más puede usarlo para consultar placas.
-* El acceso de fuera (`publico`) es gratis y sin cuenta, pero su dirección cambia cada vez que se reinicia.
+Qué **no** se puede sin root (y por eso no se intenta): reiniciar o apagar el teléfono, cambiar ajustes del sistema,
+instalar apps o leer datos de otras apps. El panel administra lo que vive en Termux.
 
-## 4. Comandos
+## 3. Entrar al panel
+
+| Desde | Dirección |
+|---|---|
+| El mismo teléfono | `http://127.0.0.1:8799` |
+| Otro equipo en el mismo Wi-Fi | `http://IP-DEL-TELÉFONO:8799` (desactívalo con `ADMIN_SOLO_TAILSCALE=1`) |
+| Fuera de casa | Instala Tailscale también en ese equipo (misma cuenta) → `http://IP-TAILSCALE-DEL-TELÉFONO:8799` |
+
+`autopublicador estado` (y la notificación) muestran las dos direcciones. La conexión por Tailscale va cifrada de punta
+a punta (WireGuard); en la red de casa el panel va sin cifrar, por eso puede limitarse a Tailscale.
+
+Qué se puede hacer desde el panel: estado del teléfono (batería, memoria, almacenamiento, carga, tiempo encendido),
+de AutoPublicador y de cada proceso; encender, apagar y reiniciar; registros en vivo; respaldo, verificar la base,
+actualizar (con reversión automática si falla), volver a la versión anterior, reinstalar dependencias, cerrar procesos
+duplicados, archivar registros, abrir o cerrar el acceso https de la app, SSH, escritorio de Kali; configuración
+(puerto, hora del respaldo, cuántos se guardan, accesos) con copia previa, aplicación por componente y reversión
+automática si el servidor no vuelve; restaurar o descargar respaldos; sesiones abiertas; historial de operaciones.
+
+## 4. Seguridad
+
+* **Usuarios propios del panel** (distintos de la clave de la app), con rol `admin` o `lector` (solo mira).
+  Contraseñas guardadas solo con scrypt. Mínimo 10 caracteres.
+* **Sesiones** con cookie `HttpOnly` + `SameSite=Strict` y código CSRF en cada cambio; duran 12 h (2 h sin uso).
+  Cambiar la contraseña, revocar o borrar el usuario las cierra al instante. Reiniciar el panel también.
+* **5 intentos fallidos por IP** (o 10 por usuario) bloquean 15 minutos.
+* **Solo red local y Tailscale**; todo lo que llega con cabeceras de proxy o túnel se rechaza. El túnel de Cloudflare
+  apunta solo al puerto de la app.
+* **Sin comandos libres**: el panel solo ejecuta una lista cerrada de acciones del comando `autopublicador`, una a la
+  vez y con tiempo máximo. Para una consola completa: SSH con llave por Tailscale.
+* **Auditoría**: cada entrada, acción, cambio de configuración, restauración y descarga queda en
+  `~/autopublicador/admin/auditoria.jsonl` (también en el panel).
+* **Revocar accesos**: `autopublicador admin-usuario revocar NOMBRE` (cierra sus sesiones), `admin-usuario borrar NOMBRE`,
+  botón «Revocar» en el panel, quitar el equipo en la consola de Tailscale y borrar su línea de `~/.ssh/authorized_keys`.
+
+## 5. Comandos en Termux
 
 ```text
-autopublicador estado       dirección, clave, fuentes y conexiones
-autopublicador iniciar      enciende       ·  detener / reiniciar
-autopublicador registro -f  ver el registro en vivo
-autopublicador actualizar   última versión del servidor y de la app (con respaldo previo)
-autopublicador respaldo     respaldo ahora → /sdcard/AutoPublicador/respaldos (se guardan los últimos 14)
-autopublicador importar X   traer el catálogo y las fotos del servidor de la PC (su carpeta «datos» o un .zip / .tar.gz)
-autopublicador publico      acceso https desde internet
-autopublicador escritorio   enciende también el escritorio de Kali (VNC :1) con tu comando «nh»
+autopublicador estado            direcciones de la app y del panel, clave de la app, conexiones
+autopublicador iniciar           enciende todo · detener (solo la app) · reiniciar · apagar-todo
+autopublicador registro -f       registro de la app en vivo · admin-registro -f: el del panel
+autopublicador actualizar        nueva versión con respaldo previo y reversión automática · revertir
+autopublicador respaldo          ahora · importar RESPALDO.tar.gz [--con-ajustes] para restaurar
+autopublicador admin-clave [U]   crea o cambia la contraseña de un usuario del panel (admin por defecto)
+autopublicador admin-usuario     crear NOMBRE --rol lector | revocar NOMBRE | borrar NOMBRE | lista
+autopublicador ssh-llave "ssh-ed25519 AAAA… mi-pc"   luego: ssh-iniciar (o SSH=1 en la configuración)
+autopublicador limpiar | verificar | dependencias | rotar | publico | publico-cerrar | escritorio
 ```
 
-Ajustes en `~/autopublicador/ajustes.conf` (`PUERTO`, `PUBLICO=1` para abrir internet al encender, `ESCRITORIO=1`).
+## 6. Respaldos
 
-## 5. Pasar los datos de la PC al teléfono
+Diarios a la hora `HORA_RESPALDO` (3:00 por defecto), en caliente (SQLite en modo WAL, sin cortar nada), con catálogo,
+fotos, clave de la app, `ajustes.conf` y usuarios del panel (solo hashes). Se guardan los últimos `GUARDAR_RESPALDOS`
+(14). Restaurar (panel o `importar`) revisa la integridad del respaldo, hace antes un respaldo de lo actual y deja los
+datos anteriores en `datos.anterior`; con `--con-ajustes` también restaura ajustes y usuarios.
 
-En la PC, comprime la carpeta `servidor-local\datos` (catálogo, fotos y clave) y cópiala al teléfono (por ejemplo a
-Descargas). En Termux: `autopublicador importar /sdcard/Download/datos.zip`. La clave queda la misma, así que la app no
-necesita cambios salvo la dirección.
+## 7. Pasar los datos de la PC al teléfono
+
+Comprime `servidor-local\datos` de la PC, cópialo al teléfono y: `autopublicador importar /sdcard/Download/datos.zip`.
 
 ## Dónde queda todo
 
 ```text
-~/autopublicador/codigo      código (git)              ~/autopublicador/app        app compilada
-~/autopublicador/datos       catálogo, fotos y clave   ~/autopublicador/registro.log
-~/.termux/boot/autopublicador  arranque al encender    /sdcard/AutoPublicador/respaldos
+~/autopublicador/codigo         código (git)               ~/autopublicador/app          app compilada
+~/autopublicador/datos          catálogo, fotos, clave     ~/autopublicador/ajustes.conf configuración
+~/autopublicador/admin          usuarios, auditoría, tareas, historial de configuración
+~/autopublicador/*.log          registros (app, panel, túnel, arranque)
+~/.termux/boot/autopublicador   arranque al encender       /sdcard/AutoPublicador/respaldos
 ```
