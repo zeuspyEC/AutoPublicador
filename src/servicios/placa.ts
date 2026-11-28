@@ -125,6 +125,9 @@ export async function consultarSri(placa: string, pedir: Pedir = fetch, ms = 150
 
 const titulo = (s?: string) => (s ?? '').toLowerCase().replace(/(^|\s|-)(\p{L})/gu, (_, a, b) => a + b.toUpperCase()).trim()
     .replace(/(?<=\s)(De|Del|La|Las|Los|Y|E)(?=\s)/g, (m) => m.toLowerCase())
+/** Modelo como lo escriben la consulta de placas y el catálogo: «CORSA 5P A/C 1.4L» → «Corsa 5P A/C 1.4L», «CVT», «TA». */
+const modeloLegible = (s?: string) => titulo(s).replace(/\b(Gl|Gt|Xt|Std|Tm|Ta|Cvt|Ac|Gls|Gli|Glx|Lx|Ls|Lt|Sx|Abs|Crdi|Tdi|Vvt)\b/g, (m) => m.toUpperCase())
+  .replace(/\S*\d\S*|\S*\/\S*/g, (m) => m.toUpperCase())
 const CLASES: Record<string, string> = { JEEP: 'SUV', CAMIONETA: 'Camioneta', 'VEHICULO UTILITARIO': 'SUV', FURGONETA: 'Furgoneta', AUTOMOVIL: '', AUTOMÓVIL: '',
   MOTOCICLETA: 'Moto', MOTO: 'Moto', CUADRON: 'Cuadrón', 'CUADRÓN': 'Cuadrón', TRICIMOTO: 'Tricimoto' }
 
@@ -196,7 +199,7 @@ export function interpretarSri(placa: string, crudo: BaseSri, rubros: RubroSri[]
   const a = analizar(`${marca} ${base.descripcionModelo ?? ''}`).vehiculo
   const modelo = a.modelo || modeloDeDescripcion(base.descripcionModelo ?? '')
   add('marca', 'Marca', marca, marca)
-  add('modelo', 'Modelo (SRI)', titulo(base.descripcionModelo), modelo)
+  add('modelo', 'Modelo (SRI)', modeloLegible(base.descripcionModelo), modelo)
   if (a.version) add('version', 'Versión', a.version, a.version)
   const anio = String(base.anioAuto ?? '').match(/\d{4}/)?.[0]
   add('anio', 'Año', anio, anio)

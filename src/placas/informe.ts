@@ -4,7 +4,7 @@
 import { ALIAS_MARCA } from '../dominio/catalogo'
 import { interpretarSri, SRI_PAGINA, type BaseSri, type ComponentesSri, type DetallePagoSri, type PagoSri, type ResumenPagosSri, type RubroSri } from '../servicios/placa'
 import type { LineaIacv } from '../dominio/impuestoAmbiental'
-import type { Investigacion } from '../servicios/investigador'
+import type { Hallazgo, Investigacion } from '../servicios/investigador'
 
 export interface SriConsulta {
   encontrada: boolean
@@ -150,6 +150,41 @@ export function resumenRtv(amt?: AmtConsulta, hoy = new Date()): ResumenRtv | nu
     pendiente: !reciente.fecha && reciente.vence ? { vence: reciente.vence } : null,
   }
 }
+
+const FUENTE_AMT = { nombre: 'AMT Quito · revisión técnica vehicular', url: 'https://web.amt.gob.ec/web/historialRtv/' }
+
+/**
+ * La revisión técnica de la AMT como «hallazgos» de AutoPublicador: el kilometraje se puede aplicar (solo llena el campo
+ * si está vacío: lo que escribió el vendedor manda); lo demás es informativo. Los avisos son para el vendedor.
+ */
+export function investigacionAmt(amt?: AmtConsulta | null): Investigacion | null {
+  if (!amt?.encontrada) return null
+  const h: Hallazgo[] = []
+  const avisos: string[] = []
+  const k = kilometraje(amt)
+  const rt = resumenRtv(amt)
+  const v = amt.vehiculo
+  if (k.ultima) {
+    const etiqueta = `Kilometraje en la revisión técnica del ${fecha(k.ultima.fecha)}`
+    // Si el odómetro bajó alguna vez, el dato no se ofrece para aplicar con un toque
+    h.push(k.retrocesos.length ? { campo: null, etiqueta, valor: km(k.ultima.km), fuente: FUENTE_AMT }
+      : { campo: 'kilometraje', etiqueta, valor: km(k.ultima.km), opciones: [String(k.ultima.km)], fuente: FUENTE_AMT })
+  }
+  if (rt?.ultima) h.push({ campo: null, etiqueta: 'Revisión técnica (Quito)', valor: `${rt.ultima.estado} el ${fecha(rt.ultima.fecha)}${rt.vigenteHasta ? ` · vigente hasta el ${fecha(rt.vigenteHasta)}` : ''}`, fuente: FUENTE_AMT })
+  if (k.porAnio) h.push({ campo: null, etiqueta: 'Uso promedio', valor: `${km(k.porAnio)} por año`, fuente: FUENTE_AMT })
+  if (v?.tipo || v?.subtipo) { const t = tipoAmt(v.tipo, v.subtipo); h.push({ campo: null, etiqueta: 'Tipo (AMT)', valor: `${t.clase}${t.motor ? ` · motor de ${t.motor}` : ''}`, fuente: FUENTE_AMT }) }
+  if (rt && rt.presentadas) h.push({ campo: null, etiqueta: 'Revisiones técnicas en Quito', valor: `${rt.presentadas} presentada${rt.presentadas === 1 ? '' : 's'} desde ${rt.desde}${rt.noPresentadas ? ` · ${rt.noPresentadas} sin presentar` : ''}`, fuente: FUENTE_AMT })
+  for (const x of k.retrocesos) avisos.push(`El kilometraje bajó de ${km(x.antes.km)} (${fecha(x.antes.fecha)}) a ${km(x.despues.km)} (${fecha(x.despues.fecha)}) según las revisiones técnicas: revisa el tablero antes de publicar.`)
+  if (rt?.pendiente) avisos.push(`La AMT registra que no se presentó a la revisión técnica que vencía el ${fecha(rt.pendiente.vence)}.`)
+  const hecha = (amt.revisiones ?? []).find((r) => r.fecha)
+  const graves = (hecha?.defectos ?? []).filter((d) => /GRAVE|PELIGRO/i.test(d.resultado))
+  if (hecha && graves.length && !/APROB/i.test(hecha.estado)) avisos.push(`La última revisión técnica quedó «${estadoRtv(hecha.estado)}» con defectos graves: ${graves.map((d) => d.elemento.toLowerCase()).join(', ')}.`)
+  return { resumen: '', hallazgos: h, avisos, fuentes: [FUENTE_AMT] }
+}
+
+/** Une dos investigaciones (SRI + AMT) en una sola, como si fuera una consulta. */
+export const unirInvestigaciones = (a: Investigacion, b: Investigacion | null): Investigacion =>
+  b ? { ...a, hallazgos: [...a.hallazgos, ...b.hallazgos], avisos: [...a.avisos, ...b.avisos], fuentes: [...a.fuentes, ...b.fuentes] } : a
 
 /**
  * Historial del odómetro según las revisiones técnicas de la AMT (más antiguo primero). Un «retroceso» es una lectura

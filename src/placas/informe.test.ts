@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { avisosDe, centroRtv, compararFuentes, estadoRtv, resumenRtv, tipoAmt, informeTexto, kilometraje, mismoModelo, nivelDeVerificacion, textoNivel, valoresPendientes, type AmtConsulta, type RespuestaConsulta } from './informe'
+import { avisosDe, centroRtv, compararFuentes, estadoRtv, investigacionAmt, resumenRtv, tipoAmt, unirInvestigaciones, informeTexto, kilometraje, mismoModelo, nivelDeVerificacion, textoNivel, valoresPendientes, type AmtConsulta, type RespuestaConsulta } from './informe'
 
 // Misma forma que la respuesta real de /consulta/PLACA (valores inventados)
 const respuesta = (cambios: Partial<RespuestaConsulta> = {}): RespuestaConsulta => ({
@@ -127,5 +127,28 @@ describe('consulta de placas: revisión técnica con buen formato', () => {
     const p = resumenRtv(amt([rev(null, 'NO SE PRESENTÓ', null), rev('2024-05-01', 'APROBADO', 1000)]), hoy)
     expect(p).toMatchObject({ vigenteHasta: null, pendiente: { vence: '2024-12-31' } })
     expect(resumenRtv(undefined)).toBeNull()
+  })
+})
+
+describe('AutoPublicador: la AMT como hallazgos de la placa', () => {
+  it('kilometraje aplicable (solo dígitos) y el resto informativo, con su fuente', () => {
+    const i = investigacionAmt(amt([rev('2025-06-10', 'APROBADO', 150000), rev('2021-06-01', 'APROBADO', 110000)]))!
+    const km = i.hallazgos.find((h) => h.campo === 'kilometraje')
+    expect(km).toMatchObject({ etiqueta: 'Kilometraje en la revisión técnica del 10/06/2025', valor: '150.000 km', opciones: ['150000'] })
+    expect(i.hallazgos.map((h) => h.etiqueta)).toEqual(['Kilometraje en la revisión técnica del 10/06/2025', 'Revisión técnica (Quito)', 'Uso promedio', 'Tipo (AMT)', 'Revisiones técnicas en Quito'])
+    expect(i.hallazgos.find((h) => h.etiqueta === 'Revisión técnica (Quito)')?.valor).toMatch(/^Aprobada el 10\/06\/2025/)
+    expect(i.fuentes[0].nombre).toBe('AMT Quito · revisión técnica vehicular')
+    expect(investigacionAmt(undefined)).toBeNull()
+  })
+  it('si el odómetro bajó, el kilometraje NO se ofrece para aplicar y hay aviso', () => {
+    const i = investigacionAmt(amt([rev('2025-06-10', 'APROBADO', 100000), rev('2023-06-01', 'APROBADO', 160000)]))!
+    expect(i.hallazgos.find((h) => h.etiqueta.startsWith('Kilometraje'))?.campo).toBeNull()
+    expect(i.avisos[0]).toContain('El kilometraje bajó de 160.000 km')
+  })
+  it('se une al resultado del SRI sin perder nada', () => {
+    const sri = { resumen: 'x', hallazgos: [{ campo: 'marca' as const, etiqueta: 'Marca', valor: 'Kia', fuente: { nombre: 'SRI', url: '' } }], avisos: ['a'], fuentes: [{ nombre: 'SRI', url: '' }] }
+    const todo = unirInvestigaciones(sri, investigacionAmt(amt([rev('2025-06-10', 'APROBADO', 1000)])))
+    expect([todo.hallazgos.length > 1, todo.avisos[0], todo.fuentes.length]).toEqual([true, 'a', 2])
+    expect(unirInvestigaciones(sri, null)).toBe(sri)
   })
 })

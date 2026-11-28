@@ -7,7 +7,9 @@ import { VEHICULO_VACIO, type Ajustes, type Origenes, type Perfil, type Vehiculo
 import type { PlacaConsultada, Publicacion } from './almacen'
 import { investigarGoogle, investigarWikipedia, type Investigacion } from './investigador'
 import { consultarSri, interpretarSri, normalizarPlaca, placaValida, resumenDePlaca } from './placa'
-import { servidorConsultas } from './servidorPropio'
+import { servidorConsultas, usaServidorPropio } from './servidorPropio'
+import { pedirAmt } from '../placas/consulta'
+import { investigacionAmt, unirInvestigaciones } from '../placas/informe'
 
 type Pedir = (url: string, init?: RequestInit) => Promise<Response>
 
@@ -32,10 +34,14 @@ export function placasDeTexto(texto: string): { validas: string[]; invalidas: st
 
 export async function publicacionDePlaca(placa: string, perfil: Perfil, ajustes: Ajustes, pedir: Pedir = fetch): Promise<ResultadoLote> {
   try {
+    const amtPedida = usaServidorPropio() ? pedirAmt(placa, false).catch(() => null) : Promise.resolve(null)
     const c = await consultarSri(placa, pedir, 15000, ajustes.servidorPlacas || servidorConsultas())
-    const sri = interpretarSri(placa, c.base, c.rubros, c.pagos, c.registrada || placa,
+    const soloSri = interpretarSri(placa, c.base, c.rubros, c.pagos, c.registrada || placa,
       { componentes: c.componentes, detallesPago: c.detallesPago, resumenPagos: c.resumenPagos, impuestoAmbiental: c.impuestoAmbiental })
-    let f = fusionar(VEHICULO_VACIO, {}, sri, 'sri')
+    const amt = investigacionAmt(await amtPedida)
+    const sri = unirInvestigaciones(soloSri, amt) // lo que se guarda y se muestra: SRI + AMT
+    let f = fusionar(VEHICULO_VACIO, {}, soloSri, 'sri')
+    if (amt) f = fusionar(f.vehiculo, f.origenes, amt, 'amt')
     const wikipedia = f.vehiculo.modelo ? await investigarWikipedia(f.vehiculo, pedir).catch(() => null) : null
     if (wikipedia) f = fusionar(f.vehiculo, f.origenes, wikipedia, 'wikipedia')
     // Igual que la consulta individual: con clave de Google AI Studio, Gemini completa lo que falte (marcado «verificar»)

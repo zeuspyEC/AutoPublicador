@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { motivoInvalida } from '../dominio/etiquetas'
 import type { Origen, Origenes, Vehiculo } from '../dominio/tipos'
 
-const ETIQUETA_ORIGEN: Record<Origen, string> = { texto: 'de tu texto', sri: 'SRI', wikipedia: 'Wikipedia', google: 'Google', manual: 'editado' }
+const ETIQUETA_ORIGEN: Record<Origen, string> = { texto: 'de tu texto', sri: 'SRI', amt: 'revisión técnica (AMT)', wikipedia: 'Wikipedia', google: 'Google', manual: 'editado' }
 
 interface Props {
   v: Vehiculo

@@ -6,7 +6,9 @@ import { VEHICULO_VACIO, type Ajustes as TAjustes, type Origen, type Origenes, t
 import { almacen, type PlacaConsultada, type Publicacion } from './servicios/almacen'
 import { investigarGoogle, investigarTextoPegado, investigarWikipedia, type Hallazgo, type Investigacion } from './servicios/investigador'
 import { consultarSri, ErrorPlaca, interpretarPegado, interpretarSri, normalizarPlaca, placaValida, resumenDePlaca } from './servicios/placa'
-import { servidorConsultas } from './servicios/servidorPropio'
+import { servidorConsultas, usaServidorPropio } from './servicios/servidorPropio'
+import { pedirAmt } from './placas/consulta'
+import { investigacionAmt, unirInvestigaciones } from './placas/informe'
 import { CampoPlaca } from './componentes/CampoPlaca'
 import { placasConocidas, type PlacaConocida } from './dominio/sugerencias'
 import { Ajustes } from './componentes/Ajustes'
@@ -203,6 +205,8 @@ export default function App() {
   /** Consulta la placa en el SRI; si el navegador no puede, deja el panel para pegar el resultado. */
   async function buscarPlaca(p: string, n: number) {
     setSri({ estado: 'buscando' })
+    // Con el servidor propio (en Ecuador) también llega la revisión técnica de la AMT, en paralelo
+    const amtPedida = usaServidorPropio() ? pedirAmt(p, false).catch(() => null) : Promise.resolve(null)
     try {
       const { base, rubros, pagos, registrada, componentes, detallesPago, resumenPagos, impuestoAmbiental } = await consultarSri(p, fetch, 15000, ajustes.servidorPlacas || servidorConsultas())
       const r = interpretarSri(p, base, rubros, pagos, registrada || p, { componentes, detallesPago, resumenPagos, impuestoAmbiental })
@@ -210,6 +214,16 @@ export default function App() {
       if (n !== ronda.current) return
       setSri({ estado: 'listo', resultado: r })
       completarCon(r, 'sri')
+      // La AMT llega aparte: no demora al SRI ni a Wikipedia, y completa el kilometraje solo si está vacío
+      void amtPedida.then((amt) => {
+        const a = investigacionAmt(amt)
+        if (!a) return
+        const todo = unirInvestigaciones(r, a)
+        registrarPlaca(p, todo)
+        if (n !== ronda.current) return
+        setSri({ estado: 'listo', resultado: todo })
+        completarCon(a, 'amt')
+      })
     } catch (e) {
       almacen.guardarPlacaSinRespuesta(p, (e as Error).message)
       setPlacas(almacen.placas())
