@@ -1,169 +1,270 @@
-// Página «Catálogo para clientes»: placas con precio → datos oficiales → se eligen por precio, marca o año → PDF con la
-// marca del negocio (idéntico a la vista previa) o texto para WhatsApp.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+// Página «Catálogo para clientes»: placas con precio → datos oficiales → fotos → se eligen por precio, marca o año → PDF con
+// la marca del negocio (idéntico a la vista previa) o texto para WhatsApp. Todo pasa por el repositorio: en este teléfono o
+// en el servidor propio, siempre sincronizado en tiempo real (otras pestañas y otros teléfonos).
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Copiar } from '../componentes/Copiar'
 import { almacen } from '../servicios/almacen'
+import { configServidor, guardarServidor, probarServidor, type Salud } from '../servicios/servidorPropio'
 import { aplicarApariencia } from '../servicios/tema'
-import { pedirConsulta } from '../placas/consulta'
+import { pedirAmt, pedirConsulta } from '../placas/consulta'
 import { dinero } from '../placas/informe'
 import {
-  almacenCatalogo, cuentasDe, desdeHistorial, paginasIndice, fechaLarga, filtrar, FILTRO_VACIO, leerLista, nombreCorto, ordenar, precio, precioDeTexto, recortar,
-  textoWhatsApp, UNIDAD_VACIA, type Filtro, type Orden, type Unidad,
+  alertasDe, completarConHistorial, cuentasDe, desdeHistorial, fechaLarga, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes, nombreCorto, ordenar,
+  paginasIndice, precio, precioDeTexto, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, type Filtro, type Orden, type Unidad,
 } from './inventario'
-import { borrarFoto, fotoComoDato, guardarFoto } from './fotos'
-import { HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
-import { contacto as leerContacto, guardarNegocio, guardarTelefono } from './marca'
+import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
+import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion } from './marca'
 import { entregarPdf, generarPdf, HOJA, puedeEntregar } from './pdf'
+import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, migrarAlServidor, type EstadoConexion, type Foto, type Repositorio } from './repositorio'
 
 const CLAVE_SELECCION = 'ap.catalogo.seleccion'
 const leerSeleccion = (): string[] => { try { return JSON.parse(localStorage.getItem(CLAVE_SELECCION) ?? '[]') } catch { return [] } }
+const conServidor = () => !!configServidor()
 
 export function Catalogo() {
-  const [lista, setLista] = useState<Unidad[]>(() => almacenCatalogo.leer())
+  const [repo, setRepo] = useState<Repositorio>(crearRepositorio)
+  const [conexion, setConexion] = useState<EstadoConexion>('local')
+  const [lista, setLista] = useState<Unidad[]>([])
+  const [fotos, setFotos] = useState<Record<string, Foto[]>>({})
+  const [cargado, setCargado] = useState(false)
+  const [historial, setHistorial] = useState(() => almacen.historial())
+  const [contacto, setContacto] = useState(leerContacto)
+  const [ventajas, setVentajas] = useState(() => almacen.ajustes().beneficios.filter((b) => b.activo).map((b) => b.texto))
   // ?placa=ABC1234 (desde la consulta de placas): se muestra solo ese vehículo
-  const [seleccion, setSeleccion] = useState<string[]>(() => {
-    const p = new URLSearchParams(location.search).get('placa')
-    return p && almacenCatalogo.leer().some((u) => u.placa === p) ? [p] : leerSeleccion()
-  })
+  const [seleccion, setSeleccion] = useState<string[]>(() => { const p = new URLSearchParams(location.search).get('placa'); return p ? [p] : leerSeleccion() })
   const [filtro, setFiltro] = useState<Filtro>(FILTRO_VACIO)
   const [orden, setOrden] = useState<Orden>('precio')
   const [para, setPara] = useState('')
-  const [contacto, setContacto] = useState(leerContacto)
-  const [fotos, setFotos] = useState<Record<string, string>>({})
   const [aviso, setAviso] = useState('')
+  const listaRef = useRef(lista)
+  useEffect(() => { listaRef.current = lista }, [lista])
 
   useEffect(() => { aplicarApariencia(almacen.ajustes()) }, [])
-  useEffect(() => { almacenCatalogo.guardar(lista) }, [lista])
   useEffect(() => { try { localStorage.setItem(CLAVE_SELECCION, JSON.stringify(seleccion)) } catch { /* sin almacenamiento */ } }, [seleccion])
 
-  const cambiar = (placa: string, cambios: Partial<Unidad>) => setLista((l) => l.map((u) => (u.placa === placa ? { ...u, ...cambios } : u)))
-
-  const visibles = useMemo(() => ordenar(filtrar(lista, filtro), orden), [lista, filtro, orden])
-  const elegidos = useMemo(() => visibles.filter((u) => seleccion.includes(u.placa) && u.estado !== 'vendido'), [visibles, seleccion])
-
-  // Fotos de los elegidos (data URL: se dibujan igual en la vista previa y en el PDF)
+  // Carga y tiempo real: cada cambio (de esta pestaña, de otra o de otro teléfono) llega aquí
   useEffect(() => {
     let vivo = true
-    void Promise.all(elegidos.filter((u) => u.foto).map(async (u) => [u.placa, await fotoComoDato(u.placa)] as const)).then((pares) => {
-      if (vivo) setFotos(Object.fromEntries(pares.filter(([, d]) => d)) as Record<string, string>)
-    })
-    return () => { vivo = false }
-  }, [elegidos])
+    const recargar = () => repo.cargar().then((d) => { if (vivo) { setLista(d.unidades); setFotos(d.fotos); setCargado(true) } })
+      .catch((e: Error) => { if (vivo) { setAviso(`No se pudo leer el catálogo: ${e.message}`); setCargado(true) } })
+    void recargar()
+    const fin = repo.escuchar((e) => {
+      if (e.tipo === 'todo') void recargar()
+      else if (e.tipo === 'unidad') setLista((l) => (l.some((u) => u.placa === e.unidad.placa) ? l.map((u) => (u.placa === e.unidad.placa ? e.unidad : u)) : [...l, e.unidad]))
+      else if (e.tipo === 'borrada') { setLista((l) => l.filter((u) => u.placa !== e.placa)); setFotos((f) => { const n = { ...f }; delete n[e.placa]; return n }) }
+      else setFotos((f) => ({ ...f, [e.placa]: e.fotos }))
+    }, setConexion)
+    return () => { vivo = false; fin() }
+  }, [repo])
+
+  // Guardar con una pequeña espera: escribir en un campo no manda una petición por cada tecla
+  const esperas = useRef(new Map<string, number>())
+  const guardar = useCallback((u: Unidad, inmediato = false) => {
+    clearTimeout(esperas.current.get(u.placa))
+    const hacer = () => repo.guardar({ ...u, actualizado: new Date().toISOString() }).catch((e: Error) => setAviso(`No se guardó ${u.placa}: ${e.message}`))
+    if (inmediato) void hacer(); else esperas.current.set(u.placa, window.setTimeout(hacer, 450))
+  }, [repo])
+
+  const cambiar = useCallback((placa: string, cambios: Partial<Unidad>, inmediato = false) => {
+    const u = listaRef.current.find((x) => x.placa === placa)
+    if (!u) return
+    const nueva = { ...u, ...cambios }
+    setLista((l) => l.map((x) => (x.placa === placa ? nueva : x)))
+    guardar(nueva, inmediato)
+    // Estado de venta compartido con el historial de AutoPublicador (misma placa)
+    if (cambios.estado) for (const p of almacen.historial().filter((x) => x.placa === placa)) almacen.cambiarEstado(p.id, cambios.estado)
+  }, [guardar])
+
+  // Cambios hechos en AutoPublicador (otra pestaña o la app): perfil, ajustes, historial y servidor, al instante
+  useEffect(() => {
+    const f = (e: StorageEvent) => {
+      if (e.key === 'ap.perfil' || e.key === 'ap.ajustes' || e.key === 'ap.catalogo.marca') {
+        setContacto(leerContacto())
+        setVentajas(almacen.ajustes().beneficios.filter((b) => b.activo).map((b) => b.texto))
+      }
+      if (e.key === 'ap.historial') {
+        const h = almacen.historial()
+        setHistorial(h)
+        for (const p of h) {
+          const u = listaRef.current.find((x) => x.placa === p.placa)
+          if (u && (p.estado ?? 'disponible') !== u.estado) cambiar(u.placa, { estado: p.estado ?? 'disponible' }, true)
+        }
+      }
+      if (e.key === 'ap.servidor') setRepo(crearRepositorio())
+    }
+    addEventListener('storage', f)
+    return () => removeEventListener('storage', f)
+  }, [cambiar])
+
+  const completas = useMemo(() => lista.map((u) => completarConHistorial(u, historial)), [lista, historial])
+  const visibles = useMemo(() => ordenar(filtrar(completas, filtro), orden), [completas, filtro, orden])
+  const elegidos = useMemo(() => visibles.filter((u) => seleccion.includes(u.placa) && u.estado !== 'vendido'), [visibles, seleccion])
+
+  async function quitar(placa: string) {
+    setLista((l) => l.filter((x) => x.placa !== placa))
+    setSeleccion((s) => s.filter((x) => x !== placa))
+    await repo.borrar(placa).catch((e: Error) => setAviso(e.message))
+  }
 
   return (
     <div className="pagina-catalogo">
       <header className="cabecera-catalogo">
         <div>
           <h1>Catálogo para clientes</h1>
-          <p className="ayuda">Placas con su precio → datos oficiales (SRI y ATM) → eliges por precio, marca o año → PDF con tu marca listo para enviar.</p>
+          <p className="ayuda">Placas con su precio → datos oficiales → fotos → eliges por precio, marca o año → PDF con tu marca listo para enviar.</p>
         </div>
-        <nav className="enlaces-catalogo">
+        <nav className="enlaces-catalogo" aria-label="Otras herramientas">
           <a href="../">← AutoPublicador</a>
           <a href="../placas/">Consulta de placas</a>
         </nav>
       </header>
 
-      <DatosNegocio contacto={contacto} alCambiar={() => setContacto(leerContacto())} />
-      <Agregar lista={lista} setLista={setLista} setSeleccion={setSeleccion} setAviso={setAviso} />
-      {aviso && <p className="aviso" role="status">{aviso}</p>}
+      <Conexion repo={repo} conexion={conexion} alCambiar={() => setRepo(crearRepositorio())} setAviso={setAviso} />
+      {/* key: si los datos cambian en AutoPublicador (otra pestaña), los campos se rehacen con lo nuevo al instante */}
+      <DatosNegocio key={`${contacto.negocio}|${contacto.telefono}|${contacto.ubicacion}`} contacto={contacto} alCambiar={() => setContacto(leerContacto())} />
+      <Agregar lista={lista} repo={repo} setLista={setLista} setSeleccion={setSeleccion} setAviso={setAviso} />
+      {aviso && <p className="aviso" role="status">{aviso} <button type="button" className="enlace" onClick={() => setAviso('')}>Cerrar</button></p>}
 
-      {lista.length > 0 && (
-        <Inventario lista={lista} visibles={visibles} seleccion={seleccion} setSeleccion={setSeleccion} filtro={filtro} setFiltro={setFiltro}
-          orden={orden} setOrden={setOrden} cambiar={cambiar} setLista={setLista} />
+      {!cargado ? <p className="ayuda cargando-catalogo">Cargando el catálogo…</p> : lista.length > 0 && (
+        <Inventario total={lista.length} visibles={visibles} fotos={fotos} repo={repo} seleccion={seleccion} setSeleccion={setSeleccion} filtro={filtro}
+          setFiltro={setFiltro} orden={orden} setOrden={setOrden} cambiar={cambiar} quitar={quitar} setFotos={setFotos} setAviso={setAviso} />
       )}
 
-      {elegidos.length > 0 && <Exportar elegidos={elegidos} fotos={fotos} contacto={contacto} para={para} setPara={setPara} />}
+      {elegidos.length > 0 && <Exportar elegidos={elegidos} fotos={fotos} contacto={contacto} ventajas={ventajas} para={para} setPara={setPara} />}
     </div>
+  )
+}
+
+function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; conexion: EstadoConexion; alCambiar: () => void; setAviso: (s: string) => void }) {
+  const actual = configServidor()
+  const [url, setUrl] = useState(actual?.url ?? '')
+  const [clave, setClave] = useState(actual?.clave ?? '')
+  const [estado, setEstado] = useState<{ salud?: Salud; error?: string; probando?: boolean }>({})
+  const [migrando, setMigrando] = useState('')
+  const locales = leerUnidadesLocales().length
+  const etiqueta = { local: '📱 Guardado en este teléfono', conectado: '🟢 Servidor propio · tiempo real', conectando: '🟡 Conectando con el servidor…', 'sin-conexion': '🔴 Sin conexión con el servidor · reintentando' }[conexion]
+
+  async function conectar() {
+    setEstado({ probando: true })
+    const r = await probarServidor({ url, clave })
+    setEstado(r)
+    if (!r.error) { guardarServidor({ url, clave }); alCambiar() }
+  }
+  async function migrar() {
+    try {
+      const n = await migrarAlServidor(repo, (h, t) => setMigrando(h < t ? `Pasando ${h + 1} de ${t}…` : ''))
+      setAviso(`${n} ${n === 1 ? 'vehículo pasado' : 'vehículos pasados'} al servidor con sus fotos.`)
+    } catch (e) { setAviso(`No se pudo pasar al servidor: ${(e as Error).message}`) } finally { setMigrando('') }
+  }
+  const fuentes = estado.salud?.fuentes
+  return (
+    <details className="tarjeta conexion" open={!!estado.error}>
+      <summary>
+        <span className={`estado-conexion ${conexion}`} role="status">{etiqueta}</span>
+        <span className="ayuda">Dónde se guardan el catálogo y las fotos</span>
+      </summary>
+      <p className="ayuda">
+        Sin servidor, todo queda en este teléfono. Con tu <strong>servidor propio</strong> (carpeta <code>servidor-local</code>), el catálogo y las fotos se
+        guardan allí, se ven iguales en todos tus teléfonos al instante y las consultas incluyen la revisión técnica y el kilometraje de la AMT de Quito.
+      </p>
+      <div className="campos-negocio">
+        <label className="campo"><span>Dirección del servidor</span><input className="entrada" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://localhost:8790" /></label>
+        <label className="campo"><span>Clave de acceso</span><input className="entrada" value={clave} onChange={(e) => setClave(e.target.value)} placeholder="datos/clave.txt" autoComplete="off" /></label>
+      </div>
+      <div className="fila">
+        <button type="button" className="boton principal" disabled={!url || estado.probando} onClick={() => void conectar()}>{estado.probando ? 'Probando…' : actual ? 'Guardar y reconectar' : 'Probar y conectar'}</button>
+        {actual && <button type="button" className="boton secundario" onClick={() => { guardarServidor(null); setUrl(''); setClave(''); setEstado({}); alCambiar() }}>Volver a este teléfono</button>}
+        {repo.tipo === 'servidor' && locales > 0 && <button type="button" className="boton secundario" disabled={!!migrando} onClick={() => void migrar()}>{migrando || `Pasar ${locales} de este teléfono al servidor`}</button>}
+      </div>
+      {estado.error && <p className="aviso error">{estado.error}</p>}
+      {estado.salud && !estado.error && (
+        <p className="aviso ok">Conectado · versión {estado.salud.version}{fuentes ? ` · fuentes: ${Object.entries(fuentes).map(([k, v]) => `${k.toUpperCase()} ${v.ok ? '✓' : '✗'}`).join(', ') || 'aún sin consultas'}` : ''}</p>
+      )}
+    </details>
   )
 }
 
 function DatosNegocio({ contacto, alCambiar }: { contacto: ReturnType<typeof leerContacto>; alCambiar: () => void }) {
   const [tel, setTel] = useState(almacen.perfil()?.telefono ?? '')
   const [negocio, setNegocio] = useState(contacto.negocio)
+  const [ubicacion, setUbicacion] = useState(contacto.ubicacion)
   return (
     <section className="tarjeta" aria-labelledby="t-negocio">
       <h2 id="t-negocio">Tus datos en el PDF</h2>
-      <p className="ayuda">Salen en cada hoja junto al logo. Tu nombre no aparece: solo el negocio, tu número y la ubicación.</p>
+      <p className="ayuda">Salen en cada hoja junto al logo. Tu nombre no aparece: solo el negocio, tu número y la ubicación. Son los mismos de AutoPublicador.</p>
       <div className="campos-negocio">
         <label className="campo"><span>Negocio</span>
-          <input className="entrada" value={negocio} onChange={(e) => setNegocio(e.target.value)} onBlur={() => { guardarNegocio(negocio.trim()); alCambiar() }} />
+          <input id="negocio" className="entrada" value={negocio} onChange={(e) => setNegocio(e.target.value)} onBlur={() => { guardarNegocio(negocio.trim()); alCambiar() }} />
         </label>
         <label className="campo"><span>Número de WhatsApp</span>
-          <input className="entrada" inputMode="tel" value={tel} placeholder="09…" onChange={(e) => setTel(e.target.value)} onBlur={() => { guardarTelefono(tel.trim()); alCambiar() }} />
+          <input id="telefono-negocio" className="entrada" inputMode="tel" value={tel} placeholder="09…" onChange={(e) => setTel(e.target.value)} onBlur={() => { guardarTelefono(tel.trim()); alCambiar() }} />
         </label>
-        <div className="campo"><span>Ubicación</span><p className="valor-fijo">{contacto.ubicacion}</p></div>
+        <label className="campo"><span>Ubicación</span>
+          <input id="ubicacion-negocio" className="entrada" value={ubicacion} onChange={(e) => setUbicacion(e.target.value)} onBlur={() => { guardarUbicacion(ubicacion.trim()); alCambiar() }} />
+        </label>
       </div>
       {!contacto.telefono && <p className="aviso">Escribe tu número para que el cliente pueda tocarlo en el PDF y escribirte por WhatsApp.</p>}
     </section>
   )
 }
 
-function Agregar({ lista, setLista, setSeleccion, setAviso }: {
-  lista: Unidad[]; setLista: (f: (l: Unidad[]) => Unidad[]) => void; setSeleccion: (f: (s: string[]) => string[]) => void; setAviso: (s: string) => void
+/** Consulta las fuentes oficiales de una placa: SRI + ATM siempre; AMT (kilometraje y RTV) solo con el servidor propio. */
+async function consultarUnidad(placa: string, nuevo: boolean): Promise<Partial<Unidad>> {
+  const [c, a] = await Promise.all([pedirConsulta(placa, nuevo), conServidor() ? pedirAmt(placa, nuevo) : Promise.resolve(null)])
+  return { consulta: recortar(c), ...(a?.encontrada ? { amt: recortarAmt(a) } : {}), error: undefined }
+}
+
+function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
+  lista: Unidad[]; repo: Repositorio; setLista: (f: (l: Unidad[]) => Unidad[]) => void; setSeleccion: (f: (s: string[]) => string[]) => void; setAviso: (s: string) => void
 }) {
   const [texto, setTexto] = useState('')
   const [avance, setAvance] = useState<{ hechos: number; total: number } | null>(null)
   const { filas, malas } = leerLista(texto)
   const historial = useMemo(() => desdeHistorial(almacen.historial(), lista), [lista])
 
-  async function agregar() {
-    const total = filas.length
+  /** Guarda las unidades con su precio y luego las completa con los datos oficiales, de 3 en 3. */
+  async function procesar(nuevas: Unidad[]) {
+    const total = nuevas.length
     setAvance({ hechos: 0, total })
-    // Primero se agregan todas (con su precio) y luego se completan con la consulta, de 3 en 3
-    setLista((l) => {
-      const nuevas = [...l]
-      for (const f of filas) {
-        const i = nuevas.findIndex((u) => u.placa === f.placa)
-        if (i >= 0) nuevas[i] = { ...nuevas[i], precio: f.precio }
-        else nuevas.push({ ...UNIDAD_VACIA, placa: f.placa, precio: f.precio, agregado: new Date().toISOString() })
-      }
-      return nuevas
-    })
-    setSeleccion((s) => [...new Set([...s, ...filas.map((f) => f.placa)])])
+    setLista((l) => [...l.filter((u) => !nuevas.some((n) => n.placa === u.placa)), ...nuevas])
+    setSeleccion((s) => [...new Set([...s, ...nuevas.map((u) => u.placa)])])
+    await Promise.all(nuevas.map((u) => repo.guardar(u).catch(() => {})))
     let hechos = 0, fallas = 0
-    const cola = [...filas]
+    const cola = [...nuevas]
     await Promise.all(Array.from({ length: 3 }, async () => {
-      for (let f = cola.shift(); f; f = cola.shift()) {
-        const placa = f.placa
-        try {
-          const r = recortar(await pedirConsulta(placa, false))
-          setLista((l) => l.map((u) => (u.placa === placa ? { ...u, consulta: r, error: undefined } : u)))
-        } catch (e) {
-          fallas++
-          setLista((l) => l.map((u) => (u.placa === placa ? { ...u, error: (e as Error).message } : u)))
-        }
+      for (let u = cola.shift(); u; u = cola.shift()) {
+        let completa: Unidad
+        try { completa = { ...u, ...(await consultarUnidad(u.placa, false)) } } catch (e) { fallas++; completa = { ...u, error: (e as Error).message } }
+        setLista((l) => l.map((x) => (x.placa === completa.placa ? completa : x)))
+        await repo.guardar(completa).catch(() => {})
         setAvance({ hechos: ++hechos, total })
       }
     }))
     setAvance(null)
-    setTexto('')
-    setAviso(fallas ? `${total - fallas} de ${total} placas consultadas. Las que fallaron se pueden reintentar en la lista.` : `${total} ${total === 1 ? 'vehículo agregado' : 'vehículos agregados'} con sus datos oficiales.`)
+    return { total, fallas }
   }
 
-  async function traerHistorial() {
-    setLista((l) => [...l, ...historial])
-    setSeleccion((s) => [...new Set([...s, ...historial.map((u) => u.placa)])])
-    for (const u of historial) {
-      try {
-        const r = recortar(await pedirConsulta(u.placa, false))
-        setLista((l) => l.map((x) => (x.placa === u.placa ? { ...x, consulta: r } : x)))
-      } catch (e) { setLista((l) => l.map((x) => (x.placa === u.placa ? { ...x, error: (e as Error).message } : x))) }
-    }
+  async function agregar() {
+    const ahora = new Date().toISOString()
+    const nuevas = filas.map((f) => { const ya = lista.find((u) => u.placa === f.placa); return ya ? { ...ya, precio: f.precio } : { ...UNIDAD_VACIA, placa: f.placa, precio: f.precio, agregado: ahora } })
+    const { total, fallas } = await procesar(nuevas)
+    setTexto('')
+    setAviso(fallas ? `${total - fallas} de ${total} placas consultadas. Las que fallaron se pueden reintentar en la lista.` : `${total} ${total === 1 ? 'vehículo agregado' : 'vehículos agregados'} con sus datos oficiales.`)
   }
 
   return (
     <section className="tarjeta" aria-labelledby="t-agregar">
       <h2 id="t-agregar">Agregar vehículos</h2>
-      <p className="ayuda">Una placa y su precio por línea, por ejemplo «PBA1234 {'->'} 3.990». Se consultan el SRI y la ATM de cada una.</p>
-      <textarea id="lista-placas" className="entrada" rows={5} value={texto} onChange={(e) => setTexto(e.target.value)} disabled={!!avance}
+      <p className="ayuda">Una placa y su precio por línea, por ejemplo «PBA1234 {'->'} 3.990». Se consultan las fuentes oficiales de cada una.</p>
+      <textarea id="lista-placas" className="entrada" rows={4} value={texto} onChange={(e) => setTexto(e.target.value)} disabled={!!avance}
         placeholder={'PBA1234 -> 3.990\nPCH7215 -> 4.490'} aria-label="Placas y precios" />
       {malas.length > 0 && <p className="aviso">No se entendió: {malas.join(' · ')}. Escribe «PLACA {'->'} PRECIO».</p>}
-      <div className="fila">
+      <div className="fila botones">
         <button type="button" className="boton principal" disabled={!filas.length || !!avance} onClick={() => void agregar()}>
           {avance ? `Consultando ${avance.hechos} de ${avance.total}…` : `Agregar ${filas.length || ''} ${filas.length === 1 ? 'vehículo' : 'vehículos'}`}
         </button>
         {historial.length > 0 && (
-          <button type="button" className="boton secundario" onClick={() => void traerHistorial()} disabled={!!avance}>
+          <button type="button" className="boton secundario" onClick={() => void procesar(historial)} disabled={!!avance}>
             Traer {historial.length} del historial de AutoPublicador
           </button>
         )}
@@ -173,43 +274,48 @@ function Agregar({ lista, setLista, setSeleccion, setAviso }: {
   )
 }
 
-function Inventario({ lista, visibles, seleccion, setSeleccion, filtro, setFiltro, orden, setOrden, cambiar, setLista }: {
-  lista: Unidad[]; visibles: Unidad[]; seleccion: string[]; setSeleccion: (f: (s: string[]) => string[]) => void; filtro: Filtro; setFiltro: (f: Filtro) => void
-  orden: Orden; setOrden: (o: Orden) => void; cambiar: (placa: string, c: Partial<Unidad>) => void; setLista: (f: (l: Unidad[]) => Unidad[]) => void
+function Inventario({ total, visibles, fotos, repo, seleccion, setSeleccion, filtro, setFiltro, orden, setOrden, cambiar, quitar, setFotos, setAviso }: {
+  total: number; visibles: Unidad[]; fotos: Record<string, Foto[]>; repo: Repositorio; seleccion: string[]; setSeleccion: (f: (s: string[]) => string[]) => void
+  filtro: Filtro; setFiltro: (f: Filtro) => void; orden: Orden; setOrden: (o: Orden) => void; cambiar: (placa: string, c: Partial<Unidad>, inmediato?: boolean) => void
+  quitar: (placa: string) => void; setFotos: (f: (x: Record<string, Foto[]>) => Record<string, Foto[]>) => void; setAviso: (s: string) => void
 }) {
   const [abierta, setAbierta] = useState('')
   const f = (c: Partial<Filtro>) => setFiltro({ ...filtro, ...c })
   const marcados = visibles.filter((u) => seleccion.includes(u.placa)).length
+  const filtrando = JSON.stringify(filtro) !== JSON.stringify(FILTRO_VACIO)
   return (
     <section className="tarjeta" aria-labelledby="t-inventario">
-      <h2 id="t-inventario">Tus vehículos <small>({lista.length})</small></h2>
+      <div className="titulo-seccion">
+        <h2 id="t-inventario">Tus vehículos <small>({total})</small></h2>
+        {filtrando && <button type="button" className="enlace" onClick={() => setFiltro(FILTRO_VACIO)}>Quitar filtros</button>}
+      </div>
       <div className="filtros">
-        <label className="campo"><span>Buscar marca o modelo</span><input className="entrada" value={filtro.texto} onChange={(e) => f({ texto: e.target.value })} placeholder="Chevrolet, Corsa…" /></label>
+        <label className="campo buscar"><span>Buscar marca o modelo</span><input className="entrada" type="search" value={filtro.texto} onChange={(e) => f({ texto: e.target.value })} placeholder="Chevrolet, Corsa…" /></label>
         <label className="campo"><span>Precio desde</span><input className="entrada" inputMode="numeric" value={filtro.desde} onChange={(e) => f({ desde: e.target.value })} placeholder="$" /></label>
         <label className="campo"><span>Precio hasta</span><input className="entrada" inputMode="numeric" value={filtro.hasta} onChange={(e) => f({ hasta: e.target.value })} placeholder="$" /></label>
         <label className="campo"><span>Año desde</span><input className="entrada" inputMode="numeric" value={filtro.anioDesde} onChange={(e) => f({ anioDesde: e.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="2000" /></label>
         <label className="campo"><span>Ordenar</span>
           <select className="entrada" value={orden} onChange={(e) => setOrden(e.target.value as Orden)}>
-            <option value="precio">Precio: menor a mayor</option><option value="precio-desc">Precio: mayor a menor</option>
-            <option value="anio">Año: más nuevo primero</option><option value="marca">Marca (A–Z)</option>
+            <option value="precio">Precio ↑</option><option value="precio-desc">Precio ↓</option>
+            <option value="anio">Más nuevo</option><option value="marca">Marca A–Z</option>
           </select>
         </label>
       </div>
-      <div className="fila">
+      <div className="opciones-filtro">
         <label className="opcion-cat"><input type="checkbox" checked={filtro.sinDeudas} onChange={(e) => f({ sinDeudas: e.target.checked })} /> Solo sin valores pendientes</label>
         <label className="opcion-cat"><input type="checkbox" checked={filtro.verVendidos} onChange={(e) => f({ verVendidos: e.target.checked })} /> Mostrar vendidos</label>
       </div>
-      <div className="fila">
-        <button type="button" className="boton secundario" onClick={() => setSeleccion((s) => [...new Set([...s, ...visibles.filter((u) => u.estado !== 'vendido').map((u) => u.placa)])])}>Elegir los {visibles.length} que se ven</button>
-        <button type="button" className="boton secundario" onClick={() => setSeleccion(() => [])}>Ninguno</button>
-        <span className="ayuda">{marcados} elegidos de {visibles.length}</span>
+      <div className="barra-seleccion">
+        <span><strong>{marcados}</strong> de {visibles.length} en el PDF</span>
+        <button type="button" className="boton secundario" onClick={() => setSeleccion((s) => [...new Set([...s, ...visibles.filter((u) => u.estado !== 'vendido').map((u) => u.placa)])])}>Todos</button>
+        <button type="button" className="boton secundario" onClick={() => setSeleccion((s) => s.filter((p) => !visibles.some((u) => u.placa === p)))}>Ninguno</button>
       </div>
       <ul className="inventario">
         {visibles.map((u) => (
-          <ItemInventario key={u.placa} u={u} elegido={seleccion.includes(u.placa)} abierta={abierta === u.placa}
+          <ItemInventario key={u.placa} u={u} fotos={fotos[u.placa] ?? []} elegido={seleccion.includes(u.placa)} abierta={abierta === u.placa}
             alElegir={(v) => setSeleccion((s) => (v ? [...s, u.placa] : s.filter((x) => x !== u.placa)))}
-            alAbrir={() => setAbierta(abierta === u.placa ? '' : u.placa)} cambiar={(c) => cambiar(u.placa, c)}
-            quitar={() => { void borrarFoto(u.placa); setLista((l) => l.filter((x) => x.placa !== u.placa)); setSeleccion((s) => s.filter((x) => x !== u.placa)) }} />
+            alAbrir={() => setAbierta(abierta === u.placa ? '' : u.placa)} cambiar={(c, i) => cambiar(u.placa, c, i)} quitar={() => quitar(u.placa)}
+            repo={repo} alFotos={(l) => setFotos((x) => ({ ...x, [u.placa]: l }))} setAviso={setAviso} />
         ))}
       </ul>
       {!visibles.length && <p className="ayuda">Ningún vehículo cumple el filtro.</p>}
@@ -217,51 +323,64 @@ function Inventario({ lista, visibles, seleccion, setSeleccion, filtro, setFiltr
   )
 }
 
-function ItemInventario({ u, elegido, abierta, alElegir, alAbrir, cambiar, quitar }: {
-  u: Unidad; elegido: boolean; abierta: boolean; alElegir: (v: boolean) => void; alAbrir: () => void; cambiar: (c: Partial<Unidad>) => void; quitar: () => void
+function ItemInventario({ u, fotos, elegido, abierta, alElegir, alAbrir, cambiar, quitar, repo, alFotos, setAviso }: {
+  u: Unidad; fotos: Foto[]; elegido: boolean; abierta: boolean; alElegir: (v: boolean) => void; alAbrir: () => void; cambiar: (c: Partial<Unidad>, inmediato?: boolean) => void
+  quitar: () => void; repo: Repositorio; alFotos: (l: Foto[]) => void; setAviso: (s: string) => void
 }) {
   const c = cuentasDe(u)
+  const alertas = alertasDe(u)
   const [reintentando, setReintentando] = useState(false)
   const reintentar = async () => {
     setReintentando(true)
-    try { cambiar({ consulta: recortar(await pedirConsulta(u.placa, true)), error: undefined }) } catch (e) { cambiar({ error: (e as Error).message }) }
+    try { cambiar(await consultarUnidad(u.placa, true), true) } catch (e) { cambiar({ error: (e as Error).message }, true) }
     setReintentando(false)
   }
   return (
-    <li className={`item-inventario${u.estado === 'vendido' ? ' vendido' : ''}`}>
+    <li className={`item-inventario${u.estado === 'vendido' ? ' vendido' : ''}${abierta ? ' abierta' : ''}`}>
       <div className="item-fila">
         <input type="checkbox" checked={elegido} disabled={u.estado === 'vendido'} onChange={(e) => alElegir(e.target.checked)} aria-label={`Incluir ${u.placa} en el catálogo`} />
         <button type="button" className="item-resumen" onClick={alAbrir} aria-expanded={abierta}>
-          <span className="chapa">{u.placa}</span>
-          <span className="item-nombre">{u.consulta ? nombreCorto(u) : u.error ? 'No se pudo consultar' : 'Consultando…'}</span>
+          <span className={`item-miniatura${fotos[0] ? '' : ' vacia'}`}>{fotos[0] ? <img src={fotos[0].url} crossOrigin="anonymous" alt="" loading="lazy" /> : '📷'}</span>
+          <span className="item-texto">
+            <span className="item-nombre">{u.consulta ? nombreCorto(u) : u.error ? 'No se pudo consultar' : 'Consultando…'}</span>
+            <span className="item-etiquetas">
+              <span className="chapa">{u.placa}</span>
+              {c.consultado && <span className={`item-deuda${c.pendientes > 0 ? ' con' : ''}`}>{c.pendientes > 0 ? `${u.deudas === 'incluidas' ? 'Incluye' : '+'} ${dinero(c.pendientes)}` : 'Sin deudas'}</span>}
+              {fotos.length > 0 && <span className="item-chip">{fotos.length} 📷</span>}
+              {u.estado !== 'disponible' && <span className={`item-estado ${u.estado}`}>{u.estado === 'vendido' ? 'Vendido' : 'Reservado'}</span>}
+              {alertas.length > 0 && <span className="item-alerta" title={alertas.join('\n')}>⚠ {alertas.length}</span>}
+            </span>
+          </span>
           <span className="item-precio">{precio(u.precio)}</span>
-          {c.consultado && <span className={`item-deuda${c.pendientes > 0 ? ' con' : ''}`}>{c.pendientes > 0 ? `${u.deudas === 'incluidas' ? 'Incluye' : '+'} ${dinero(c.pendientes)} SRI` : 'Sin deudas'}</span>}
-          {u.estado !== 'disponible' && <span className={`item-estado ${u.estado}`}>{u.estado === 'vendido' ? 'Vendido' : 'Reservado'}</span>}
         </button>
       </div>
-      {u.error && <p className="aviso error">{u.error} <button type="button" className="boton secundario" disabled={reintentando} onClick={() => void reintentar()}>{reintentando ? 'Consultando…' : 'Reintentar'}</button></p>}
-      {abierta && <EditorUnidad u={u} cambiar={cambiar} quitar={quitar} reintentar={reintentar} reintentando={reintentando} />}
+      {u.error && <p className="aviso error item-aviso">{u.error} <button type="button" className="boton secundario" disabled={reintentando} onClick={() => void reintentar()}>{reintentando ? 'Consultando…' : 'Reintentar'}</button></p>}
+      {abierta && (
+        <EditorUnidad u={u} cambiar={cambiar} quitar={quitar} reintentar={reintentar} reintentando={reintentando} alertas={alertas}>
+          <GestorFotos placa={u.placa} fotos={fotos} repo={repo} alFotos={alFotos} setAviso={setAviso} />
+        </EditorUnidad>
+      )}
     </li>
   )
 }
 
-function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando }: { u: Unidad; cambiar: (c: Partial<Unidad>) => void; quitar: () => void; reintentar: () => Promise<void>; reintentando: boolean }) {
+function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, children }: {
+  u: Unidad; cambiar: (c: Partial<Unidad>, inmediato?: boolean) => void; quitar: () => void; reintentar: () => Promise<void>; reintentando: boolean; alertas: string[]; children: ReactNode
+}) {
   const [precioTxt, setPrecioTxt] = useState(String(u.precio))
-  const entrada = (campo: 'version' | 'kilometraje' | 'color' | 'transmision' | 'combustible', etiqueta: string, ayuda = '') => (
+  const fuentes = fuentesDe(u)
+  const entrada = (campo: 'version' | 'kilometraje' | 'color', etiqueta: string, ayuda = '') => (
     <label className="campo"><span>{etiqueta}</span><input className="entrada" value={u[campo]} placeholder={ayuda} inputMode={campo === 'kilometraje' ? 'numeric' : undefined} onChange={(e) => cambiar({ [campo]: e.target.value })} /></label>
   )
-  async function elegirFoto(archivo?: File) {
-    if (!archivo) return
-    await guardarFoto(u.placa, archivo)
-    cambiar({ foto: true })
-  }
   return (
     <div className="editor-unidad">
+      {alertas.length > 0 && <div className="aviso alertas-unidad"><strong>Solo para ti (no sale en el PDF):</strong><ul>{alertas.map((a) => <li key={a}>{a}</li>)}</ul></div>}
+      {children}
       <div className="campos-unidad">
         <label className="campo"><span>Precio</span>
           <input className="entrada" inputMode="decimal" value={precioTxt} onChange={(e) => { setPrecioTxt(e.target.value); const n = precioDeTexto(e.target.value); if (n > 0) cambiar({ precio: n }) }} />
         </label>
-        {entrada('kilometraje', 'Kilometraje', '150000')}
+        {entrada('kilometraje', 'Kilometraje', u.amt?.encontrada ? 'Se usa el de la RTV' : '150000')}
         {entrada('color', 'Color')}
         {entrada('version', 'Versión')}
         <label className="campo"><span>Transmisión</span>
@@ -275,49 +394,98 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando }: { u: Uni
           </select>
         </label>
         <label className="campo"><span>Estado</span>
-          <select className="entrada" value={u.estado} onChange={(e) => cambiar({ estado: e.target.value as Unidad['estado'] })}>
+          <select className="entrada" value={u.estado} onChange={(e) => cambiar({ estado: e.target.value as Unidad['estado'] }, true)}>
             <option value="disponible">Disponible</option><option value="reservado">Reservado</option><option value="vendido">Vendido</option>
           </select>
         </label>
       </div>
-      <fieldset className="campo">
+      <fieldset className="campo opciones-unidad">
         <legend>Valores pendientes en el SRI</legend>
-        <label className="opcion-cat"><input type="radio" checked={u.deudas === 'aparte'} onChange={() => cambiar({ deudas: 'aparte' })} /> Los paga el comprador aparte</label>
-        <label className="opcion-cat"><input type="radio" checked={u.deudas === 'incluidas'} onChange={() => cambiar({ deudas: 'incluidas' })} /> El precio ya los incluye</label>
+        <label className="opcion-cat"><input type="radio" checked={u.deudas === 'aparte'} onChange={() => cambiar({ deudas: 'aparte' }, true)} /> Los paga el comprador aparte</label>
+        <label className="opcion-cat"><input type="radio" checked={u.deudas === 'incluidas'} onChange={() => cambiar({ deudas: 'incluidas' }, true)} /> El precio ya los incluye</label>
+        <label className="opcion-cat"><input type="checkbox" checked={u.negociable} onChange={(e) => cambiar({ negociable: e.target.checked }, true)} /> Precio negociable</label>
       </fieldset>
-      <label className="opcion-cat"><input type="checkbox" checked={u.negociable} onChange={(e) => cambiar({ negociable: e.target.checked })} /> Precio negociable</label>
-      <label className="campo"><span>Puntos a favor (uno por línea, salen en «Resumen del precio»)</span>
+      <label className="campo"><span>Puntos a favor (uno por línea, salen en «Por qué este precio»)</span>
         <textarea className="entrada" rows={3} value={u.destacados} onChange={(e) => cambiar({ destacados: e.target.value })} placeholder={'Llantas nuevas\nRecién afinado'} />
       </label>
-      <div className="fila">
-        <label className="boton secundario archivo">{u.foto ? 'Cambiar foto' : 'Agregar foto'}
-          <input type="file" accept="image/*" onChange={(e) => void elegirFoto(e.target.files?.[0])} />
-        </label>
-        {u.foto && <button type="button" className="boton secundario" onClick={() => { void borrarFoto(u.placa); cambiar({ foto: false }) }}>Quitar foto</button>}
+      <p className="ayuda">Datos oficiales: {fuentes.length ? listaFuentes(fuentes) : 'sin consultar'}{u.consulta ? ` · ${new Date(u.consulta.consultado).toLocaleDateString('es-EC')}` : ''}</p>
+      <div className="fila botones">
         <button type="button" className="boton secundario" disabled={reintentando} onClick={() => void reintentar()}>{reintentando ? 'Consultando…' : 'Actualizar datos oficiales'}</button>
-        <button type="button" className="boton peligro" onClick={quitar}>Quitar del catálogo</button>
+        <button type="button" className="boton peligro" onClick={() => { if (confirm(`¿Quitar ${u.placa} del catálogo con sus fotos?`)) quitar() }}>Quitar del catálogo</button>
       </div>
     </div>
   )
 }
 
-function Exportar({ elegidos, fotos, contacto, para, setPara }: { elegidos: Unidad[]; fotos: Record<string, string>; contacto: ReturnType<typeof leerContacto>; para: string; setPara: (s: string) => void }) {
+/** Fotos del vehículo: la primera es la principal (portada de su ficha); las demás van a su hoja de fotos. */
+function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string; fotos: Foto[]; repo: Repositorio; alFotos: (l: Foto[]) => void; setAviso: (s: string) => void }) {
+  const [subiendo, setSubiendo] = useState('')
+  async function subir(archivos: FileList | null) {
+    const lista = [...(archivos ?? [])].filter((a) => a.type.startsWith('image/'))
+    if (!lista.length) return
+    const libres = MAX_FOTOS - fotos.length
+    if (lista.length > libres) setAviso(`Se agregan ${Math.max(0, libres)} de ${lista.length}: máximo ${MAX_FOTOS} fotos por vehículo.`)
+    setSubiendo(`Subiendo ${Math.min(lista.length, libres)} ${lista.length === 1 ? 'foto' : 'fotos'}…`)
+    try { alFotos(await repo.subirFotos(placa, lista.slice(0, Math.max(0, libres)))) } catch (e) { setAviso(`No se pudieron subir las fotos: ${(e as Error).message}`) } finally { setSubiendo('') }
+  }
+  const mover = async (i: number, a: number) => {
+    const ids = fotos.map((f) => f.id)
+    const [x] = ids.splice(i, 1)
+    ids.splice(a, 0, x)
+    alFotos(ids.map((id) => fotos.find((f) => f.id === id)!)) // al instante en pantalla
+    try { alFotos(await repo.ordenarFotos(placa, ids)) } catch (e) { setAviso((e as Error).message) }
+  }
+  return (
+    <section className="gestor-fotos" aria-label={`Fotos de ${placa}`}>
+      <div className="titulo-seccion">
+        <strong>Fotos <small>({fotos.length}/{MAX_FOTOS})</small></strong>
+        <label className={`boton principal archivo${subiendo || fotos.length >= MAX_FOTOS ? ' deshabilitado' : ''}`}>{subiendo || '＋ Agregar fotos'}
+          <input type="file" accept="image/*" multiple disabled={!!subiendo || fotos.length >= MAX_FOTOS} onChange={(e) => { void subir(e.target.files); e.target.value = '' }} />
+        </label>
+      </div>
+      {fotos.length === 0 ? <p className="ayuda">Elige varias a la vez. La primera es la principal de la ficha; las demás forman la hoja de fotos del PDF.</p> : (
+        <ol className="miniaturas">
+          {fotos.map((f, i) => (
+            <li key={f.id} className={i === 0 ? 'principal' : ''}>
+              <img src={f.url} crossOrigin="anonymous" alt={`Foto ${i + 1}`} loading="lazy" />
+              {i === 0 && <span className="marca-principal">★ Principal</span>}
+              <div className="acciones-foto">
+                {i > 0 && <button type="button" onClick={() => void mover(i, 0)} title="Hacer principal" aria-label="Hacer principal">★</button>}
+                {i > 0 && <button type="button" onClick={() => void mover(i, i - 1)} title="Antes" aria-label="Mover antes">←</button>}
+                {i < fotos.length - 1 && <button type="button" onClick={() => void mover(i, i + 1)} title="Después" aria-label="Mover después">→</button>}
+                <button type="button" onClick={async () => { try { alFotos(await repo.borrarFoto(placa, f.id)) } catch (e) { setAviso((e as Error).message) } }} title="Quitar" aria-label="Quitar foto">✕</button>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  )
+}
+
+function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
+  elegidos: Unidad[]; fotos: Record<string, Foto[]>; contacto: ReturnType<typeof leerContacto>; ventajas: string[]; para: string; setPara: (s: string) => void
+}) {
   const caja = useRef<HTMLDivElement>(null)
   const [escala, setEscala] = useState(1)
+  const [galeria, setGaleria] = useState(true)
   const [trabajando, setTrabajando] = useState('')
   const [resultado, setResultado] = useState('')
   const entorno = puedeEntregar()
-  const comun: Comun = useMemo(() => ({
-    contacto, fecha: fechaLarga(), ventajas: almacen.ajustes().beneficios.filter((b) => b.activo).map((b) => b.texto),
-  }), [contacto])
+  const comun: Comun = useMemo(() => ({ contacto, fecha: fechaLarga(), ventajas }), [contacto, ventajas])
   const indices = paginasIndice(elegidos.length)
-  const total = indices.length + elegidos.length
+  // Hojas en orden: portada (+ índice), y por cada vehículo su ficha y, si tiene más fotos, su hoja de fotos
+  const hojasVehiculos = elegidos.flatMap((u, i) => {
+    const f = fotos[u.placa] ?? []
+    return [{ tipo: 'ficha' as const, u, i, f }, ...(galeria && f.length > 1 ? [{ tipo: 'fotos' as const, u, i, f }] : [])]
+  })
+  const total = indices.length + hojasVehiculos.length
   const texto = textoWhatsApp(elegidos, contacto, contacto.negocio)
 
   useLayoutEffect(() => {
     const el = caja.current
     if (!el) return
-    const medir = () => setEscala(Math.min(1, el.clientWidth / HOJA.ancho))
+    const medir = () => setEscala(Math.min(1, (el.clientWidth - 2) / HOJA.ancho))
     medir()
     const o = new ResizeObserver(medir)
     o.observe(el)
@@ -341,12 +509,15 @@ function Exportar({ elegidos, fotos, contacto, para, setPara }: { elegidos: Unid
   return (
     <section className="tarjeta exportar" aria-labelledby="t-exportar">
       <h2 id="t-exportar">Catálogo: {elegidos.length} {elegidos.length === 1 ? 'vehículo' : 'vehículos'} · {total} hojas</h2>
-      <label className="campo"><span>Para (opcional: nombre del cliente)</span><input className="entrada" value={para} onChange={(e) => setPara(e.target.value)} placeholder="Ej.: Juan Pérez" /></label>
-      <div className="fila acciones-catalogo">
+      <div className="campos-negocio">
+        <label className="campo"><span>Para (opcional: nombre del cliente)</span><input className="entrada" value={para} onChange={(e) => setPara(e.target.value)} placeholder="Ej.: Juan Pérez" /></label>
+      </div>
+      <label className="opcion-cat"><input type="checkbox" checked={galeria} onChange={(e) => setGaleria(e.target.checked)} /> Incluir la hoja de fotos de cada vehículo (si tiene más de una)</label>
+      <div className="acciones-catalogo">
         <button type="button" className="boton principal grande" disabled={!!trabajando || entorno === 'app-antigua'} onClick={() => void pdf(true)}>{trabajando || 'Compartir PDF'}</button>
         <button type="button" className="boton secundario" disabled={!!trabajando || entorno !== 'web'} onClick={() => void pdf(false)}>Descargar PDF</button>
-        <Copiar texto={texto} etiqueta="Copiar lista para WhatsApp" />
-        <a className="boton secundario" href={`https://wa.me/?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer">Enviar lista por WhatsApp</a>
+        <Copiar texto={texto} etiqueta="Copiar lista" />
+        <a className="boton secundario" href={`https://wa.me/?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer">Lista por WhatsApp</a>
       </div>
       {entorno === 'app-antigua' && <p className="aviso">Esta versión de la app instalada no puede guardar archivos. Actualiza la app, o abre esta página en Chrome para crear el PDF.</p>}
       {resultado && <p className="aviso" role="status">{resultado}</p>}
@@ -358,9 +529,11 @@ function Exportar({ elegidos, fotos, contacto, para, setPara }: { elegidos: Unid
               : <HojaIndice unidades={elegidos} indice={idx} n={i + 1} total={total} comun={comun} />}
           </MarcoHoja>
         ))}
-        {elegidos.map((u, i) => (
-          <MarcoHoja key={u.placa} escala={escala}>
-            <HojaVehiculo u={u} foto={fotos[u.placa]} numero={i + 1} n={indices.length + i + 1} total={total} comun={comun} />
+        {hojasVehiculos.map((h, k) => (
+          <MarcoHoja key={`${h.tipo}-${h.u.placa}`} escala={escala}>
+            {h.tipo === 'ficha'
+              ? <HojaVehiculo u={h.u} foto={h.f[0]?.url} numero={h.i + 1} n={indices.length + k + 1} total={total} comun={comun} masFotos={galeria ? h.f.length - 1 : 0} />
+              : <HojaGaleria u={h.u} fotos={h.f.slice(1)} numero={h.i + 1} n={indices.length + k + 1} total={total} comun={comun} />}
           </MarcoHoja>
         ))}
       </div>
@@ -369,7 +542,7 @@ function Exportar({ elegidos, fotos, contacto, para, setPara }: { elegidos: Unid
 }
 
 /** La hoja se dibuja a tamaño real (794 px) y se reduce con CSS para caber en el celular. */
-function MarcoHoja({ escala, children }: { escala: number; children: React.ReactNode }) {
+function MarcoHoja({ escala, children }: { escala: number; children: ReactNode }) {
   return (
     <div className="marco-hoja" style={{ width: HOJA.ancho * escala, height: HOJA.alto * escala }}>
       <div style={{ transform: `scale(${escala})`, transformOrigin: 'top left', width: HOJA.ancho, height: HOJA.alto }}>{children}</div>

@@ -1,0 +1,63 @@
+# Servidor propio de AutoPublicador
+
+Un solo archivo de Python (`servidor.py`) que hace todo lo que la página no puede hacer sola:
+
+| Qué | Ruta | Notas |
+|---|---|---|
+| Consulta oficial (SRI + ATM Guayaquil) | `GET /consulta/ABC1234` | Igual que el servidor de Cloudflare. SRI directo; si la red lo bloquea, usa Cloudflare de respaldo. |
+| Revisión técnica AMT Quito | `GET /amt/ABC1234` | Kilometraje y defectos de cada revisión. **Solo responde desde Ecuador.** |
+| Solo SRI (app principal) | `GET /placa/ABC1234` | |
+| Catálogo de vehículos | `GET /catalogo` · `PUT/DELETE /catalogo/ABC1234` | Pide la clave. |
+| Fotos | `GET/POST /fotos/ABC1234` · `PUT /fotos/ABC1234/orden` · `DELETE /fotos/ABC1234/ID` | Hasta 15 por vehículo, 6 MB cada una. |
+| Tiempo real | `WS /ws?clave=…` | Avisa cada cambio a todos los teléfonos conectados. |
+| Estado | `GET /salud` | Versión, fuentes y conectados. |
+
+Nada de datos del propietario: los campos personales se quitan siempre. No se saltan captchas ni se imita el origen de
+ningún sitio. Sin servicios de pago: todo queda en `datos/` (una base SQLite y las fotos en carpetas).
+
+## Encenderlo
+
+Doble clic en **`iniciar.bat`**. La primera vez crea su entorno (necesita Python 3.12 o superior). Muestra:
+
+```
+En este PC:       http://localhost:8790
+En la red Wi-Fi:  http://192.168.x.x:8790/AutoPublicador/
+Clave de acceso:  (la de datos/clave.txt)
+```
+
+En la app: **Catálogo → «Guardado en este teléfono» → Dirección y clave → Probar y conectar**. Luego, si ya tenías
+vehículos en el teléfono, **«Pasar N de este teléfono al servidor»** (no borra nada del teléfono).
+
+### Desde el teléfono
+
+* **En la misma Wi-Fi:** abre `http://IP-DEL-PC:8790/AutoPublicador/` (el servidor también sirve la app; ejecuta antes
+  `npm run build`). Windows puede pedir permiso en el firewall la primera vez: acéptalo para «redes privadas».
+* **Desde la página publicada (https):** el navegador solo deja usar `http://localhost`. Para usar el servidor desde
+  cualquier lugar necesita una dirección **https**: es lo que tendrá el servidor contratado (ver «Migrar»).
+
+## Migrar al servidor contratado (en Ecuador)
+
+1. Copia esta carpeta (y, si quieres conservarlos, `datos/`) al servidor.
+2. `python3 -m venv .venv && .venv/bin/pip install -r requisitos.txt && .venv/bin/python servidor.py`
+   (o como servicio: `systemd`, con `AP_PUERTO`, `AP_DATOS` según convenga).
+3. Ponle https (Caddy o nginx con Let's Encrypt, gratis) y un dominio o subdominio.
+4. Si la página se sirve desde otro dominio, agrégalo: `AP_ORIGENES=https://mi-dominio.com`.
+5. En la app, cambia la **dirección** por la nueva y pega la clave. Nada más cambia: la app funciona igual.
+
+## Variables
+
+| Variable | Por defecto | Para qué |
+|---|---|---|
+| `AP_PUERTO` | `8790` | Puerto |
+| `AP_DATOS` | `./datos` | Base de datos, fotos y clave |
+| `AP_RESPALDO_SRI` | servidor de Cloudflare | Respaldo si el SRI no responde desde esta red |
+| `AP_ORIGENES` | — | Otros sitios (separados por comas) que pueden usar el servidor |
+
+## Pruebas
+
+```
+.venv\Scripts\python -m unittest pruebas_servidor -v          (lectores, clave, CORS, catálogo, fotos y WebSocket)
+node ..\pruebas\e2e\catalogo-servidor.cjs                     (dos teléfonos reales sincronizados, AMT y PDF)
+```
+
+Respaldo: copia la carpeta `datos/` (con el servidor apagado, o usa `sqlite3 datos/autopublicador.db .backup copia.db`).

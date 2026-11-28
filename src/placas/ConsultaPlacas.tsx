@@ -3,7 +3,8 @@ import { Copiar } from '../componentes/Copiar'
 import { copiar } from '../servicios/almacen'
 import { normalizarPlaca, placaValida } from '../servicios/placa'
 import { pedirAmt, pedirConsulta, titulo } from './consulta'
-import { almacenCatalogo, precio as precioTexto, precioDeTexto, recortar, UNIDAD_VACIA } from '../catalogo/inventario'
+import { precio as precioTexto, precioDeTexto, recortar, recortarAmt, UNIDAD_VACIA, type Unidad } from '../catalogo/inventario'
+import { crearRepositorio } from '../catalogo/repositorio'
 import { contacto as contactoNegocio, LOGO } from '../catalogo/marca'
 import {
   avisosDe, compararFuentes, dinero, fecha, FUENTES_MANUALES, informeTexto, interpretacion, km, kilometraje, NOMBRE_FUENTE, nivelDeVerificacion,
@@ -99,7 +100,7 @@ export function ConsultaPlacas() {
       <header className="cabecera-placas">
         <div>
           <h1>Consulta de placas</h1>
-          <p className="ayuda">Datos oficiales del vehículo en Ecuador: SRI y ATM, verificados entre sí.</p>
+          <p className="ayuda">Datos oficiales del vehículo en Ecuador: SRI, ATM y AMT, verificados entre sí.</p>
         </div>
         <button type="button" className="boton secundario tema" onClick={() => setTema(TEMAS[tema].siguiente)} aria-label={`Tema: ${TEMAS[tema].nombre}. Cambiar`} title={`Tema: ${TEMAS[tema].nombre}`}>
           {TEMAS[tema].icono} <span>{TEMAS[tema].nombre}</span>
@@ -510,26 +511,35 @@ function OtrasFuentes({ placa, conAmt }: { placa: string; conAmt: boolean }) {
 
 /** Agrega el vehículo consultado al catálogo para clientes (con su precio) y lleva a su ficha en PDF. */
 function AlCatalogo({ datos }: { datos: RespuestaConsulta }) {
-  const ya = almacenCatalogo.leer().find((u) => u.placa === datos.placa)
-  const [precio, setPrecio] = useState(ya ? String(ya.precio) : '')
-  const [listo, setListo] = useState(!!ya)
+  const [repo] = useState(crearRepositorio)
+  const [ya, setYa] = useState<Unidad | null>(null)
+  const [precio, setPrecio] = useState('')
+  const [listo, setListo] = useState(false)
+  const [error, setError] = useState('')
   const valor = precioDeTexto(precio)
-  function agregar() {
-    const lista = almacenCatalogo.leer()
-    const i = lista.findIndex((u) => u.placa === datos.placa)
-    const unidad = { ...UNIDAD_VACIA, ...(i >= 0 ? lista[i] : {}), placa: datos.placa, precio: valor, agregado: new Date().toISOString(), consulta: recortar(datos), error: undefined }
-    if (i >= 0) lista[i] = unidad; else lista.push(unidad)
-    almacenCatalogo.guardar(lista)
-    setListo(true)
+  // ¿Ya está en el catálogo (en este teléfono o en el servidor propio)? Se muestra su precio
+  useEffect(() => {
+    let vivo = true
+    void repo.cargar().then(({ unidades }) => {
+      const u = unidades.find((x) => x.placa === datos.placa)
+      if (vivo && u) { setYa(u); setPrecio(String(u.precio)); setListo(true) }
+    }).catch(() => {})
+    return () => { vivo = false }
+  }, [repo, datos.placa])
+  async function agregar() {
+    const unidad: Unidad = { ...UNIDAD_VACIA, ...(ya ?? {}), placa: datos.placa, precio: valor, agregado: ya?.agregado ?? new Date().toISOString(),
+      consulta: recortar(datos), amt: datos.amt?.encontrada ? recortarAmt(datos.amt) : ya?.amt, error: undefined }
+    try { await repo.guardar(unidad); setYa(unidad); setListo(true); setError('') } catch (e) { setError((e as Error).message) }
   }
   return (
-    <form className="al-catalogo no-imprimir" onSubmit={(e) => { e.preventDefault(); if (valor > 0) agregar() }}>
+    <form className="al-catalogo no-imprimir" onSubmit={(e) => { e.preventDefault(); if (valor > 0) void agregar() }}>
       <label htmlFor="precio-catalogo">Precio de venta para el catálogo</label>
       <div className="fila">
         <input id="precio-catalogo" className="entrada" inputMode="decimal" placeholder="$ 3.990" value={precio} onChange={(e) => { setPrecio(e.target.value); setListo(false) }} />
         <button type="submit" className="boton principal" disabled={!(valor > 0)}>{ya && listo ? 'Actualizar precio' : 'Agregar al catálogo'}</button>
         {listo && <a className="boton secundario" href={`../catalogo/?placa=${datos.placa}`}>Ver ficha PDF ({precioTexto(valor)})</a>}
       </div>
+      {error && <p className="aviso error">{error}</p>}
     </form>
   )
 }

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { BENEFICIOS_PREDETERMINADOS, UBICACION_PREDETERMINADA, type Ajustes as TAjustes, type Perfil } from '../dominio/tipos'
 import { diagnosticar, olvidarModelos, type Diagnostico } from '../servicios/google'
 import { SERVIDOR_PLACAS } from '../servicios/placa'
+import { servidorConsultas } from '../servicios/servidorPropio'
 import { FormPerfil } from './FormPerfil'
 import { Apariencia, RespuestasPropias, Respaldo } from './AjustesExtra'
 
@@ -128,7 +129,7 @@ export function Ajustes({ perfil, ajustes, guardarPerfil, guardarAjustes, borrar
         </form>
         <div className="fila">
           <button type="button" className="boton secundario" onClick={async () => {
-            const url = (ajustes.servidorPlacas || SERVIDOR_PLACAS).replace(/\/+$/, '')
+            const url = (ajustes.servidorPlacas || servidorConsultas()).replace(/\/+$/, '')
             if (!url) { setServidorOk('No hay servidor configurado.'); return }
             setServidorOk('Probando…')
             try {

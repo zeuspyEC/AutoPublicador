@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Publicacion } from '../servicios/almacen'
 import { VEHICULO_VACIO } from '../dominio/tipos'
-import type { RespuestaConsulta } from '../placas/informe'
-import { cuentasDe, desdeHistorial, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precio, precioDeTexto, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
+import type { AmtConsulta, RespuestaConsulta } from '../placas/informe'
+import { alertasDe, completarConHistorial, cuentasDe, desdeHistorial, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precio, precioDeTexto, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
 
 // Misma forma que /consulta/PLACA (valores inventados)
 const consulta = (cambios: Partial<RespuestaConsulta['sri']> = {}): RespuestaConsulta => ({
@@ -58,7 +58,7 @@ describe('catálogo: ficha, cuentas y razones', () => {
     const r = razonesDe(unidad({ destacados: '- Llantas nuevas\n\n• Recién afinado', deudas: 'incluidas' }))
     expect(r).toEqual([
       'Llantas nuevas', 'Recién afinado', 'El precio ya incluye los valores pendientes en el SRI ($121,63).',
-      'Marca, modelo y año verificados en dos fuentes oficiales: SRI y ATM.', 'Matrícula pagada hasta 2025.', 'Historial de pagos en el SRI desde 2006.',
+      'Marca, modelo y año verificados en 2 fuentes oficiales: SRI y ATM.', 'Matrícula pagada hasta 2025.', 'Historial de pagos en el SRI desde 2006.',
     ])
     expect(razonesDe(unidad({ consulta: consulta({ rubros: [] }) }))).toContain('Sin valores pendientes en el SRI.')
   })
@@ -101,5 +101,53 @@ describe('catálogo: elegir y enviar', () => {
   it('índice: hasta 10 en la portada y 22 por hoja después', () => {
     expect(paginasIndice(9).map((p) => p.length)).toEqual([9])
     expect(paginasIndice(40).map((p) => p.length)).toEqual([10, 22, 8])
+  })
+})
+
+// Forma de /amt/PLACA del servidor propio (valores inventados)
+const amt = (revs: [string | null, string, number | null][]): AmtConsulta => ({
+  encontrada: true, registrada: 'ABC1234',
+  vehiculo: { marca: 'CHEVROLET', modelo: 'CORSA', anio: '2002', tipo: 'LIVIANO', subtipo: 'AUTOMOVIL', placaAnterior: null, chasis: null, motor: null },
+  revisiones: revs.map(([fecha, estado, km]) => ({ fecha, vence: '2026-12-31', estado, centro: 'CENTRO', intento: 1, kilometraje: km, certificado: null, pruebas: 10,
+    defectos: estado === 'CONDICIONAL' ? [{ tipo: 'Visual', elemento: 'PARABRISAS', resultado: 'Grave', defecto: true, valor: null, nota: null }] : [],
+    mediciones: [{ tipo: 'Medible', elemento: 'FRENO', resultado: 'OK', defecto: false, valor: '80 %', nota: null }] })),
+})
+
+describe('catálogo: AMT Quito (servidor propio) y relación con AutoPublicador', () => {
+  it('tres fuentes: la verificación y los textos dicen cuáles respondieron', () => {
+    const u = unidad({ amt: amt([['2025-06-10', 'APROBADO', 175729]]) })
+    expect(fuentesDe(u)).toEqual(['SRI', 'ATM', 'AMT'])
+    expect([listaFuentes(['SRI']), listaFuentes(['SRI', 'ATM', 'AMT'], true)]).toEqual(['SRI', 'el SRI, la ATM y la AMT'])
+    expect(razonesDe(u)).toEqual(expect.arrayContaining([
+      'Marca, modelo y año verificados en 3 fuentes oficiales: SRI, ATM y AMT.',
+      'Revisión técnica aprobada el 10/06/2025 (AMT Quito).',
+      'Kilometraje registrado por la AMT en la revisión técnica: 175.729 km (10/06/2025).',
+    ]))
+    expect(textoWhatsApp([u], { telefono: '', ubicacion: '' }, 'X')).toContain('Datos verificados en el SRI, la ATM y la AMT.')
+  })
+  it('ficha: kilometraje de la RTV si el vendedor no escribió otro, revisión técnica y tipo de la AMT', () => {
+    const d = Object.fromEntries(fichaDe(unidad({ amt: amt([['2025-06-10', 'APROBADO', 175729]]) })).datos)
+    expect(d.Kilometraje).toBe('175.729 km (RTV 2025)')
+    expect(d['Revisión técnica']).toBe('Aprobado · 10/06/2025')
+    expect(Object.fromEntries(fichaDe(unidad({ kilometraje: '180000', amt: amt([['2025-06-10', 'APROBADO', 175729]]) })).datos).Kilometraje).toBe('180.000 km')
+  })
+  it('alertas solo para el vendedor: odómetro que bajó, defectos graves, kilometraje escrito menor que el de la RTV', () => {
+    const a = alertasDe(unidad({ kilometraje: '100000', amt: amt([['2025-06-10', 'CONDICIONAL', 150000], ['2023-06-01', 'APROBADO', 160000]]) }))
+    expect(a).toEqual([
+      'El kilometraje bajó de 160.000 km (01/06/2023) a 150.000 km (10/06/2025).',
+      'Última revisión técnica «CONDICIONAL» con defectos graves: parabrisas.',
+      'Escribiste 100.000 km, pero la revisión técnica de 10/06/2025 registró 150.000 km.',
+    ])
+    expect(alertasDe(unidad())).toEqual([])
+  })
+  it('recortarAmt quita las mediciones (pesan y el catálogo no las usa)', () => {
+    expect(recortarAmt(amt([['2025-06-10', 'APROBADO', 1]])).revisiones?.[0]).not.toHaveProperty('mediciones')
+  })
+  it('completa con el historial de AutoPublicador (misma placa) sin pisar lo escrito en el catálogo', () => {
+    const pub: Publicacion = { id: '1', fecha: '', texto: '', origenes: {}, titulo: '', descripcion: '', placa: 'ABC1234',
+      vehiculo: { ...VEHICULO_VACIO, kilometraje: '90000', color: 'Gris', transmision: 'Manual' } }
+    const u = completarConHistorial(unidad({ color: 'Rojo' }), [pub])
+    expect([u.kilometraje, u.color, u.transmision]).toEqual(['90000', 'Rojo', 'Manual'])
+    expect(completarConHistorial(unidad(), [{ ...pub, placa: 'OTRA123' }]).kilometraje).toBe('')
   })
 })

@@ -1,9 +1,9 @@
 // Pedidos al servidor de placas (Cloudflare Worker de /servidor), compartidos por la consulta de placas y el catálogo.
-import { SERVIDOR_PLACAS } from '../servicios/placa'
+import { servidorConsultas } from '../servicios/servidorPropio'
 import type { AmtConsulta, RespuestaConsulta } from './informe'
 
-/** Servidor de consultas; `ap.placas.servidor` permite probar con uno local (wrangler dev). */
-export const servidor = () => { try { return localStorage.getItem('ap.placas.servidor') || SERVIDOR_PLACAS } catch { return SERVIDOR_PLACAS } }
+/** Servidor de consultas: el propio (Python, con la AMT) si está configurado; si no, el de Cloudflare. */
+export const servidor = servidorConsultas
 
 /** Revisión técnica de la AMT (ruta aparte): null si no respondió. */
 export async function pedirAmt(placa: string, nuevo: boolean): Promise<AmtConsulta | null> {
@@ -35,5 +35,5 @@ export async function pedirConsulta(placa: string, nuevo: boolean): Promise<Resp
 /** «IMPUESTOS SRI Y TASAS» → «Impuestos SRI y Tasas»; «CORSA 5P A/C 1.4L» → «Corsa 5P A/C 1.4L» (siglas y códigos en mayúsculas). */
 export const titulo = (s?: unknown) => String(s ?? '').toLowerCase().replace(/(^|\s|-|\/)(\p{L})/gu, (_, a, b) => a + b.toUpperCase())
   .replace(/(?<=\s)(De|Del|La|Las|Los|Y|E|A|En)(?=\s)/g, (m) => m.toLowerCase())
-  .replace(/\b(Sri|Ant|Amt|Atm|Cte|Sppat|Iacv|Rtv|Camv|Cpn|Suv|Usa|Gl|Gt|Xt|Std|Tm|Gls|Lx)\b/g, (m) => m.toUpperCase())
+  .replace(/\b(Sri|Ant|Amt|Atm|Cte|Sppat|Iacv|Rtv|Camv|Cpn|Suv|Usa|Gl|Gt|Xt|Std|Tm|Ta|Cvt|Ac|Gls|Gli|Glx|Lx|Ls|Lt|Sx|Abs|Crdi|Tdi|Vvt|Gps)\b/g, (m) => m.toUpperCase())
   .replace(/\S*\d\S*/g, (m) => m.toUpperCase()) // códigos con números: «SC1011BG», «5P», «1.4L»

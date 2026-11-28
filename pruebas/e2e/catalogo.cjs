@@ -23,8 +23,8 @@ const LISTA = 'MCW0516 -> 3.990\nPJT-512: $2,800\nJQ051K 1.250\nGSD5678 -> 6.500
   try {
     await p.reload({ waitUntil: 'networkidle0' })
     exigir((await p.title()) === 'Catálogo para clientes', 'título de la página')
-    exigir((await p.$eval('.campos-negocio input', (e) => e.value)) === 'Tu Primer Carro', 'negocio predeterminado: Tu Primer Carro')
-    exigir((await p.$$eval('.campos-negocio input', (x) => x[1].value)) === '0987654321', 'toma el número del perfil del vendedor')
+    exigir((await p.$eval('#negocio', (e) => e.value)) === 'Tu Primer Carro', 'negocio predeterminado: Tu Primer Carro')
+    exigir((await p.$eval('#telefono-negocio', (e) => e.value)) === '0987654321', 'toma el número del perfil del vendedor')
 
     // 1) Lista con formatos distintos y una línea inválida
     await p.type('#lista-placas', LISTA)
@@ -53,15 +53,36 @@ const LISTA = 'MCW0516 -> 3.990\nPJT-512: $2,800\nJQ051K 1.250\nGSD5678 -> 6.500
     await campos[1].type('185000')
     await (await editor.$('textarea')).type('Llantas nuevas\nRecién afinado')
     await p.evaluate(() => [...document.querySelectorAll('.editor-unidad label')].find((l) => l.textContent.includes('ya los incluye')).querySelector('input').click())
-    const subir = await editor.$('input[type=file]')
-    await subir.uploadFile(path.resolve(__dirname, '../../public/icono-512.png'))
-    await p.waitForFunction(() => document.querySelector('.h-foto:not(.sin-foto) img'), { timeout: 15000 })
+    const subir = await editor.$('.gestor-fotos input[type=file]')
+    await subir.uploadFile(...[1, 2, 3, 4].map((i) => path.resolve(__dirname, `fotos/prueba-${i}.jpg`)))
+    await p.waitForFunction(() => document.querySelectorAll('.miniaturas li').length === 4, { timeout: 20000 })
+    exigir((await texto('.miniaturas li.principal')).includes('Principal'), '4 fotos a la vez: la primera es la principal')
+    const tercera = await p.$eval('.miniaturas li:nth-child(3) img', (i) => i.src)
+    await p.evaluate(() => document.querySelectorAll('.miniaturas li')[2].querySelector('button[aria-label="Hacer principal"]').click())
+    await p.waitForFunction((s) => document.querySelector('.miniaturas li.principal img')?.src === s, { timeout: 5000 }, tercera)
+      .then(() => exigir(true, '«Hacer principal» cambia la foto de la ficha'), () => exigir(false, '«Hacer principal» cambia la foto de la ficha'))
+    await p.waitForFunction(() => document.querySelector('.h-foto:not(.sin-foto) img') && document.querySelector('.h-galeria'), { timeout: 15000 })
+    exigir((await p.$$('.h-galeria .h-fotos figure')).length === 3, 'hoja de fotos con las otras 3 (detrás de su ficha)')
+    exigir((await p.evaluate(() => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes('MCW0516')).textContent)).includes('+3 fotos en la hoja siguiente'), 'la ficha avisa que hay más fotos')
+    exigir((await hojas()) === 6, 'vista previa: portada + 4 fichas + 1 hoja de fotos')
+    // Otra pestaña del mismo teléfono ve los cambios al instante (sin recargar)
+    const p2 = await b.newPage()
+    await p2.setViewport({ width: 390, height: 844, isMobile: true })
+    await p2.goto(pagina, { waitUntil: 'networkidle0' })
+    await p2.waitForSelector('.item-inventario')
+    await p.bringToFront() // las pestañas de fondo no procesan clics de puppeteer
+    await campos[0].click({ clickCount: 3 }); await campos[0].type('3995')
+    await p2.waitForFunction(() => [...document.querySelectorAll('.item-precio')].some((e) => e.textContent === '$3.995'), { timeout: 8000, polling: 250 }) // pestaña de fondo: sin requestAnimationFrame
+      .then(() => exigir(true, 'otra pestaña ve el precio nuevo al instante'), () => exigir(false, 'otra pestaña ve el precio nuevo al instante'))
+    await p2.close()
+    await campos[0].click({ clickCount: 3 }); await campos[0].type('3990')
+    await new Promise((r) => setTimeout(r, 700))
     const ficha = await p.evaluate(() => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes('MCW0516')).textContent)
     exigir(ficha.includes('185.000 km'), 'la ficha muestra el kilometraje escrito')
     exigir(ficha.includes('Llantas nuevas') && ficha.includes('Recién afinado'), 'los puntos a favor salen en «Resumen del precio»')
     exigir(ficha.includes('Incluye los valores pendientes del SRI') && ficha.includes('Incluidos'), 'deudas incluidas en el precio')
     exigir(/Precio de venta\$3\.990,00.*Total con todo al día\$3\.990,00/.test(ficha), 'con deudas incluidas el total es el precio')
-    exigir(ficha.includes('Verificado en el SRI y la ATM'), 'sello de verificación SRI + ATM')
+    exigir(ficha.includes('Verificado en el SRI y la ATM'), 'sello de verificación con las fuentes que respondieron')
     await foto('editor')
 
     // 4) Cliente y marca en la portada
@@ -72,6 +93,12 @@ const LISTA = 'MCW0516 -> 3.990\nPJT-512: $2,800\nJQ051K 1.250\nGSD5678 -> 6.500
     exigir(await p.$eval('.h-portada .h-logo-portada', (i) => i.complete && i.naturalWidth > 0), 'logo del negocio en la portada')
     exigir((await p.$$('.hoja .h-agua')).length === (await hojas()), 'marca de agua en todas las hojas')
     // Nada puede quedar debajo del pie (ni salirse de la hoja): se mide contra el borde superior del pie
+    for (const ancho of [360, 412, 768, 1280]) {
+      await p.setViewport({ width: ancho, height: 900, deviceScaleFactor: 2, isMobile: true, hasTouch: true }) // cambiar isMobile recargaría la página
+      const ok = await p.evaluate((a) => Math.max(document.documentElement.scrollWidth, innerWidth) <= a + 1, ancho)
+      exigir(ok, `sin desbordamiento a ${ancho} px`)
+    }
+    await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
     const desbordes = await p.$$eval('.hoja', (x) => x.flatMap((h, i) => {
       const limite = (h.querySelector('.h-pie, .h-llamada') ?? h).getBoundingClientRect().top
       return [...h.querySelectorAll('.h-cuerpo > *, .h-portada > :not(.h-agua):not(.h-llamada)')].filter((e) => e.getBoundingClientRect().bottom > limite + 1).map(() => i + 1)
@@ -87,6 +114,7 @@ const LISTA = 'MCW0516 -> 3.990\nPJT-512: $2,800\nJQ051K 1.250\nGSD5678 -> 6.500
     const carpeta = fs.mkdtempSync(path.join(SALIDA, 'pdf-'))
     await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: carpeta })
     await p.setViewport({ width: 1000, height: 900, deviceScaleFactor: 1 }) // en el celular «Compartir»; aquí se descarga
+    await p.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Descargar PDF' && !b.disabled), { timeout: 30000 }) // al cambiar de modo el navegador recarga
     exigir(await boton('Descargar PDF'), 'botón «Descargar PDF»')
     await p.waitForFunction(() => /PDF descargado|No se pudo/.test(document.body.textContent), { timeout: 180000 })
     for (let i = 0; i < 20 && !fs.readdirSync(carpeta).some((f) => f.endsWith('.pdf')); i++) await new Promise((r) => setTimeout(r, 250))
@@ -94,7 +122,7 @@ const LISTA = 'MCW0516 -> 3.990\nPJT-512: $2,800\nJQ051K 1.250\nGSD5678 -> 6.500
     const pdf = archivo ? fs.readFileSync(path.join(carpeta, archivo)) : Buffer.alloc(0)
     const txt = pdf.toString('latin1')
     exigir(txt.startsWith('%PDF-'), `PDF válido (${archivo}, ${(pdf.length / 1048576).toFixed(1)} MB)`)
-    exigir((txt.match(/\/Type \/Page\b/g) ?? []).length === 5, 'el PDF tiene las 5 hojas de la vista previa')
+    exigir((txt.match(/\/Type \/Page\b/g) ?? []).length === 6, 'el PDF tiene las 6 hojas de la vista previa')
     exigir(txt.includes('wa.me/593987654321') && txt.includes('srienlinea.sri.gob.ec'), 'enlaces tocables a WhatsApp y al SRI dentro del PDF')
     fs.rmSync(carpeta, { recursive: true, force: true })
     for (const [i, h] of (await p.$$('.hoja')).entries()) await h.screenshot({ path: path.join(SALIDA, `catalogo-hoja-${i + 1}.png`) })
@@ -104,7 +132,8 @@ const LISTA = 'MCW0516 -> 3.990\nPJT-512: $2,800\nJQ051K 1.250\nGSD5678 -> 6.500
     exigir(wa.includes('*TU PRIMER CARRO*') && wa.includes('*$3.990*') && wa.includes('098 765 4321'), 'lista para WhatsApp con precios y número')
     await p.reload({ waitUntil: 'networkidle0' })
     exigir((await p.$$('.item-inventario')).length === 4, 'los vehículos se conservan al recargar')
-    await p.waitForFunction(() => document.querySelector('.h-foto:not(.sin-foto) img'), { timeout: 15000 }).then(() => exigir(true, 'la foto se conserva (IndexedDB)'), () => exigir(false, 'la foto se conserva (IndexedDB)'))
+    await p.waitForFunction(() => document.querySelector('.h-foto:not(.sin-foto) img') && document.querySelectorAll('.h-galeria figure').length === 3, { timeout: 15000 })
+      .then(() => exigir(true, 'las 4 fotos se conservan al recargar (IndexedDB)'), () => exigir(false, 'las 4 fotos se conservan al recargar (IndexedDB)'))
     exigir(!errores.length, `sin errores de JavaScript${errores.length ? ': ' + errores.join(' | ') : ''}`)
   } catch (e) {
     fallos.push(e.message)

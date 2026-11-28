@@ -1,11 +1,11 @@
-// Catálogo para clientes: los vehículos en venta (placa + precio), sus datos oficiales (SRI + ATM) y lo que el vendedor
-// completa. De aquí salen la ficha técnica, el resumen del precio con las deudas y el texto para WhatsApp.
+// Catálogo para clientes: los vehículos en venta (placa + precio), sus datos oficiales (SRI, ATM y, con el servidor propio,
+// la AMT de Quito) y lo que el vendedor completa. De aquí salen la ficha técnica, el resumen del precio con las deudas y el texto para WhatsApp.
 // Solo datos del VEHÍCULO: el servidor ya quita cualquier dato del propietario.
 import { ALIAS_MARCA } from '../dominio/catalogo'
 import type { Publicacion } from '../servicios/almacen'
 import { normalizarPlaca, placaValida } from '../servicios/placa'
 import { titulo } from '../placas/consulta'
-import { dinero, interpretacion, nivelDeVerificacion, valoresPendientes, type RespuestaConsulta } from '../placas/informe'
+import { dinero, fecha, fuentesConDatos, interpretacion, kilometraje, km as kmTexto, NOMBRE_FUENTE, nivelDeVerificacion, valoresPendientes, type AmtConsulta, type Fuente, type RespuestaConsulta } from '../placas/informe'
 
 /** Los valores pendientes del SRI: los paga el comprador aparte, o el precio ya los incluye. */
 export type Deudas = 'aparte' | 'incluidas'
@@ -16,6 +16,7 @@ export interface Unidad {
   precio: number
   agregado: string
   consulta?: RespuestaConsulta
+  amt?: AmtConsulta // revisiones técnicas de la AMT Quito (solo con el servidor propio, que está en Ecuador)
   error?: string // la consulta falló: se puede reintentar
   // Lo que completa el vendedor (o llega del historial de AutoPublicador)
   version: string
@@ -27,7 +28,7 @@ export interface Unidad {
   deudas: Deudas
   negociable: boolean
   estado: EstadoUnidad
-  foto?: boolean // tiene foto guardada en este teléfono (IndexedDB)
+  actualizado?: string
 }
 
 export const UNIDAD_VACIA: Omit<Unidad, 'placa' | 'precio' | 'agregado'> = {
@@ -66,6 +67,55 @@ export function recortar(r: RespuestaConsulta): RespuestaConsulta {
   return { placa: r.placa, consultado: r.consultado, sri, atm: { ...r.atm, revisiones: (r.atm.revisiones ?? []).slice(0, 3) } }
 }
 
+/** La AMT sin las mediciones de cada prueba (el catálogo solo usa fechas, estados, kilometraje y defectos). */
+export function recortarAmt(a: AmtConsulta): AmtConsulta {
+  return { ...a, revisiones: (a.revisiones ?? []).map(({ mediciones: _m, ...r }) => r) }
+}
+
+/** Consulta completa de la unidad (SRI + ATM + AMT), para usar las funciones del informe. */
+const consultaDe = (u: Unidad): RespuestaConsulta | undefined => (u.consulta ? { ...u.consulta, amt: u.amt } : undefined)
+
+/** Fuentes oficiales que respondieron con datos de este vehículo, en orden: ['SRI', 'ATM', 'AMT']. */
+export const fuentesDe = (u: Unidad): string[] => { const c = consultaDe(u); return c ? fuentesConDatos(c).map((f: Fuente) => NOMBRE_FUENTE[f]) : [] }
+
+/** «SRI», «SRI y ATM», «SRI, ATM y AMT» (con artículo opcional: «el SRI, la ATM y la AMT»). */
+export function listaFuentes(f: string[], conArticulo = false): string {
+  const n = conArticulo ? f.map((x) => (x === 'SRI' ? `el ${x}` : `la ${x}`)) : f
+  return n.length > 1 ? `${n.slice(0, -1).join(', ')} y ${n.at(-1)}` : n[0] ?? ''
+}
+
+/** Revisión técnica más reciente presentada (AMT Quito primero; si no, ATM Guayaquil). */
+export function ultimaRevision(u: Unidad): { fecha: string; estado: string; fuente: string; km: number | null } | null {
+  const q = u.amt?.encontrada ? (u.amt.revisiones ?? []).find((r) => r.fecha) : undefined
+  if (q?.fecha) return { fecha: q.fecha, estado: q.estado, fuente: 'AMT Quito', km: q.kilometraje }
+  const g = u.consulta?.atm.encontrada ? u.consulta.atm.revisiones?.[0] : undefined
+  return g ? { fecha: g.fecha, estado: g.estado, fuente: 'ATM Guayaquil', km: null } : null
+}
+
+/** Avisos para el VENDEDOR (no salen en el PDF): odómetro que bajó, revisión no presentada o con defectos graves. */
+export function alertasDe(u: Unidad): string[] {
+  const a: string[] = []
+  const k = kilometraje(u.amt)
+  for (const x of k.retrocesos) a.push(`El kilometraje bajó de ${kmTexto(x.antes.km)} (${fecha(x.antes.fecha)}) a ${kmTexto(x.despues.km)} (${fecha(x.despues.fecha)}).`)
+  const revs = u.amt?.encontrada ? u.amt.revisiones ?? [] : []
+  if (revs[0] && !revs[0].fecha) a.push(`No se presentó a la revisión técnica que vencía el ${fecha(revs[0].vence)}.`)
+  const hecha = revs.find((r) => r.fecha)
+  const graves = (hecha?.defectos ?? []).filter((d) => /GRAVE|PELIGRO/i.test(d.resultado))
+  if (hecha && graves.length && !/APROB/i.test(hecha.estado)) a.push(`Última revisión técnica «${hecha.estado}» con defectos graves: ${graves.map((d) => d.elemento.toLowerCase()).join(', ')}.`)
+  const km = +u.kilometraje.replace(/\D/g, '')
+  if (km && k.ultima && km < k.ultima.km) a.push(`Escribiste ${kmTexto(km)}, pero la revisión técnica de ${fecha(k.ultima.fecha)} registró ${kmTexto(k.ultima.km)}.`)
+  return a
+}
+
+/** Relación con el historial de AutoPublicador (misma placa): completa lo que el catálogo no tiene escrito. */
+export function completarConHistorial(u: Unidad, pubs: Publicacion[]): Unidad {
+  const p = pubs.find((x) => normalizarPlaca(x.placa ?? '') === u.placa)
+  if (!p) return u
+  const v = p.vehiculo
+  return { ...u, version: u.version || v.version, kilometraje: u.kilometraje || v.kilometraje, color: u.color || v.color,
+    transmision: u.transmision || v.transmision, combustible: u.combustible || v.combustible }
+}
+
 const sinTildes = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 export interface Ficha {
@@ -89,12 +139,16 @@ export function fichaDe(u: Unidad): Ficha {
   const motor = de('motor')
   const cilindraje = !motor ? '' : /cc/i.test(motor) ? motor : `${motor} L`
   const km = u.kilometraje.replace(/\D/g, '')
+  const odometro = kilometraje(u.amt).ultima // el de la última revisión técnica, si el vendedor no escribió otro
   const pagado = String(b.ultimoAnioPagado ?? '').match(/\d{4}/)?.[0] ?? ''
+  const q = u.amt?.encontrada ? u.amt.vehiculo : undefined
+  const rev = ultimaRevision(u)
   const datos: [string, string][] = [
     ['Marca', marca], ['Modelo', modelo], ['Versión', u.version], ['Año', anio], ['Cilindraje', cilindraje],
-    ['Kilometraje', km ? `${(+km).toLocaleString('es-EC')} km` : ''], ['Transmisión', u.transmision || de('transmision')],
-    ['Combustible', u.combustible], ['Color', u.color || de('color')], ['Carrocería', de('carroceria')], ['Puertas', de('puertas')],
-    ['País de origen', titulo(b.descripcionPais)], ['Matrícula pagada hasta', pagado], ['Placa', u.placa],
+    ['Kilometraje', km ? kmTexto(+km) : odometro ? `${kmTexto(odometro.km)} (RTV ${odometro.fecha.slice(0, 4)})` : ''], ['Transmisión', u.transmision || de('transmision')],
+    ['Combustible', u.combustible], ['Color', u.color || de('color')], ['Carrocería', de('carroceria') || titulo([q?.tipo, q?.subtipo].filter(Boolean).join(' · '))], ['Puertas', de('puertas')],
+    ['País de origen', titulo(b.descripcionPais)], ['Matrícula pagada hasta', pagado],
+    ['Revisión técnica', rev ? `${titulo(rev.estado)} · ${fecha(rev.fecha)}` : ''], ['Placa', u.placa],
   ]
   return { marca, modelo, anio, datos: datos.filter(([, v]) => v) }
 }
@@ -126,8 +180,13 @@ export function razonesDe(u: Unidad, c = cuentasDe(u)): string[] {
     if (c.pendientes <= 0) r.push('Sin valores pendientes en el SRI.')
     else if (u.deudas === 'incluidas') r.push(`El precio ya incluye los valores pendientes en el SRI (${dinero(c.pendientes)}).`)
   }
-  const con = u.consulta
-  if (con && nivelDeVerificacion(con) === 'verificada') r.push('Marca, modelo y año verificados en dos fuentes oficiales: SRI y ATM.')
+  const con = consultaDe(u)
+  const f = fuentesDe(u)
+  if (con && nivelDeVerificacion(con) === 'verificada') r.push(`Marca, modelo y año verificados en ${f.length} fuentes oficiales: ${listaFuentes(f)}.`)
+  const rev = ultimaRevision(u)
+  if (rev && /APROB/i.test(rev.estado)) r.push(`Revisión técnica aprobada el ${fecha(rev.fecha)} (${rev.fuente}).`)
+  const k = kilometraje(u.amt)
+  if (k.ultima && !k.retrocesos.length) r.push(`Kilometraje registrado por la AMT en la revisión técnica: ${kmTexto(k.ultima.km)} (${fecha(k.ultima.fecha)}).`)
   const pagado = String(con?.sri.base?.ultimoAnioPagado ?? '').match(/\d{4}/)?.[0]
   if (pagado) r.push(`Matrícula pagada hasta ${pagado}.`)
   const desde = con?.sri.resumenPagos?.primerPago?.slice(0, 4)
@@ -174,7 +233,8 @@ export function textoWhatsApp(lista: Unidad[], contacto: { telefono: string; ubi
       : u.deudas === 'incluidas' ? ' (incluye los valores pendientes)' : ` + ${dinero(c.pendientes)} de valores pendientes en el SRI`
     l.push(`${i + 1}. ${nombreCorto(u)} — *${precio(u.precio)}*${extra}`)
   })
-  l.push('', 'Datos verificados en el SRI y la ATM.')
+  const fuentes = [...new Set(lista.flatMap(fuentesDe))].sort((a, b) => ['SRI', 'ATM', 'AMT'].indexOf(a) - ['SRI', 'ATM', 'AMT'].indexOf(b))
+  if (fuentes.length) l.push('', `Datos verificados en ${listaFuentes(fuentes, true)}.`)
   if (contacto.ubicacion) l.push(`📍 ${contacto.ubicacion}`)
   if (contacto.telefono) l.push(`📞 ${contacto.telefono}`)
   return l.join('\n')
@@ -210,10 +270,3 @@ export function paginasIndice(n: number): number[][] {
 }
 
 export const fechaLarga = (d = new Date()) => d.toLocaleDateString('es-EC', { day: 'numeric', month: 'long', year: 'numeric' })
-
-// ── Guardado en este navegador ──
-const CLAVE = 'ap.catalogo'
-export const almacenCatalogo = {
-  leer: (): Unidad[] => { try { return (JSON.parse(localStorage.getItem(CLAVE) ?? '[]') as Unidad[]).map((u) => ({ ...UNIDAD_VACIA, ...u })) } catch { return [] } },
-  guardar: (l: Unidad[]) => { try { localStorage.setItem(CLAVE, JSON.stringify(l)) } catch { /* sin espacio: se sigue sin guardar */ } },
-}

@@ -5,7 +5,8 @@ import { publicacionVigente, comentarios as generarComentarios, descripciones as
 import { VEHICULO_VACIO, type Ajustes as TAjustes, type Origen, type Origenes, type Perfil, type Vehiculo } from './dominio/tipos'
 import { almacen, type PlacaConsultada, type Publicacion } from './servicios/almacen'
 import { investigarGoogle, investigarTextoPegado, investigarWikipedia, type Hallazgo, type Investigacion } from './servicios/investigador'
-import { consultarSri, ErrorPlaca, interpretarPegado, interpretarSri, normalizarPlaca, placaValida, resumenDePlaca, SERVIDOR_PLACAS } from './servicios/placa'
+import { consultarSri, ErrorPlaca, interpretarPegado, interpretarSri, normalizarPlaca, placaValida, resumenDePlaca } from './servicios/placa'
+import { servidorConsultas } from './servicios/servidorPropio'
 import { CampoPlaca } from './componentes/CampoPlaca'
 import { placasConocidas, type PlacaConocida } from './dominio/sugerencias'
 import { Ajustes } from './componentes/Ajustes'
@@ -203,7 +204,7 @@ export default function App() {
   async function buscarPlaca(p: string, n: number) {
     setSri({ estado: 'buscando' })
     try {
-      const { base, rubros, pagos, registrada, componentes, detallesPago, resumenPagos, impuestoAmbiental } = await consultarSri(p, fetch, 15000, ajustes.servidorPlacas || SERVIDOR_PLACAS)
+      const { base, rubros, pagos, registrada, componentes, detallesPago, resumenPagos, impuestoAmbiental } = await consultarSri(p, fetch, 15000, ajustes.servidorPlacas || servidorConsultas())
       const r = interpretarSri(p, base, rubros, pagos, registrada || p, { componentes, detallesPago, resumenPagos, impuestoAmbiental })
       registrarPlaca(p, r) // se recuerda aunque el vendedor ya esté con otro vehículo
       if (n !== ronda.current) return

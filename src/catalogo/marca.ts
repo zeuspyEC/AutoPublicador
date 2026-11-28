@@ -43,6 +43,11 @@ export function guardarTelefono(t: string) {
   almacen.guardarPerfil({ nombre: p?.nombre ?? '', estiloTelefono: p?.estiloTelefono ?? 'guiones', horario: p?.horario ?? '', telefono: t })
 }
 
+/** La ubicación es la misma de AutoPublicador (Ajustes): se cambia en los dos lados a la vez. */
+export function guardarUbicacion(ubicacion: string) {
+  if (ubicacion) almacen.guardarAjustes({ ...almacen.ajustes(), ubicacion })
+}
+
 export function guardarNegocio(negocio: string) {
   try { localStorage.setItem(CLAVE, JSON.stringify({ negocio })) } catch { /* sin almacenamiento */ }
 }

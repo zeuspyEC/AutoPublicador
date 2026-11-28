@@ -1,0 +1,707 @@
+"""
+Servidor propio de AutoPublicador (Python + aiohttp). Es el mismo que irá al servidor en Ecuador: para migrar solo se
+copia esta carpeta y se cambia la dirección en la app. Hace tres cosas:
+
+1. Consultas oficiales de placas, con las mismas rutas y respuestas que el servidor de Cloudflare:
+   GET /consulta/ABC1234  → SRI + ATM Guayaquil      GET /amt/ABC1234 → AMT Quito (solo responde a IPs de Ecuador)
+   GET /placa/ABC1234     → solo SRI (formato de la app principal)
+   El SRI se consulta directo; si desde esta red no responde, se pide al servidor de Cloudflare (respaldo).
+2. Catálogo y fotos de los vehículos en venta, guardados aquí (SQLite + archivos), sin servicios de pago:
+   GET/PUT/DELETE /catalogo[/ABC1234] · GET/POST /fotos/ABC1234 · DELETE /fotos/ABC1234/ID · PUT /fotos/ABC1234/orden
+3. Tiempo real: WebSocket /ws avisa a todos los teléfonos y pestañas conectados cada cambio del catálogo o las fotos.
+
+Solo datos del VEHÍCULO: nunca se consultan ni se devuelven datos del propietario. No se saltan captchas ni se imita el
+origen de ningún sitio. El catálogo y las fotos piden la clave de acceso (datos/clave.txt).
+
+Uso:  .venv\\Scripts\\python servidor.py      (o iniciar.bat)     Variables: AP_PUERTO, AP_DATOS, AP_RESPALDO_SRI, AP_ORIGENES
+"""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import os
+import re
+import secrets
+import socket
+import sqlite3
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
+
+VERSION = "1.0.0"
+RAIZ = Path(__file__).resolve().parent
+DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
+PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
+RESPALDO_SRI = os.environ.get("AP_RESPALDO_SRI", "https://autopublicador-placas.erick-costa.workers.dev").rstrip("/")
+CACHE_SEGUNDOS = 6 * 60 * 60
+AGENTE = "AutoPublicador/1.0 (consulta de placa)"
+MAX_FOTOS = 15
+MAX_FOTO_BYTES = 6 * 1024 * 1024
+
+ORIGENES = [re.compile(r"^https://zeuspyec\.github\.io$"), re.compile(r"^http://localhost(:\d+)?$"), re.compile(r"^http://127\.0\.0\.1(:\d+)?$"),
+            re.compile(r"^http://192\.168\.\d+\.\d+(:\d+)?$"), re.compile(r"^http://10\.\d+\.\d+\.\d+(:\d+)?$")]
+ORIGENES += [re.compile("^" + re.escape(o.strip()) + "$") for o in os.environ.get("AP_ORIGENES", "").split(",") if o.strip()]
+
+SRI = "https://srienlinea.sri.gob.ec/sri-matriculacion-vehicular-recaudacion-servicio-internet/rest"
+ATM = "https://consultas.atm.gob.ec/SVT/paginas/consultaCertificado.jsp"
+ATM_DESDE = 2016
+AMT = "https://apis.amt.gob.ec/api-gateway/public-api/rtvHistory"
+AMT_MAX_DETALLES = 30
+TIPOS_DEFECTO = {"defectosMecatronicos": "Mecatrónico", "defectosVisuales": "Visual", "defectosMedibles": "Medible"}
+
+# Campos con datos personales que nunca se devuelven, vengan donde vengan
+PERSONALES = re.compile(r"propietari|nombre(?!clase)|cedula|c[eé]dula|identificaci|ruc|direcci|telefon|correo|email|razonsocial|contribuyente", re.I)
+
+
+def ahora_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def placa_valida(p: str) -> bool:
+    return bool(re.fullmatch(r"[A-Z]{3}\d{3,4}", p) or re.fullmatch(r"[A-Z]{2}\d{3}[A-Z]", p))
+
+
+def normalizar(p: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (p or "").upper())
+
+
+def variantes_placa(placa: str) -> list[str]:
+    """Placas antiguas de 3 números se registran con un 0: «PJT512» → «PJT0512»."""
+    m = re.fullmatch(r"([A-Z]{3})(\d{3})", placa)
+    return [f"{m[1]}0{m[2]}", placa] if m else [placa]
+
+
+def sin_datos_personales(valor: Any) -> Any:
+    if isinstance(valor, list):
+        return [sin_datos_personales(v) for v in valor]
+    if isinstance(valor, dict):
+        return {k: sin_datos_personales(v) for k, v in valor.items() if not PERSONALES.search(k)}
+    return valor
+
+
+def lista(d: Any) -> list:
+    if isinstance(d, list):
+        return d
+    if isinstance(d, dict) and isinstance(d.get("data"), list):
+        return d["data"]
+    return []
+
+
+def fecha_valida(s: Any) -> str | None:
+    s = str(s or "")
+    return s[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", s) else None
+
+
+# ───────────────────────────── Fuentes oficiales ─────────────────────────────
+
+class Fuentes:
+    def __init__(self, sesion: ClientSession):
+        self.s = sesion
+        self.sri_sin_acceso_hasta = 0.0  # si el SRI no responde desde esta red, se usa el respaldo por 10 minutos
+        self.estado: dict[str, dict] = {}
+
+    def anotar(self, fuente: str, ok: bool, detalle: str = ""):
+        self.estado[fuente] = {"ok": ok, "detalle": detalle, "fecha": ahora_iso()}
+
+    async def _json(self, metodo: str, url: str, ms: int, **kw) -> tuple[int, Any]:
+        async with self.s.request(metodo, url, timeout=ClientTimeout(total=ms / 1000), headers={"Accept": "application/json", "User-Agent": AGENTE, **kw.pop("headers", {})}, **kw) as r:
+            if r.status != 200:
+                return r.status, None
+            try:
+                return r.status, await r.json(content_type=None)
+            except (ValueError, ClientError):
+                return r.status, None
+
+    # SRI ─────────────────────────────────────────
+    async def sri(self, placa: str) -> dict:
+        if time.time() >= self.sri_sin_acceso_hasta:
+            try:
+                r = await self.sri_directo(placa)
+                self.anotar("sri", True, "directo")
+                return r
+            except (asyncio.TimeoutError, ClientError, OSError):
+                self.sri_sin_acceso_hasta = time.time() + 600
+        return await self.sri_respaldo(placa)
+
+    async def sri_directo(self, placa: str) -> dict:
+        base, registrada = None, placa
+        estado = 404
+        for v in variantes_placa(placa):
+            estado, base = await self._json("GET", f"{SRI}/BaseVehiculo/obtenerPorNumeroPlacaOPorNumeroCampvOPorNumeroCpn?numeroPlacaCampvCpn={v}", 8000)
+            if base and base.get("codigoVehiculo"):
+                registrada = v
+                break
+        if not base or not base.get("codigoVehiculo"):
+            return {"encontrada": False, "error": "El SRI no respondió." if estado >= 500 else f"El SRI no tiene registrada la placa {placa}."}
+        codigo = base["codigoVehiculo"]
+
+        async def opcional(url: str, ms: int = 15000) -> list:
+            try:
+                return lista((await self._json("GET", url, ms))[1])
+            except (asyncio.TimeoutError, ClientError, OSError):
+                return []
+
+        rubros, pagos, plan = await asyncio.gather(
+            opcional(f"{SRI}/ConsultaRubros/obtenerPorCodigoVehiculo?codigoVehiculo={codigo}"),
+            opcional(f"{SRI}/consultaPagos/obtenerPorPlacaCampvCpn?placaCampvCpn={registrada}"),
+            opcional(f"{SRI}/CuotasImpAmbiental/obtenerDetallePlanExcepcionalPagosPorCodigoVehiculo?codigo={codigo}"),
+        )
+        recientes = sorted(pagos, key=lambda p: str(p.get("fechaDePago") or ""), reverse=True)
+        ambiental = [p for p in recientes if p.get("codigoRecaudacion") and re.match(r"^20(1[2-9]|20)", str(p.get("fechaDePago") or "")) and re.search("MATR", str(p.get("tipoDeuda") or ""), re.I)][:8]
+
+        async def detalle(p: dict) -> dict:
+            return {"fechaDePago": p.get("fechaDePago"), "detalle": await opcional(f"{SRI}/consultaPagos/obtenerDetallesPago?codigoRecaudacion={p['codigoRecaudacion']}", 12000)}
+
+        async def componentes(r: dict) -> dict:
+            return {"codigoRubro": r["codigoRubro"], "componentes": await opcional(f"{SRI}/ConsultaComponente/obtenerListaComponentesPorCodigoConsultaRubro?codigoConsultaRubro={r['codigoRubro']}", 12000)}
+
+        comps, detalles, ambientales = await asyncio.gather(
+            asyncio.gather(*[componentes(r) for r in rubros if r.get("codigoRubro")][:8]),
+            asyncio.gather(*[detalle(p) for p in recientes if p.get("codigoRecaudacion")][:3]),
+            asyncio.gather(*[detalle(p) for p in ambiental]),
+        )
+        iacv = [{"anio": x.get("anio"), "componente": x.get("descripcionComponente"), "valor": x.get("valor")}
+                for d in ambientales for x in d["detalle"] if re.search("AMBIENTAL|CONTAMINACI", str(x.get("descripcionRubro") or ""), re.I)]
+        return {
+            "encontrada": True, "registrada": registrada, "base": sin_datos_personales(base), "rubros": sin_datos_personales(rubros),
+            "pagos": [{"fechaDePago": p.get("fechaDePago"), "tipoDeuda": p.get("tipoDeuda"), "monto": p.get("monto")} for p in recientes][:15],
+            "componentes": sin_datos_personales(list(comps)), "detallesPago": sin_datos_personales(list(detalles)),
+            "planExcepcional": sin_datos_personales(plan), "impuestoAmbiental": iacv, "resumenPagos": resumir_pagos(pagos),
+        }
+
+    async def sri_respaldo(self, placa: str) -> dict:
+        """El SRI filtra algunas redes: se pide la misma consulta al servidor de Cloudflare (que sí lo alcanza)."""
+        try:
+            _, j = await self._json("GET", f"{RESPALDO_SRI}/consulta/{placa}", 70000)
+            sri = (j or {}).get("sri")
+            if not sri:
+                raise ValueError("sin respuesta")
+            self.anotar("sri", True, "respaldo (Cloudflare)")
+            return {**sri, "via": "respaldo"}
+        except (asyncio.TimeoutError, ClientError, OSError, ValueError):
+            self.anotar("sri", False, "sin acceso directo ni respaldo")
+            return {"encontrada": False, "error": "El SRI no respondió. Intenta de nuevo en unos minutos."}
+
+    # ATM Guayaquil ────────────────────────────────
+    async def _atm(self, placa: str, anio: int) -> dict | None:
+        async with self.s.post(ATM, data={"ps_placa": placa, "ps_anio": str(anio)}, timeout=ClientTimeout(total=20), headers={"User-Agent": AGENTE}) as r:
+            return leer_atm(await r.text(errors="replace")) if r.status == 200 else None
+
+    async def atm(self, placa: str, hoy: datetime | None = None) -> dict:
+        actual = (hoy or datetime.now(timezone.utc)).year
+        try:
+            for v in variantes_placa(placa):
+                primero = await self._atm(v, actual)
+                if not primero:
+                    continue
+                resto = await asyncio.gather(*[self._atm(v, a) for a in range(actual - 1, ATM_DESDE - 1, -1)], return_exceptions=True)
+                vistas, revisiones = set(), []
+                for x in [primero, *resto]:
+                    for r in (x or {}).get("revisiones", []) if isinstance(x, dict) else []:
+                        k = f"{r['fecha']}|{r['revision']}|{r['estado']}"
+                        if k not in vistas:
+                            vistas.add(k)
+                            revisiones.append(r)
+                revisiones.sort(key=lambda r: r["fecha"], reverse=True)
+                self.anotar("atm", True)
+                return {"encontrada": True, "registrada": v, "marca": primero["marca"], "modelo": primero["modelo"], "anio": primero["anio"], "revisiones": revisiones, "desde": ATM_DESDE, "hasta": actual}
+            self.anotar("atm", True)
+            return {"encontrada": False}
+        except (asyncio.TimeoutError, ClientError, OSError):
+            self.anotar("atm", False, "sin respuesta")
+            return {"encontrada": False, "error": "ATM Guayaquil no respondió."}
+
+    # AMT Quito ────────────────────────────────────
+    async def _amt(self, ruta: str, cuerpo: dict, ms: int = 20000) -> dict | None:
+        _, j = await self._json("POST", f"{AMT}/{ruta}", ms, json=cuerpo)
+        return j.get("retorno") if isinstance(j, dict) and j.get("codRetorno") == "0001" else None
+
+    async def amt(self, placa: str) -> dict:
+        try:
+            for v in variantes_placa(placa):
+                datos = await self._amt("vehiculo/getData", {"dato": v, "tipo": "0"}, 12000)
+                veh = (datos or {}).get("vehiculo")
+                if not veh:
+                    continue
+                todas = [{**r, "fecha": fecha_valida(r.get("fechaPresentacion"))} for r in datos.get("revisiones") or []]
+                presentadas = [r for r in todas if r["fecha"] and r.get("codRevision")][:AMT_MAX_DETALLES]
+                detalles: dict = {}
+                for i in range(0, len(presentadas), 6):  # de 6 en 6 para no saturar el servicio de la AMT
+                    grupo = presentadas[i:i + 6]
+                    res = await asyncio.gather(*[self._amt("revision/getCabecera", {"numVehiculo": veh["numVehiculo"], "codRevision": r["codRevision"]}) for r in grupo], return_exceptions=True)
+                    for r, d in zip(grupo, res):
+                        if isinstance(d, dict):
+                            detalles[r["codRevision"]] = leer_detalle_amt(d)
+                revisiones = []
+                for r in todas:
+                    d = detalles.get(r.get("codRevision")) or {}
+                    revisiones.append({"fecha": r["fecha"], "vence": fecha_valida(r.get("fechaVencimiento")), "estado": str(r.get("estadoRevision") or "").strip(),
+                                       "centro": str(r.get("centroRevision") or "").strip() or None, "intento": int(r.get("numRevision") or 0) or None,
+                                       "kilometraje": d.get("kilometraje"), "certificado": d.get("certificado"), "pruebas": d.get("pruebas", 0),
+                                       "defectos": d.get("defectos", []), "mediciones": d.get("mediciones", [])})
+                ultima = next((i for i, r in enumerate(revisiones) if r["fecha"] and r["pruebas"]), -1)
+                for i, r in enumerate(revisiones):
+                    if i != ultima:
+                        r.pop("mediciones", None)
+                self.anotar("amt", True)
+                return {"encontrada": True, "registrada": v, "vehiculo": {
+                    "marca": veh.get("marca") or None, "modelo": veh.get("modelo") or None, "anio": veh.get("anio") or None, "tipo": veh.get("tipo") or None,
+                    "subtipo": veh.get("subTipo") or None, "placaAnterior": veh.get("placaAnt") or None, "chasis": veh.get("chasis") or None, "motor": veh.get("motor") or None},
+                    "revisiones": revisiones}
+            self.anotar("amt", True)
+            return {"encontrada": False}
+        except (asyncio.TimeoutError, ClientError, OSError):
+            self.anotar("amt", False, "sin respuesta (la AMT solo atiende conexiones desde Ecuador)")
+            return {"encontrada": False, "error": "La AMT de Quito no respondió."}
+
+
+def resumir_pagos(pagos: list) -> dict:
+    fechas = sorted(str(p.get("fechaDePago") or "") for p in pagos if p.get("fechaDePago"))
+    traspasos = sorted({str(p.get("fechaDePago") or "")[:10] for p in pagos if re.search("TRANSFER", str(p.get("tipoDeuda") or ""), re.I) and p.get("fechaDePago")})
+    return {"totalPagos": len(pagos), "traspasos": len(traspasos), "ultimoTraspaso": traspasos[-1] if traspasos else None,
+            "primerPago": fechas[0][:10] if fechas else None, "ultimoPago": fechas[-1][:10] if fechas else None}
+
+
+def sin_etiquetas(s: str) -> str:
+    s = re.sub(r"<[^>]*>", " ", s).replace("&nbsp;", " ").replace("&iacute;", "í").replace("&Ntilde;", "Ñ")
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def leer_atm(html: str) -> dict | None:
+    """Lee la página de ATM: datos del vehículo y filas de la tabla de revisiones (no abre reportes: traen datos del dueño)."""
+    texto = sin_etiquetas(html)
+
+    def dato(patron: str) -> str:
+        m = re.search(patron, texto)
+        return m[1].strip() if m else ""
+
+    marca = dato(r"MARCA\s*:\s*(.+?)\s+MODELO\s*:")
+    if not marca:
+        return None
+    revisiones = []
+    partes = re.split(r"<tbody[^>]*>", html, flags=re.I)
+    cuerpo = re.split(r"</tbody>", partes[1], flags=re.I)[0] if len(partes) > 1 else ""
+    for fila in re.split(r"<tr[^>]*>", cuerpo, flags=re.I)[1:]:
+        celdas = [sin_etiquetas(m) for m in re.findall(r"<td[^>]*>([\s\S]*?)</td>", fila, flags=re.I)]
+        if len(celdas) >= 4 and re.search(r"\d{2}-\d{2}-\d{4}", celdas[1]):
+            d, m, a = celdas[1].split("-")[:3]
+            revisiones.append({"observacion": celdas[0], "fecha": f"{a}-{m}-{d}", "estado": celdas[2], "revision": int(celdas[3]) if celdas[3].isdigit() else None})
+    return {"marca": marca, "modelo": dato(r"MODELO\s*:\s*(.+?)\s+AÑO\s*:"), "anio": dato(r"AÑO\s*:\s*(\d{4})"), "revisiones": revisiones}
+
+
+def medicion_amt(d: dict, tipo: str) -> dict:
+    unidad = d.get("unidadMedida")
+    valor = None
+    if unidad and unidad != "***":
+        try:
+            n = float(d.get("valorMedido"))
+            valor = f"{n:,.3f}".rstrip("0").rstrip(".").replace(",", "X").replace(".", ",").replace("X", ".") + f" {unidad}"
+        except (TypeError, ValueError):
+            valor = f"{d.get('valorMedido')} {unidad}"
+    return {"tipo": tipo, "elemento": str(d.get("descripcionMaquina") or "").strip(), "resultado": str(d.get("descCausa") or "").strip(),
+            "defecto": d.get("codigoCausa") != "OK", "valor": valor, "nota": str(d.get("descripcion") or "").strip() or None}
+
+
+def leer_detalle_amt(det: dict) -> dict | None:
+    rev = (det or {}).get("revision")
+    if not rev:
+        return None
+    mediciones = [medicion_amt(d, tipo) for k, tipo in TIPOS_DEFECTO.items() for d in det.get(k) or []]
+    km = re.sub(r"\D", "", str(rev.get("kilometraje") or ""))
+    return {"kilometraje": int(km) if km and int(km) > 0 else None, "certificado": rev.get("numCertificado") or None, "adhesivo": rev.get("numAdhesivo") or None,
+            "emision": fecha_valida(rev.get("fechaEmision")), "pruebas": len(mediciones), "defectos": [m for m in mediciones if m["defecto"]], "mediciones": mediciones}
+
+
+# ───────────────────────────── Almacenamiento ─────────────────────────────
+
+class Almacen:
+    """SQLite (caché de consultas, catálogo, fotos) + archivos de fotos. Un solo archivo de base: fácil de respaldar."""
+
+    def __init__(self, carpeta: Path):
+        carpeta.mkdir(parents=True, exist_ok=True)
+        (carpeta / "fotos").mkdir(exist_ok=True)
+        self.carpeta = carpeta
+        self.db = sqlite3.connect(carpeta / "autopublicador.db", check_same_thread=False)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS cache (clave TEXT PRIMARY KEY, cuerpo TEXT NOT NULL, guardado REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS unidades (placa TEXT PRIMARY KEY, datos TEXT NOT NULL, actualizado TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS fotos (id TEXT PRIMARY KEY, placa TEXT NOT NULL, orden INTEGER NOT NULL, ancho INTEGER, alto INTEGER, bytes INTEGER, creado TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS meta (clave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+        """)
+        self.db.commit()
+
+    # Revisión: sube con cada cambio del catálogo o fotos (los clientes la usan para saber si se perdieron algo)
+    def revision(self) -> int:
+        f = self.db.execute("SELECT valor FROM meta WHERE clave='revision'").fetchone()
+        return int(f[0]) if f else 0
+
+    def subir_revision(self) -> int:
+        r = self.revision() + 1
+        self.db.execute("INSERT OR REPLACE INTO meta VALUES ('revision', ?)", (str(r),))
+        self.db.commit()
+        return r
+
+    def cache_leer(self, clave: str) -> dict | None:
+        f = self.db.execute("SELECT cuerpo, guardado FROM cache WHERE clave=?", (clave,)).fetchone()
+        return json.loads(f[0]) if f and time.time() - f[1] < CACHE_SEGUNDOS else None
+
+    def cache_guardar(self, clave: str, cuerpo: dict):
+        self.db.execute("INSERT OR REPLACE INTO cache VALUES (?, ?, ?)", (clave, json.dumps(cuerpo, ensure_ascii=False), time.time()))
+        self.db.commit()
+
+    def unidades(self) -> list[dict]:
+        return [json.loads(f[0]) for f in self.db.execute("SELECT datos FROM unidades ORDER BY actualizado")]
+
+    def guardar_unidad(self, u: dict):
+        self.db.execute("INSERT OR REPLACE INTO unidades VALUES (?, ?, ?)", (u["placa"], json.dumps(u, ensure_ascii=False), ahora_iso()))
+        self.db.commit()
+
+    def borrar_unidad(self, placa: str):
+        for f in self.fotos(placa):
+            self.borrar_foto(placa, f["id"])
+        self.db.execute("DELETE FROM unidades WHERE placa=?", (placa,))
+        self.db.commit()
+
+    def fotos(self, placa: str) -> list[dict]:
+        filas = self.db.execute("SELECT id, orden, ancho, alto, bytes FROM fotos WHERE placa=? ORDER BY orden, creado", (placa,)).fetchall()
+        return [{"id": i, "placa": placa, "orden": o, "ancho": an, "alto": al, "bytes": b, "url": f"/fotos/{placa}/{i}.jpg"} for i, o, an, al, b in filas]
+
+    def ruta_foto(self, placa: str, ident: str) -> Path:
+        return self.carpeta / "fotos" / placa / f"{ident}.jpg"
+
+    def agregar_foto(self, placa: str, datos: bytes, ancho: int | None, alto: int | None) -> dict:
+        ident = uuid.uuid4().hex
+        ruta = self.ruta_foto(placa, ident)
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_bytes(datos)
+        orden = (self.db.execute("SELECT COALESCE(MAX(orden), -1) FROM fotos WHERE placa=?", (placa,)).fetchone()[0]) + 1
+        self.db.execute("INSERT INTO fotos VALUES (?, ?, ?, ?, ?, ?, ?)", (ident, placa, orden, ancho, alto, len(datos), ahora_iso()))
+        self.db.commit()
+        return next(f for f in self.fotos(placa) if f["id"] == ident)
+
+    def borrar_foto(self, placa: str, ident: str) -> bool:
+        n = self.db.execute("DELETE FROM fotos WHERE id=? AND placa=?", (ident, placa)).rowcount
+        self.db.commit()
+        self.ruta_foto(placa, ident).unlink(missing_ok=True)
+        return n > 0
+
+    def ordenar_fotos(self, placa: str, ids: list[str]):
+        for i, ident in enumerate(ids):
+            self.db.execute("UPDATE fotos SET orden=? WHERE id=? AND placa=?", (i, ident, placa))
+        self.db.commit()
+
+
+def clave_de_acceso(carpeta: Path) -> str:
+    archivo = carpeta / "clave.txt"
+    if archivo.exists():
+        return archivo.read_text(encoding="utf-8").strip()
+    clave = secrets.token_urlsafe(18)
+    archivo.write_text(clave, encoding="utf-8")
+    return clave
+
+
+def medidas_imagen(datos: bytes) -> tuple[str | None, int | None, int | None]:
+    """Tipo y tamaño de la imagen leyendo su cabecera (solo JPEG, PNG y WebP)."""
+    if datos[:3] == b"\xff\xd8\xff":
+        i = 2
+        while i + 9 < len(datos):
+            if datos[i] != 0xFF:
+                i += 1
+                continue
+            marca, largo = datos[i + 1], int.from_bytes(datos[i + 2:i + 4], "big")
+            if marca in (0xC0, 0xC1, 0xC2):
+                return "jpeg", int.from_bytes(datos[i + 7:i + 9], "big"), int.from_bytes(datos[i + 5:i + 7], "big")
+            i += 2 + largo
+        return "jpeg", None, None
+    if datos[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png", int.from_bytes(datos[16:20], "big"), int.from_bytes(datos[20:24], "big")
+    if datos[:4] == b"RIFF" and datos[8:12] == b"WEBP":
+        return "webp", None, None
+    return None, None, None
+
+
+# ───────────────────────────── Aplicación web ─────────────────────────────
+
+CLAVE_APP = web.AppKey("almacen", Almacen)
+CLAVE_FUENTES = web.AppKey("fuentes", Fuentes)
+CLAVE_ACCESO = web.AppKey("clave", str)
+CLAVE_CLIENTES = web.AppKey("clientes", set)
+
+
+def origen_permitido(origen: str | None) -> bool:
+    return bool(origen) and any(r.match(origen) for r in ORIGENES)
+
+
+@web.middleware
+async def cors(request: web.Request, handler):
+    origen = request.headers.get("Origin")
+    if request.method == "OPTIONS":
+        resp = web.Response(status=204)
+    else:
+        try:
+            resp = await handler(request)
+        except web.HTTPRedirection:
+            raise
+        except web.HTTPException as e:
+            resp = web.Response(status=e.status, text=e.text, content_type=e.content_type)
+    if origen_permitido(origen):
+        resp.headers.update({"Access-Control-Allow-Origin": origen, "Access-Control-Allow-Methods": "GET, PUT, POST, DELETE, OPTIONS",
+                             "Access-Control-Allow-Headers": "Content-Type, X-Clave, X-Cliente", "Access-Control-Max-Age": "86400", "Vary": "Origin"})
+        # Una página publicada en internet pidiendo a este equipo (red local): Chrome pide este permiso explícito
+        if request.headers.get("Access-Control-Request-Private-Network") == "true":
+            resp.headers["Access-Control-Allow-Private-Network"] = "true"
+    return resp
+
+
+def json_r(cuerpo: Any, estado: int = 200, **extra) -> web.Response:
+    return web.json_response(cuerpo, status=estado, headers=extra, dumps=lambda o: json.dumps(o, ensure_ascii=False))
+
+
+def con_clave(handler):
+    async def envuelto(request: web.Request):
+        dada = request.headers.get("X-Clave") or request.query.get("clave") or ""
+        if not hmac.compare_digest(dada.encode(), request.app[CLAVE_ACCESO].encode()):
+            return json_r({"error": "Clave de acceso incorrecta. Cópiala del archivo datos/clave.txt del servidor."}, 401)
+        return await handler(request)
+    return envuelto
+
+
+def placa_de(request: web.Request) -> str:
+    placa = normalizar(request.match_info["placa"])
+    if not placa_valida(placa):
+        raise web.HTTPBadRequest(text=json.dumps({"error": "Placa no válida"}), content_type="application/json")
+    return placa
+
+
+async def avisar(app: web.Application, evento: dict, excepto: str | None = None):
+    """Envía el cambio a todos los conectados por WebSocket (tiempo real)."""
+    evento = {**evento, "revision": app[CLAVE_APP].subir_revision(), "origen": excepto}
+    for ws in list(app[CLAVE_CLIENTES]):
+        try:
+            await ws.send_json(evento, dumps=lambda o: json.dumps(o, ensure_ascii=False))
+        except (ConnectionError, RuntimeError):
+            app[CLAVE_CLIENTES].discard(ws)
+
+
+# Rutas de consulta (abiertas, igual que el servidor de Cloudflare) ─────────
+
+async def salud(request: web.Request):
+    f = request.app[CLAVE_FUENTES]
+    return json_r({"ok": True, "servicio": "AutoPublicador · servidor propio", "version": VERSION, "capacidades": ["sri", "atm", "amt", "catalogo", "fotos", "tiempo-real"],
+                   "fuentes": f.estado, "sriDirecto": time.time() >= f.sri_sin_acceso_hasta, "conectados": len(request.app[CLAVE_CLIENTES])})
+
+
+async def consulta(request: web.Request):
+    placa, alm, f = placa_de(request), request.app[CLAVE_APP], request.app[CLAVE_FUENTES]
+    clave = f"consulta/{placa}"
+    if request.query.get("nuevo") != "1" and (c := alm.cache_leer(clave)):
+        return json_r(c, **{"X-Cache": "HIT"})
+    sri, atm = await asyncio.gather(f.sri(placa), f.atm(placa))
+    cuerpo = {"placa": placa, "consultado": ahora_iso(), "sri": sri, "atm": atm}
+    if sri.get("encontrada") or atm.get("encontrada"):
+        alm.cache_guardar(clave, cuerpo)
+    return json_r(cuerpo, **{"X-Cache": "MISS"})
+
+
+async def amt(request: web.Request):
+    placa, alm, f = placa_de(request), request.app[CLAVE_APP], request.app[CLAVE_FUENTES]
+    clave = f"amt/{placa}"
+    if request.query.get("nuevo") != "1" and (c := alm.cache_leer(clave)):
+        return json_r(c, **{"X-Cache": "HIT"})
+    cuerpo = {"placa": placa, "consultado": ahora_iso(), "amt": await f.amt(placa)}
+    if cuerpo["amt"].get("encontrada"):
+        alm.cache_guardar(clave, cuerpo)
+    return json_r(cuerpo, **{"X-Cache": "MISS"})
+
+
+async def placa_sri(request: web.Request):
+    """Formato de /placa del servidor de Cloudflare (lo usa la app principal)."""
+    placa = placa_de(request)
+    sri = await request.app[CLAVE_FUENTES].sri(placa)
+    if not sri.get("encontrada"):
+        return json_r({"error": sri.get("error") or f"El SRI no tiene registrada la placa {placa}."}, 404 if "no tiene" in (sri.get("error") or "no tiene") else 502)
+    return json_r({"placa": placa, **{k: v for k, v in sri.items() if k not in ("encontrada", "via")}, "consultado": ahora_iso()})
+
+
+# Catálogo y fotos (con clave) ─────────────────────────────────────────────
+
+CAMPOS_UNIDAD = {"placa", "precio", "agregado", "consulta", "amt", "error", "version", "kilometraje", "color", "transmision", "combustible", "destacados",
+                 "deudas", "negociable", "estado", "actualizado"}
+
+
+@con_clave
+async def catalogo(request: web.Request):
+    alm = request.app[CLAVE_APP]
+    return json_r({"unidades": alm.unidades(), "fotos": {u["placa"]: alm.fotos(u["placa"]) for u in alm.unidades()}, "revision": alm.revision()})
+
+
+@con_clave
+async def guardar_unidad(request: web.Request):
+    placa = placa_de(request)
+    u = await request.json()
+    if not isinstance(u, dict) or normalizar(str(u.get("placa"))) != placa or not isinstance(u.get("precio"), (int, float)):
+        return json_r({"error": "Datos del vehículo no válidos"}, 400)
+    u = {k: v for k, v in u.items() if k in CAMPOS_UNIDAD}
+    u["actualizado"] = ahora_iso()
+    request.app[CLAVE_APP].guardar_unidad(u)
+    await avisar(request.app, {"tipo": "unidad", "unidad": u}, request.headers.get("X-Cliente"))
+    return json_r(u)
+
+
+@con_clave
+async def borrar_unidad(request: web.Request):
+    placa = placa_de(request)
+    request.app[CLAVE_APP].borrar_unidad(placa)
+    await avisar(request.app, {"tipo": "borrada", "placa": placa}, request.headers.get("X-Cliente"))
+    return json_r({"ok": True})
+
+
+@con_clave
+async def listar_fotos(request: web.Request):
+    return json_r(request.app[CLAVE_APP].fotos(placa_de(request)))
+
+
+@con_clave
+async def subir_foto(request: web.Request):
+    placa, alm = placa_de(request), request.app[CLAVE_APP]
+    if len(alm.fotos(placa)) >= MAX_FOTOS:
+        return json_r({"error": f"Máximo {MAX_FOTOS} fotos por vehículo."}, 400)
+    datos = await request.read()
+    tipo, ancho, alto = medidas_imagen(datos)
+    if not tipo or len(datos) > MAX_FOTO_BYTES:
+        return json_r({"error": "La foto debe ser JPEG, PNG o WebP de hasta 6 MB."}, 400)
+    foto = alm.agregar_foto(placa, datos, ancho, alto)
+    await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)}, request.headers.get("X-Cliente"))
+    return json_r(foto, 201)
+
+
+async def ver_foto(request: web.Request):
+    """Pública con su identificador (aleatorio e imposible de adivinar): así funciona en <img> y en el PDF."""
+    placa, ident = placa_de(request), request.match_info["id"]
+    ruta = request.app[CLAVE_APP].ruta_foto(placa, ident)
+    if not re.fullmatch(r"[0-9a-f]{32}", ident) or not ruta.exists():
+        return json_r({"error": "Foto no encontrada"}, 404)
+    datos = ruta.read_bytes()
+    tipo = medidas_imagen(datos)[0] or "jpeg"
+    return web.Response(body=datos, content_type=f"image/{tipo}", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@con_clave
+async def borrar_foto(request: web.Request):
+    placa, alm = placa_de(request), request.app[CLAVE_APP]
+    if not alm.borrar_foto(placa, request.match_info["id"]):
+        return json_r({"error": "Foto no encontrada"}, 404)
+    await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)}, request.headers.get("X-Cliente"))
+    return json_r({"ok": True})
+
+
+@con_clave
+async def ordenar_fotos(request: web.Request):
+    placa, alm = placa_de(request), request.app[CLAVE_APP]
+    ids = (await request.json()).get("ids") or []
+    alm.ordenar_fotos(placa, [str(i) for i in ids])
+    await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)}, request.headers.get("X-Cliente"))
+    return json_r(alm.fotos(placa))
+
+
+@con_clave
+async def tiempo_real(request: web.Request):
+    ws = web.WebSocketResponse(heartbeat=25)
+    await ws.prepare(request)
+    clientes = request.app[CLAVE_CLIENTES]
+    clientes.add(ws)
+    await ws.send_json({"tipo": "hola", "revision": request.app[CLAVE_APP].revision(), "conectados": len(clientes)})
+    try:
+        async for msg in ws:
+            if msg.type == WSMsgType.TEXT and msg.data == "ping":
+                await ws.send_str("pong")
+    finally:
+        clientes.discard(ws)
+    return ws
+
+
+# ───────────────────────────── Arranque ─────────────────────────────
+
+def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None) -> web.Application:
+    app = web.Application(middlewares=[cors], client_max_size=MAX_FOTO_BYTES + 1024)
+    app[CLAVE_APP] = Almacen(carpeta)
+    app[CLAVE_ACCESO] = clave_de_acceso(carpeta)
+    app[CLAVE_CLIENTES] = set()
+
+    async def al_iniciar(a: web.Application):
+        a[CLAVE_FUENTES] = Fuentes(sesion or ClientSession())
+
+    async def al_cerrar(a: web.Application):
+        for ws in list(a[CLAVE_CLIENTES]):
+            await ws.close()
+        if not sesion:
+            await a[CLAVE_FUENTES].s.close()
+        a[CLAVE_APP].db.close()
+
+    app.on_startup.append(al_iniciar)
+    app.on_cleanup.append(al_cerrar)
+    r = app.router
+    r.add_get("/salud", salud)
+    r.add_get("/consulta/{placa}", consulta)
+    r.add_get("/amt/{placa}", amt)
+    r.add_get("/placa/{placa}", placa_sri)
+    r.add_get("/catalogo", catalogo)
+    r.add_put("/catalogo/{placa}", guardar_unidad)
+    r.add_delete("/catalogo/{placa}", borrar_unidad)
+    r.add_get("/fotos/{placa}", listar_fotos)
+    r.add_post("/fotos/{placa}", subir_foto)
+    r.add_put("/fotos/{placa}/orden", ordenar_fotos)
+    r.add_get("/fotos/{placa}/{id}.jpg", ver_foto)
+    r.add_delete("/fotos/{placa}/{id}", borrar_foto)
+    r.add_get("/ws", tiempo_real)
+    # La app compilada (npm run build) también se sirve aquí: en la misma red Wi-Fi el teléfono la abre sin internet
+    dist = RAIZ.parent / "dist"
+    if dist.exists():
+        async def ir_a_app(_):
+            raise web.HTTPFound("/AutoPublicador/")
+
+        def pagina(archivo: Path):
+            async def servir(_):
+                return web.FileResponse(archivo)
+            return servir
+
+        r.add_get("/", ir_a_app)
+        r.add_get("/AutoPublicador", ir_a_app)
+        r.add_get("/AutoPublicador/", pagina(dist / "index.html"))
+        for nombre in ("placas", "catalogo"):
+            r.add_get(f"/AutoPublicador/{nombre}/", pagina(dist / nombre / "index.html"))
+        r.add_static("/AutoPublicador/", dist)
+    return app
+
+
+def ip_local() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+if __name__ == "__main__":
+    import sys
+    for flujo in (sys.stdout, sys.stderr):  # la consola de Windows no es UTF-8 por defecto
+        if hasattr(flujo, "reconfigure"):
+            flujo.reconfigure(encoding="utf-8", errors="replace")
+    app = crear_app()
+    print(f"""
+  AutoPublicador · servidor propio {VERSION}
+  ─────────────────────────────────────────────
+  En este PC:       http://localhost:{PUERTO}
+  En la red Wi-Fi:  http://{ip_local()}:{PUERTO}/AutoPublicador/
+  Clave de acceso:  {app[CLAVE_ACCESO]}
+  Datos y fotos:    {DATOS}
+  En la app: Catálogo → «Servidor propio» → pega la dirección y la clave.
+""")
+    web.run_app(app, host="0.0.0.0", port=PUERTO, print=None)

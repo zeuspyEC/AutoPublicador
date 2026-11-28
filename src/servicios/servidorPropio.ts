@@ -1,0 +1,46 @@
+// Servidor propio (carpeta /servidor-local, Python): consultas oficiales con la AMT de Quito, catálogo y fotos guardados
+// fuera del teléfono y cambios en tiempo real. Si no está configurado, todo funciona igual con el servidor de Cloudflare
+// (consultas) y con este navegador (catálogo y fotos). Para migrar solo se cambia aquí la dirección.
+import { SERVIDOR_PLACAS } from './placa'
+
+export interface ConfigServidor { url: string; clave: string }
+const CLAVE = 'ap.servidor'
+
+export function configServidor(): ConfigServidor | null {
+  try {
+    const c = JSON.parse(localStorage.getItem(CLAVE) ?? 'null') as ConfigServidor | null
+    return c?.url ? { url: c.url.replace(/\/+$/, ''), clave: c.clave ?? '' } : null
+  } catch { return null }
+}
+
+export function guardarServidor(c: ConfigServidor | null) {
+  try {
+    if (c?.url) localStorage.setItem(CLAVE, JSON.stringify({ url: c.url.trim().replace(/\/+$/, ''), clave: c.clave.trim() }))
+    else localStorage.removeItem(CLAVE)
+  } catch { /* sin almacenamiento */ }
+}
+
+/** Dónde se consultan las placas: el servidor propio si hay, si no el de Cloudflare (`ap.placas.servidor`: pruebas). */
+export function servidorConsultas(): string {
+  try { return configServidor()?.url || localStorage.getItem('ap.placas.servidor') || SERVIDOR_PLACAS } catch { return SERVIDOR_PLACAS }
+}
+
+export interface Salud { ok: boolean; version?: string; capacidades?: string[]; fuentes?: Record<string, { ok: boolean; detalle: string }>; sriDirecto?: boolean; conectados?: number }
+
+/** Comprueba la dirección y la clave: devuelve el estado del servidor o un mensaje claro de qué falló. */
+export async function probarServidor(c: ConfigServidor): Promise<{ salud?: Salud; error?: string }> {
+  const url = c.url.trim().replace(/\/+$/, '')
+  if (!/^https?:\/\//.test(url)) return { error: 'La dirección debe empezar con http:// o https://' }
+  if (location.protocol === 'https:' && url.startsWith('http://') && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(url))
+    return { error: 'Esta página es segura (https) y el navegador no deja usar un servidor http de la red local. Usa la dirección https del servidor, o abre la app desde el propio servidor (http://…/AutoPublicador/).' }
+  try {
+    const s = await fetch(`${url}/salud`, { signal: AbortSignal.timeout(8000) })
+    const salud = (await s.json()) as Salud
+    if (!salud.ok) return { error: 'El servidor respondió con un error.' }
+    const cat = await fetch(`${url}/catalogo`, { headers: { 'X-Clave': c.clave.trim() }, signal: AbortSignal.timeout(8000) })
+    if (cat.status === 401) return { salud, error: 'La clave no es correcta: cópiala del archivo datos/clave.txt del servidor.' }
+    return { salud }
+  } catch {
+    return { error: 'No se pudo conectar. Revisa que el servidor esté encendido y la dirección.' }
+  }
+}

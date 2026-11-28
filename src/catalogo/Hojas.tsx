@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react'
 import { dinero, nivelDeVerificacion } from '../placas/informe'
 import { SRI_PAGINA } from '../servicios/placa'
-import { cuentasDe, fichaDe, FILAS_PORTADA, precio, razonesDe, type Unidad } from './inventario'
+import { cuentasDe, fichaDe, FILAS_PORTADA, fuentesDe, listaFuentes, precio, razonesDe, type Unidad } from './inventario'
 import { LOGO, type Contacto } from './marca'
 
 export interface Comun { contacto: Contacto; fecha: string; ventajas: string[] }
@@ -41,6 +41,7 @@ function Chapa({ placa, grande }: { placa: string; grande?: boolean }) {
 export function Portada({ unidades, indice, para, comun, total }: { unidades: Unidad[]; indice: number[]; para: string; comun: Comun; total: number }) {
   const precios = unidades.map((u) => u.precio)
   const { contacto } = comun
+  const fuentes = [...new Set(unidades.flatMap(fuentesDe))].sort((a, b) => ['SRI', 'ATM', 'AMT'].indexOf(a) - ['SRI', 'ATM', 'AMT'].indexOf(b))
   return (
     <Hoja clase="h-portada" n={1} total={total} contacto={contacto} fecha={comun.fecha} sinPie>
       <div className="h-portada-cabeza">
@@ -53,7 +54,7 @@ export function Portada({ unidades, indice, para, comun, total }: { unidades: Un
         <div><strong>{unidades.length}</strong><span>{unidades.length === 1 ? 'vehículo' : 'vehículos'}</span></div>
         <div><strong>{precio(Math.min(...precios))}</strong><span>desde</span></div>
         <div><strong>{precio(Math.max(...precios))}</strong><span>hasta</span></div>
-        <div className="h-cifra-sello">{Icono.escudo}<span>Datos verificados<br />en el SRI y la ATM</span></div>
+        <div className="h-cifra-sello">{Icono.escudo}<span>{fuentes.length ? <>Datos verificados<br />en {listaFuentes(fuentes, true)}</> : <>Datos del<br />vendedor</>}</span></div>
       </div>
       <TablaIndice unidades={unidades} indice={indice} />
       {unidades.length > FILAS_PORTADA && <p className="h-sigue">Continúa en la hoja siguiente →</p>}
@@ -115,23 +116,25 @@ function Cabecera({ contacto, titulo, subtitulo, placa }: { contacto: Contacto; 
   )
 }
 
-export function HojaVehiculo({ u, foto, numero, n, total, comun }: { u: Unidad; foto?: string; numero: number; n: number; total: number; comun: Comun }) {
+export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }: { u: Unidad; foto?: string; numero: number; n: number; total: number; comun: Comun; masFotos?: number }) {
   const f = fichaDe(u)
   const c = cuentasDe(u)
   const razones = razonesDe(u, c).slice(0, 6)
   const datos = f.datos.filter(([k]) => k !== 'Marca' && k !== 'Placa')
   const consultado = u.consulta ? new Date(u.consulta.consultado).toLocaleDateString('es-EC') : ''
-  const verificada = !!u.consulta && nivelDeVerificacion(u.consulta) === 'verificada'
+  const verificada = !!u.consulta && nivelDeVerificacion({ ...u.consulta, amt: u.amt }) === 'verificada'
+  const fuentes = fuentesDe(u)
   return (
     <Hoja clase="h-ficha" n={n} total={total} contacto={comun.contacto} fecha={comun.fecha}>
       <Cabecera contacto={comun.contacto} titulo="Ficha del vehículo" subtitulo={`Vehículo ${String(numero).padStart(2, '0')} del catálogo`} placa={u.placa} />
       <div className="h-cuerpo">
         <div className="h-heroe">
           <div className={`h-foto${foto ? '' : ' sin-foto'}`}>
-            {foto ? <img src={foto} alt={`${f.marca} ${f.modelo}`} /> : (
+            {foto ? <img src={foto} crossOrigin="anonymous" alt={`${f.marca} ${f.modelo}`} /> : (
               <div className="h-foto-vacia"><span>{f.marca}</span><strong>{f.anio}</strong><em>Pide fotos y video por WhatsApp</em></div>
             )}
             {u.estado === 'reservado' && <span className="h-reservado">Reservado</span>}
+            {masFotos > 0 && <span className="h-mas-fotos">+{masFotos} {masFotos === 1 ? 'foto' : 'fotos'} en la hoja siguiente</span>}
           </div>
           <div className="h-heroe-datos">
             <p className="h-marca">{f.marca}</p>
@@ -142,7 +145,7 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun }: { u: Unidad; 
               {datos.find(([k]) => k === 'Cilindraje') && <span>{datos.find(([k]) => k === 'Cilindraje')?.[1]}</span>}
               {datos.find(([k]) => k === 'Kilometraje') && <span>{datos.find(([k]) => k === 'Kilometraje')?.[1]}</span>}
             </div>
-            {verificada && <p className="h-verificado">{Icono.escudo}Verificado en el SRI y la ATM</p>}
+            {verificada && <p className="h-verificado">{Icono.escudo}Verificado en {listaFuentes(fuentes, true)}</p>}
             <div className="h-precio">
               <small>Precio {u.negociable ? '· negociable' : '· fijo'}</small>
               <strong>{precio(u.precio)}</strong>
@@ -195,6 +198,26 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun }: { u: Unidad; 
         )}
 
         {comun.ventajas.length > 0 && <ul className="h-ventajas fila">{comun.ventajas.slice(0, 4).map((v) => <li key={v}>{Icono.check}{v}</li>)}</ul>}
+      </div>
+    </Hoja>
+  )
+}
+
+/** Hoja de fotos del vehículo (detrás de su ficha): la distribución se adapta a cuántas fotos hay. */
+export function HojaGaleria({ u, fotos, numero, n, total, comun }: { u: Unidad; fotos: { id: string; url: string }[]; numero: number; n: number; total: number; comun: Comun }) {
+  const f = fichaDe(u)
+  const lista = fotos.slice(0, 12)
+  return (
+    <Hoja clase="h-ficha h-galeria" n={n} total={total} contacto={comun.contacto} fecha={comun.fecha}>
+      <Cabecera contacto={comun.contacto} titulo="Fotos del vehículo" subtitulo={`${[f.marca, f.modelo, f.anio].filter(Boolean).join(' ')} · vehículo ${String(numero).padStart(2, '0')}`} placa={u.placa} />
+      <div className="h-cuerpo">
+        <div className={`h-fotos g${lista.length}`}>
+          {lista.map((x, i) => <figure key={x.id}><img src={x.url} crossOrigin="anonymous" alt={`Foto ${i + 2} de ${f.marca} ${f.modelo}`} /></figure>)}
+        </div>
+        <div className="h-galeria-pie">
+          <div><small>{f.marca} {f.modelo} {f.anio}</small><strong>{precio(u.precio)}</strong></div>
+          <p>¿Te gusta? <b>Ven a verlo en persona</b> o pide más fotos y un video por WhatsApp.</p>
+        </div>
       </div>
     </Hoja>
   )

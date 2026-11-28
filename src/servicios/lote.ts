@@ -6,7 +6,8 @@ import { descripciones, publicacionVigente, titulos } from '../dominio/plantilla
 import { VEHICULO_VACIO, type Ajustes, type Origenes, type Perfil, type Vehiculo } from '../dominio/tipos'
 import type { PlacaConsultada, Publicacion } from './almacen'
 import { investigarGoogle, investigarWikipedia, type Investigacion } from './investigador'
-import { consultarSri, interpretarSri, normalizarPlaca, placaValida, resumenDePlaca, SERVIDOR_PLACAS } from './placa'
+import { consultarSri, interpretarSri, normalizarPlaca, placaValida, resumenDePlaca } from './placa'
+import { servidorConsultas } from './servidorPropio'
 
 type Pedir = (url: string, init?: RequestInit) => Promise<Response>
 
@@ -31,7 +32,7 @@ export function placasDeTexto(texto: string): { validas: string[]; invalidas: st
 
 export async function publicacionDePlaca(placa: string, perfil: Perfil, ajustes: Ajustes, pedir: Pedir = fetch): Promise<ResultadoLote> {
   try {
-    const c = await consultarSri(placa, pedir, 15000, ajustes.servidorPlacas || SERVIDOR_PLACAS)
+    const c = await consultarSri(placa, pedir, 15000, ajustes.servidorPlacas || servidorConsultas())
     const sri = interpretarSri(placa, c.base, c.rubros, c.pagos, c.registrada || placa,
       { componentes: c.componentes, detallesPago: c.detallesPago, resumenPagos: c.resumenPagos, impuestoAmbiental: c.impuestoAmbiental })
     let f = fusionar(VEHICULO_VACIO, {}, sri, 'sri')
