@@ -15,6 +15,8 @@ import {
 } from './inventario'
 import { camposCambiados, precioAnteriorTras } from '../dominio/sincronia'
 import { unidadAlHistorial } from '../servicios/sincronizar'
+import { CAMPOS_PENDIENTE, completarUnidad, pendientes } from '../dominio/pendientes'
+import { Pendientes } from '../componentes/Pendientes'
 import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
 import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion } from './marca'
 import { entregarPdf, generarPdf, HOJA, puedeEntregar } from './pdf'
@@ -131,7 +133,7 @@ export function Catalogo() {
       {aviso && <p className="aviso" role="status">{aviso} <button type="button" className="enlace" onClick={() => setAviso('')}>Cerrar</button></p>}
 
       {!cargado ? <p className="ayuda cargando-catalogo">Cargando el catálogo…</p> : lista.length > 0 && (
-        <Inventario total={lista.length} visibles={visibles} fotos={fotos} repo={repo} seleccion={seleccion} setSeleccion={setSeleccion} filtro={filtro}
+        <Inventario total={lista.length} todas={completas} visibles={visibles} fotos={fotos} repo={repo} seleccion={seleccion} setSeleccion={setSeleccion} filtro={filtro}
           setFiltro={setFiltro} orden={orden} setOrden={setOrden} cambiar={cambiar} quitar={quitar} setFotos={setFotos} setAviso={setAviso} />
       )}
 
@@ -286,8 +288,8 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
   )
 }
 
-function Inventario({ total, visibles, fotos, repo, seleccion, setSeleccion, filtro, setFiltro, orden, setOrden, cambiar, quitar, setFotos, setAviso }: {
-  total: number; visibles: Unidad[]; fotos: Record<string, Foto[]>; repo: Repositorio; seleccion: string[]; setSeleccion: (f: (s: string[]) => string[]) => void
+function Inventario({ total, todas, visibles, fotos, repo, seleccion, setSeleccion, filtro, setFiltro, orden, setOrden, cambiar, quitar, setFotos, setAviso }: {
+  total: number; todas: Unidad[]; visibles: Unidad[]; fotos: Record<string, Foto[]>; repo: Repositorio; seleccion: string[]; setSeleccion: (f: (s: string[]) => string[]) => void
   filtro: Filtro; setFiltro: (f: Filtro) => void; orden: Orden; setOrden: (o: Orden) => void; cambiar: (placa: string, c: Partial<Unidad>, inmediato?: boolean) => void
   quitar: (placa: string) => void; setFotos: (f: (x: Record<string, Foto[]>) => Record<string, Foto[]>) => void; setAviso: (s: string) => void
 }) {
@@ -295,12 +297,31 @@ function Inventario({ total, visibles, fotos, repo, seleccion, setSeleccion, fil
   const f = (c: Partial<Filtro>) => setFiltro({ ...filtro, ...c })
   const marcados = visibles.filter((u) => seleccion.includes(u.placa)).length
   const filtrando = JSON.stringify(filtro) !== JSON.stringify(FILTRO_VACIO)
+  // Avisos: qué le falta a cada vehículo (se completa aquí mismo y llega a AutoPublicador al instante)
+  const avisos = useMemo(() => pendientes([], todas.filter((u) => u.consulta || u.error), Object.fromEntries(Object.entries(fotos).map(([k, v]) => [k, v.length]))), [todas, fotos])
+  const nImportantes = avisos.filter((p) => p.importantes > 0).length
+  const irA = (placa: string) => {
+    if (!visibles.some((u) => u.placa === placa)) setFiltro(FILTRO_VACIO)
+    setAbierta(placa)
+    setTimeout(() => [...document.querySelectorAll('.item-inventario')].find((x) => x.textContent?.includes(placa))?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
+  }
   return (
     <section className="tarjeta" aria-labelledby="t-inventario">
       <div className="titulo-seccion">
         <h2 id="t-inventario">Tus vehículos <small>({total})</small></h2>
         {filtrando && <button type="button" className="enlace" onClick={() => setFiltro(FILTRO_VACIO)}>Quitar filtros</button>}
       </div>
+      {avisos.length > 0 && (
+        <details className={`avisos-catalogo${nImportantes ? ' importante' : ''}`} open={nImportantes > 0}>
+          <summary>🔔 {nImportantes ? `${nImportantes} ${nImportantes === 1 ? 'vehículo' : 'vehículos'} con datos importantes por completar` : `${avisos.length} con detalles por completar`}</summary>
+          <Pendientes lista={avisos} titulo="Complétalos aquí mismo" textoAbrir={() => 'Abrir ficha'} abrir={(p) => irA(p.placa)}
+            completar={(p, campo, valor) => {
+              const u = todas.find((x) => x.placa === p.placa)
+              const c = u && completarUnidad(u, campo, valor)
+              if (c) { cambiar(p.placa, c, true); setAviso(`✓ ${CAMPOS_PENDIENTE[campo].nombre} de ${p.nombre} guardado (también en AutoPublicador).`) }
+            }} />
+        </details>
+      )}
       <div className="filtros">
         <label className="campo buscar"><span>Buscar marca o modelo</span><input className="entrada" type="search" value={filtro.texto} onChange={(e) => f({ texto: e.target.value })} placeholder="Chevrolet, Corsa…" /></label>
         <label className="campo"><span>Precio desde</span><input className="entrada" inputMode="numeric" value={filtro.desde} onChange={(e) => f({ desde: e.target.value })} placeholder="$" /></label>
@@ -394,9 +415,10 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
     <label className={`campo${faltan.includes(etiqueta.toLowerCase()) ? ' faltante' : ''}`}><span>{etiqueta}</span><input className="entrada" value={u[campo]} placeholder={ayuda} inputMode={campo === 'kilometraje' ? 'numeric' : undefined}
       onChange={(e) => cambiar({ [campo]: campo === 'kilometraje' ? e.target.value.replace(/\D/g, '') : e.target.value })} /></label>
   )
-  const corregir = (campo: CampoManual, valor: string) => {
+  /** null = volver al dato oficial. Igual al oficial = no es corrección. Vacío se guarda vacío (se puede borrar para reescribir). */
+  const corregir = (campo: CampoManual, valor: string | null) => {
     const manual = { ...u.manual }
-    if (valor.trim()) manual[campo] = valor; else delete manual[campo]
+    if (valor === null || (valor.trim() && valor.trim() === oficiales[campo])) delete manual[campo]; else manual[campo] = valor
     cambiar({ manual })
   }
   return (
@@ -439,22 +461,28 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
       </div>
       {(u.precioAnterior ?? 0) > u.precio && <p className="aviso ok">🔻 Bajó de precio: antes {precio(u.precioAnterior!)}, ahora {precio(u.precio)}. Sale así en el PDF, en WhatsApp y en las publicaciones de esta placa.</p>}
       <fieldset className="campo ficha-unidad">
-        <legend>Ficha técnica: completa o corrige lo que las fuentes no trajeron bien</legend>
+        <legend>Ficha técnica: revisa, completa o corrige</legend>
         <div className="campos-unidad">
           {CAMPOS_MANUALES.map((x) => {
             const valor = valorFicha(u, x.campo, oficiales)
+            const tocado = !!u.manual && x.campo in u.manual
             const corregido = !!u.manual?.[x.campo]?.trim()
             return (
               <label key={x.campo} className={`campo${!valor ? ' faltante' : ''}`}>
-                <span>{x.nombre} {corregido ? <em className="origen manual">tuyo</em> : oficiales[x.campo] ? <em className="origen sri">oficial</em> : <em className="origen falta">falta</em>}</span>
-                <input className="entrada" value={u.manual?.[x.campo] ?? ''} inputMode={x.numerico ? 'numeric' : undefined} aria-label={`Corregir ${x.nombre.toLowerCase()}`}
-                  placeholder={oficiales[x.campo] || x.ayuda} onChange={(e) => corregir(x.campo, x.numerico ? e.target.value.replace(/\D/g, '') : e.target.value)} />
+                <span>
+                  {x.nombre} {corregido ? <em className="origen manual">tuyo</em> : oficiales[x.campo] ? <em className="origen sri">oficial</em> : <em className="origen falta">falta</em>}
+                  {tocado && oficiales[x.campo] && <button type="button" className="enlace restaurar" onClick={(e) => { e.preventDefault(); corregir(x.campo, null) }}>↺ oficial</button>}
+                </span>
+                {/* Se ve el dato que ya hay (oficial o tuyo) y se corrige ahí mismo */}
+                <input className="entrada" value={tocado ? u.manual![x.campo] ?? '' : oficiales[x.campo]} inputMode={x.numerico ? 'numeric' : undefined} aria-label={`Corregir ${x.nombre.toLowerCase()}`}
+                  placeholder={x.ayuda} onChange={(e) => corregir(x.campo, x.numerico ? e.target.value.replace(/\D/g, '') : e.target.value)}
+                  onBlur={() => { if (tocado && !u.manual![x.campo]?.trim()) corregir(x.campo, null) }} />
                 {corregido && x.campo === 'cilindraje' && <small className="ayuda">En el PDF: {valor || '—'}</small>}
               </label>
             )
           })}
         </div>
-        <p className="ayuda">Lo que escribas aquí manda sobre las fuentes oficiales; bórralo para volver al dato oficial.</p>
+        <p className="ayuda">Cada cambio se guarda al instante y llega a AutoPublicador y a las publicaciones de esta placa. «↺ oficial» vuelve al dato de las fuentes.</p>
       </fieldset>
       <fieldset className="campo opciones-unidad">
         <legend>Valores pendientes en el SRI</legend>

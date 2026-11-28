@@ -1,21 +1,42 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { copiar } from '../servicios/almacen'
 
-/** Botón «Copiar» que confirma con «¡Copiado!» durante un momento. */
-export function Copiar({ texto, etiqueta = 'Copiar', principal = false }: { texto: string; etiqueta?: string; principal?: boolean }) {
+interface Props {
+  texto?: string
+  etiqueta?: string
+  principal?: boolean
+  etiquetaOk?: string // lo que dice al terminar («Copiado», «Enlace listo»…)
+  accion?: () => Promise<boolean> // en vez de copiar «texto» (p. ej., compartir)
+  className?: string
+}
+
+/**
+ * Botón «Copiar» que confirma SIN cambiar de forma ni de tamaño: el color se rellena de izquierda a derecha y el texto
+ * se desliza a «✓ Copiado» en el mismo espacio (las leyendas ocupan la misma celda, así el ancho nunca salta).
+ */
+export function Copiar({ texto = '', etiqueta = 'Copiar', principal = false, etiquetaOk = 'Copiado', accion, className = '' }: Props) {
   const [estado, setEstado] = useState<'' | 'ok' | 'error'>('')
+  const reloj = useRef(0)
+  useEffect(() => () => clearTimeout(reloj.current), [])
   return (
     <button
       type="button"
-      className={`boton ${principal ? 'principal' : 'secundario'} ${estado === 'ok' ? 'copiado' : ''}`}
+      className={`boton copiar ${principal ? 'principal' : 'secundario'} ${estado} ${className}`}
       onClick={async () => {
-        const ok = await copiar(texto)
+        const ok = accion ? await accion() : await copiar(texto)
         if (ok) try { navigator.vibrate?.(30) } catch { /* sin vibración */ }
         setEstado(ok ? 'ok' : 'error')
-        setTimeout(() => setEstado(''), 1600)
+        clearTimeout(reloj.current)
+        reloj.current = window.setTimeout(() => setEstado(''), 1600)
       }}
     >
-      <span aria-live="polite">{estado === 'ok' ? '¡Copiado! ✓' : estado === 'error' ? 'No se pudo copiar' : etiqueta}</span>
+      <span className="copiar-capas" aria-hidden="true">
+        <span className="copiar-normal">{etiqueta}</span>
+        <span className="copiar-ok">✓ {etiquetaOk}</span>
+        {estado === 'error' && <span className="copiar-error">No se pudo</span>}
+      </span>
+      <span className="solo-lectores">{etiqueta}</span>
+      <span className="solo-lectores" aria-live="polite">{estado === 'ok' ? etiquetaOk : estado === 'error' ? 'No se pudo copiar' : ''}</span>
     </button>
   )
 }

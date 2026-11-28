@@ -86,7 +86,8 @@ const FOTOS = (n) => Array.from({ length: n }, (_, i) => path.resolve(__dirname,
     for (let i = 0; i < 20 && !fs.readdirSync(carpeta).some((f) => f.endsWith('.pdf')); i++) await new Promise((r) => setTimeout(r, 250))
     const archivo = fs.readdirSync(carpeta).find((f) => f.endsWith('.pdf'))
     const txt = archivo ? fs.readFileSync(path.join(carpeta, archivo)).toString('latin1') : ''
-    exigir((txt.match(/\/Type \/Page\b/g) ?? []).length === 8, 'PDF desde el celular (sin menú de compartir → se descarga): 8 hojas')
+    const nHojas = (txt.match(/\/Type \/Page\b/g) ?? []).length
+    exigir(nHojas === 8, `PDF desde el celular (sin menú de compartir → se descarga): 8 hojas (archivo: ${archivo ?? 'ninguno'}, hojas: ${nHojas}, mensaje: ${await p.evaluate(() => (document.body.innerText.match(/.*(PDF|No se pudo).*/g) ?? []).slice(-4).join(' | '))})`)
     await p.setViewport({ width: 1000, height: 900, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
     for (const [i, h] of (await p.$$('.hoja')).entries()) await h.screenshot({ path: path.join(SALIDA, `casos-hoja-${i + 1}.png`) })
     fs.rmSync(carpeta, { recursive: true, force: true })

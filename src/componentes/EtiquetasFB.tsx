@@ -17,7 +17,7 @@ export function EtiquetasFB({ lista }: { lista: string[] }) {
       <div className="chips">
         {lista.map((e, i) => (
           <button key={e} type="button" className={`chip ${i < RECOMENDADAS ? 'activo' : ''} ${copiada === e ? 'copiado' : ''}`} onClick={() => tocar(e)}>
-            {copiada === e ? '¡Copiada! ✓' : e}
+            {e}{copiada === e && <span className="solo-lectores" aria-live="polite"> copiada</span>}
           </button>
         ))}
       </div>

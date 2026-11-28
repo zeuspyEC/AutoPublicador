@@ -24,14 +24,17 @@ import { Resultados } from './componentes/Resultados'
 import { aplicarApariencia, seguirAlSistema } from './servicios/tema'
 import { crearRepositorio } from './catalogo/repositorio'
 import { camposCambiados, cambiosParaUnidad, cambiosParaVehiculo, filtrarCambios, precioAnteriorTras } from './dominio/sincronia'
-import { precioPublicado, unidadAlHistorial, unidadesCatalogo } from './servicios/sincronizar'
+import { completarPublicacion, precioPublicado, unidadAlHistorial, unidadesCatalogo } from './servicios/sincronizar'
+import type { Unidad } from './catalogo/inventario'
+import { CAMPOS_PENDIENTE, completarUnidad, completarVehiculo, listaCampos, pendientes, urgentes, type CampoPendiente, type Pendiente } from './dominio/pendientes'
+import { Pendientes } from './componentes/Pendientes'
 
 type Vista = 'crear' | 'historial' | 'ajustes' | 'respuestas'
 const VISTAS: Vista[] = ['crear', 'historial', 'ajustes', 'respuestas']
 /** La pestaña abierta se recuerda al recargar (o al volver a la app). */
 const vistaGuardada = (): Vista => { try { const x = localStorage.getItem('ap.vista') as Vista; return VISTAS.includes(x) ? x : 'crear' } catch { return 'crear' } }
 
-interface AvisoFlotante { texto: string; deshacer?: () => void }
+interface AvisoFlotante { texto: string; deshacer?: () => void; ver?: () => void }
 
 const IMPORTANTES: (keyof Vehiculo)[] = ['marca', 'modelo', 'anio', 'motor', 'transmision', 'precio']
 const NOMBRE_CAMPO: Partial<Record<keyof Vehiculo, string>> = { marca: 'marca', modelo: 'modelo', version: 'versión', puertas: 'puertas', anio: 'año', motor: 'motor', transmision: 'transmisión', precio: 'precio', color: 'color', procedencia: 'procedencia', matricula: 'matrícula', carroceria: 'carrocería' }
@@ -111,25 +114,64 @@ export default function App() {
   const placaActual = useRef(placaConsultada)
   placaActual.current = placaConsultada
   const editadoAqui = useRef(false) // solo lo que el vendedor cambia aquí viaja al catálogo (abrir una publicación no lo pisa)
+  const [versionCatalogo, setVersionCatalogo] = useState(0) // sube con cada cambio del catálogo: recalcula los avisos
+  /** Una unidad del catálogo cambió: se refleja en el historial y en la publicación abierta (solo lo que cambió). */
+  function recibirUnidad(u: Unidad) {
+    const campos = camposCambiados(unidadesCatalogo.get(u.placa), u)
+    unidadesCatalogo.set(u.placa, u)
+    setVersionCatalogo((x) => x + 1)
+    if (!campos.size) return
+    if (unidadAlHistorial(u, campos)) setHistorial(almacen.historial())
+    if (u.placa !== placaActual.current) return
+    const c = filtrarCambios(cambiosParaVehiculo(vActual.current, origenesActuales.current, u), campos)
+    if (!c) return
+    const nv = { ...vActual.current, ...c.v }, no = { ...origenesActuales.current, ...c.o }
+    vActual.current = nv; origenesActuales.current = no
+    setV(nv); setOrigenes(no)
+  }
   useEffect(() => {
     let vivo = true
-    void repoCatalogo.cargar().then((d) => { if (vivo) for (const u of d.unidades) unidadesCatalogo.set(u.placa, u) }).catch(() => { /* sin catálogo */ })
+    void repoCatalogo.cargar().then((d) => { if (vivo) { for (const u of d.unidades) unidadesCatalogo.set(u.placa, u); setVersionCatalogo((x) => x + 1) } }).catch(() => { /* sin catálogo */ })
     const fin = repoCatalogo.escuchar((e) => {
-      if (e.tipo === 'borrada') { unidadesCatalogo.delete(e.placa); return }
-      if (e.tipo !== 'unidad') return
-      const campos = camposCambiados(unidadesCatalogo.get(e.unidad.placa), e.unidad)
-      unidadesCatalogo.set(e.unidad.placa, e.unidad)
-      if (!campos.size) return
-      if (unidadAlHistorial(e.unidad, campos)) setHistorial(almacen.historial())
-      if (e.unidad.placa !== placaActual.current) return
-      const c = filtrarCambios(cambiosParaVehiculo(vActual.current, origenesActuales.current, e.unidad), campos)
-      if (!c) return
-      const nv = { ...vActual.current, ...c.v }, no = { ...origenesActuales.current, ...c.o }
-      vActual.current = nv; origenesActuales.current = no
-      setV(nv); setOrigenes(no)
+      if (e.tipo === 'borrada') { unidadesCatalogo.delete(e.placa); setVersionCatalogo((x) => x + 1); return }
+      if (e.tipo === 'unidad') recibirUnidad(e.unidad)
     }, () => { /* el estado de la conexión se muestra en el catálogo */ })
     return () => { vivo = false; fin() }
-  }, [repoCatalogo])
+  }, [repoCatalogo]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Avisos: vehículos con datos por completar (catálogo + historial); se completan desde el panel de la campana
+  const [verPendientes, setVerPendientes] = useState(false)
+  const listaPendientes = useMemo(() => pendientes(historial, [...unidadesCatalogo.values()]), [historial, versionCatalogo]) // eslint-disable-line react-hooks/exhaustive-deps
+  const nUrgentes = urgentes(listaPendientes).length
+  const urgentesAntes = useRef<number | null>(null)
+  const avisosListos = useRef(false) // al abrir la app no se avisa de lo que ya estaba (el catálogo carga un instante después)
+  useEffect(() => { const t = setTimeout(() => { avisosListos.current = true }, 2500); return () => clearTimeout(t) }, [])
+  useEffect(() => {
+    // Llegaron vehículos nuevos con datos importantes por completar (p. ej., varias placas a la vez): se avisa
+    if (avisosListos.current && urgentesAntes.current !== null && nUrgentes > urgentesAntes.current && !verPendientes) {
+      const nuevos = urgentes(listaPendientes)
+      setAviso({ texto: `🔔 ${nUrgentes === 1 ? `${nuevos[0].nombre}: falta ${listaCampos(nuevos[0].faltan.filter((c) => CAMPOS_PENDIENTE[c].importante))}` : `${nUrgentes} vehículos con datos importantes por completar`}`, ver: () => setVerPendientes(true) })
+    }
+    urgentesAntes.current = nUrgentes
+  }, [nUrgentes]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Completa un dato desde el panel de avisos: en el catálogo (si la placa está ahí) o en la publicación; luego en todo el sistema. */
+  function completarPendiente(p: Pendiente, campo: CampoPendiente, valor: string) {
+    const u = p.enCatalogo ? unidadesCatalogo.get(p.placa) : undefined
+    if (u) {
+      const c = completarUnidad(u, campo, valor)
+      if (!c) return
+      const nueva = { ...u, ...c, actualizado: new Date().toISOString() }
+      void repoCatalogo.guardar(nueva).catch(() => setAviso({ texto: `No se pudo guardar en el catálogo: revisa la conexión con el servidor.` }))
+      recibirUnidad(nueva)
+    } else {
+      const r = completarVehiculo(campo, valor)
+      if (!r || !p.publicacion) return
+      if (p.publicacion === idPublicacion) cambiar(r[0], r[1] as never)
+      else if (completarPublicacion(p.publicacion, r[0], r[1])) setHistorial(almacen.historial())
+    }
+    setAviso({ texto: `✓ ${CAMPOS_PENDIENTE[campo].nombre} de ${p.nombre} guardado en todo el sistema.` })
+  }
   useEffect(() => {
     if (!placaConsultada || !editadoAqui.current) return
     const t = setTimeout(() => {
@@ -468,9 +510,26 @@ export default function App() {
         </nav>
       </header>
       <nav className="accesos" aria-label="Otras herramientas">
+        <button type="button" className={`campana${nUrgentes ? ' con' : ''}`} aria-expanded={verPendientes} onClick={() => setVerPendientes((x) => !x)}
+          aria-label={nUrgentes ? `${nUrgentes} vehículos con datos importantes por completar` : 'Avisos: todo al día'}>
+          🔔 {nUrgentes ? <>Por completar <b>{nUrgentes}</b></> : 'Al día'}
+        </button>
         <a href="catalogo/">📄 Catálogo PDF para clientes</a>
         <a href="placas/">🔎 Consulta de placas</a>
       </nav>
+      {verPendientes && (
+        <div className="panel-pendientes">
+          <div className="tarjeta">
+            <button type="button" className="icono cerrar-panel" aria-label="Cerrar avisos" onClick={() => setVerPendientes(false)} style={{ position: 'absolute', top: 4, right: 4 }}>✕</button>
+            <Pendientes lista={listaPendientes} completar={completarPendiente}
+              textoAbrir={(p) => (p.publicacion ? 'Abrir publicación' : 'Ver en el catálogo')}
+              abrir={(p) => {
+                const pub = p.publicacion && historial.find((x) => x.id === p.publicacion)
+                if (pub) { abrir(pub); setVerPendientes(false); window.scrollTo({ top: 0 }) } else location.href = `catalogo/?placa=${p.placa}`
+              }} />
+          </div>
+        </div>
+      )}
       {!enLinea && <div className="sin-conexion" role="status">📴 Sin conexión: puedes editar y copiar; la placa y la investigación necesitan internet.</div>}
 
       <main className="contenido">
@@ -555,6 +614,7 @@ export default function App() {
         <div className="aviso-flotante" role="status">
           <span>{aviso.texto}</span>
           {aviso.deshacer && <button type="button" onClick={() => { aviso.deshacer!(); setAviso(null) }}>Deshacer</button>}
+          {aviso.ver && <button type="button" onClick={() => { aviso.ver!(); setAviso(null); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Ver</button>}
         </div>
       )}
       <footer className="pie">Datos guardados solo en este dispositivo · AutoPublicador v{__VERSION__}</footer>

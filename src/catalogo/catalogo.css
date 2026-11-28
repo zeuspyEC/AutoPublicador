@@ -84,6 +84,12 @@
 .ficha-unidad .campo.faltante input { border-color: var(--alerta); }
 .ficha-unidad small.ayuda { margin: .15rem 0 0; }
 .faltan-unidad strong { font-weight: 700; }
+.avisos-catalogo { border: 1px solid var(--borde); border-radius: 12px; padding: .5rem .75rem; margin: .4rem 0 .8rem; background: var(--superficie-2); }
+.avisos-catalogo.importante { border-color: var(--alerta); background: var(--alerta-claro); }
+.avisos-catalogo summary { cursor: pointer; font-weight: 700; min-height: 36px; display: flex; align-items: center; }
+.avisos-catalogo.importante summary { color: var(--alerta); }
+.avisos-catalogo .pendientes h3 { font-size: .95rem; margin-top: .3rem; }
+.ficha-unidad .restaurar { font-size: .78rem; margin-left: .3rem; }
 .item-aviso { margin: 0 .75rem .75rem !important; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .editor-unidad { border-top: 1px dashed var(--borde); padding: .9rem .75rem 1rem; display: grid; gap: .75rem; }
 .editor-unidad > * { margin: 0 !important; }

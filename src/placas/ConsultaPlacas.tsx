@@ -181,8 +181,8 @@ function Resultado({ datos, estadoAmt, actualizar }: { datos: RespuestaConsulta;
   const nombre = [b?.descripcionMarca ?? atm.marca ?? q?.marca, b?.descripcionModelo ?? q?.modelo ?? atm.modelo, String(b?.anioAuto ?? atm.anio ?? q?.anio ?? '')].filter(Boolean).map(titulo).join(' ')
   const compartir = async () => {
     const url = `${location.origin}${location.pathname}?placa=${datos.placa}`
-    if (navigator.share) { try { await navigator.share({ title: `Placa ${datos.placa}`, text: nombre, url }); return } catch { /* cancelado */ } }
-    await copiar(url)
+    if (navigator.share) { try { await navigator.share({ title: `Placa ${datos.placa}`, text: nombre, url }); return true } catch { /* cancelado */ } }
+    return copiar(url)
   }
 
   return (
@@ -204,7 +204,7 @@ function Resultado({ datos, estadoAmt, actualizar }: { datos: RespuestaConsulta;
         <div className="fila acciones no-imprimir">
           <Copiar texto={texto} etiqueta="Copiar informe" principal />
           <a className="boton secundario" href={`https://wa.me/?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer">Enviar por WhatsApp</a>
-          <button type="button" className="boton secundario" onClick={() => void compartir()}>Compartir enlace</button>
+          <Copiar accion={compartir} etiqueta="Compartir enlace" etiquetaOk="Enlace listo" />
           <button type="button" className="boton secundario" onClick={() => print()} title="Informe técnico completo con la marca del negocio">Imprimir informe</button>
           <button type="button" className="boton secundario" onClick={actualizar} title="Vuelve a consultar las fuentes sin usar la copia guardada">Actualizar datos</button>
         </div>

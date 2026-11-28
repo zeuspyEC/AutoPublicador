@@ -94,6 +94,25 @@ input, select, textarea, button { font: inherit; color: inherit; }
 }
 .accesos { display: flex; gap: .5rem; overflow-x: auto; padding: .5rem 16px 0; max-width: 920px; margin: 0 auto; scrollbar-width: none; }
 .accesos a { flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 0 .8rem; border-radius: 999px; border: 1px solid var(--borde); background: var(--superficie); color: var(--primario); font-weight: 600; font-size: .88rem; text-decoration: none; }
+.accesos .campana { flex: none; display: inline-flex; align-items: center; gap: .35rem; min-height: 36px; padding: 0 .8rem; border-radius: 999px; border: 1px solid var(--borde); background: var(--superficie); color: var(--texto); font-weight: 600; font-size: .88rem; cursor: pointer; }
+.campana.con { border-color: var(--alerta); background: var(--alerta-claro); color: var(--alerta); }
+.campana b { min-width: 1.4em; padding: 0 .35em; border-radius: 999px; background: var(--alerta); color: var(--superficie); font-size: .78rem; text-align: center; }
+.panel-pendientes { max-width: 920px; margin: .6rem auto 0; padding: 0 16px; }
+.panel-pendientes > .tarjeta { position: relative; }
+.pendientes h3 { margin: 0 0 .4rem; }
+.lista-pendientes { list-style: none; padding: 0; margin: .4rem 0 0; display: grid; gap: .6rem; max-height: 60vh; overflow-y: auto; }
+.lista-pendientes > li { border: 1px solid var(--borde); border-left: 4px solid var(--borde); border-radius: 12px; padding: .6rem .75rem; background: var(--superficie); }
+.lista-pendientes > li.importante { border-left-color: var(--alerta); }
+.cabeza-pendiente { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+.cabeza-pendiente .enlace { margin-left: auto; }
+.lista-pendientes .ayuda { margin: .2rem 0 .4rem; }
+.campos-pendientes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: .5rem; }
+.campo-rapido { display: flex; align-items: flex-end; gap: .35rem; min-width: 0; }
+.campo-rapido label { display: grid; gap: .15rem; flex: 1; min-width: 0; font-size: .82rem; color: var(--texto-2); font-weight: 600; }
+.campo-rapido label b { color: var(--alerta); }
+.campo-rapido input, .campo-rapido select { min-height: 40px; width: 100%; min-width: 0; }
+.campo-rapido .boton { min-height: 40px; padding: .4rem .7rem; }
+.campo-rapido.fotos { align-items: center; justify-content: space-between; font-size: .82rem; color: var(--texto-2); font-weight: 600; }
 .marca-app { display: flex; flex-direction: column; min-width: 0; }
 .marca-app strong { color: var(--primario); font-size: 1.05rem; }
 .marca-app small { color: var(--texto-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -159,7 +178,18 @@ textarea.entrada { font-size: 1.05rem; }
 .boton.principal { background: var(--primario); border-color: var(--primario); color: var(--sobre-primario); }
 .boton.secundario { background: var(--superficie-2); color: var(--texto); }
 .boton.grande { font-size: 1.05rem; padding: .7rem 1.3rem; }
-.boton.copiado { background: var(--exito); border-color: var(--exito); color: var(--sobre-primario); }
+/* Copiar: misma forma y tamaño siempre; el verde se rellena de izquierda a derecha y la leyenda se desliza en su lugar */
+.boton.copiar { position: relative; overflow: hidden; isolation: isolate; transition: color .25s ease, border-color .25s ease, transform .12s ease; }
+.boton.copiar::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--exito); transform: scaleX(0); transform-origin: left; transition: transform .35s cubic-bezier(.2, .7, .2, 1); }
+.boton.copiar.ok { color: var(--sobre-primario); border-color: var(--exito); }
+.boton.copiar.ok::before { transform: scaleX(1); }
+.boton.copiar.error { border-color: var(--peligro); color: var(--peligro); }
+.boton.copiar:active { transform: scale(.97); }
+.copiar-capas { display: grid; }
+.copiar-capas > span { grid-area: 1 / 1; text-align: center; transition: opacity .2s ease, transform .25s ease; }
+.copiar-ok, .copiar-error { opacity: 0; transform: translateY(70%); }
+.boton.copiar.ok .copiar-normal, .boton.copiar.error .copiar-normal { opacity: 0; transform: translateY(-70%); }
+.boton.copiar.ok .copiar-ok, .boton.copiar.error .copiar-error { opacity: 1; transform: none; }
 .boton.peligro { background: transparent; border-color: var(--peligro); color: var(--peligro); }
 .boton:disabled { opacity: .5; cursor: not-allowed; }
 .boton.enlace-externo { background: transparent; color: var(--primario); }
@@ -175,7 +205,19 @@ textarea.entrada { font-size: 1.05rem; }
 }
 .chip.activo { background: var(--primario-claro); border-color: var(--primario); color: var(--primario); }
 .chip:disabled { cursor: default; }
+/* Etiqueta copiada: conserva su texto y su tamaño; cambia de color con transición y aparece una marca ✓ encima */
+.chip { position: relative; transition: background-color .25s ease, border-color .25s ease, color .25s ease, transform .12s ease; }
+.chip:active { transform: scale(.97); }
 .chip.copiado { background: var(--exito); border-color: var(--exito); color: var(--sobre-primario); }
+.chip.copiado::after {
+  content: '✓'; position: absolute; top: -7px; right: -5px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
+  font-size: .7rem; font-weight: 800; background: var(--superficie); color: var(--exito); border: 1.5px solid var(--exito); animation: marca-copiado .3s ease;
+}
+@keyframes marca-copiado { from { transform: scale(0); } to { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .boton.copiar, .boton.copiar::before, .copiar-capas > span, .chip { transition: none; }
+  .chip.copiado::after { animation: none; }
+}
 .etiquetas-fb { margin-top: 1.2rem; }
 .agregar { display: inline-flex; gap: .3rem; align-items: center; flex: 1 1 200px; min-width: 0; }
 .agregar input { min-height: 36px; padding: .35rem .7rem; border-radius: 999px; width: auto; flex: 1; min-width: 0; }

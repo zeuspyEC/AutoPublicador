@@ -48,6 +48,29 @@ describe('un retoque en cualquier línea no deja datos viejos', () => {
   })
 })
 
+describe('líneas escritas a mano dentro de la descripción', () => {
+  const a = analizar('Kia Rio 1.4 2016 manual 85000 km $11500 negociable').vehiculo
+  it('quedan enteras, en su lugar y en su propia línea aunque cambien los datos', () => {
+    for (const d of descripciones(c(a))) {
+      const ls = d.texto.split('\n')
+      const i = Math.max(2, ls.findIndex((l) => /Kilometraje|85\.000/.test(l)))
+      const mias = ['✅ Llantas nuevas', '✅ Aros de lujo 17"', '✅ Sensores de parqueo']
+      ls.splice(i + 1, 0, ...mias)
+      ls.push('Pregunta por el video 🎥')
+      const s = { ...SELECCION_VACIA, descId: d.id, retoques: { [`d:${d.id}`]: { base: d.texto, texto: ls.join('\n') } } }
+      for (const v2 of [{ ...a, precio: '11000' }, { ...a, color: 'Rojo', equipamiento: ['Aire acondicionado', 'Pantalla Android'] }, { ...a, kilometraje: '90000', negociable: false }]) {
+        const r = publicacionVigente(c(v2), s).descripcion.split('\n')
+        const k = r.indexOf(mias[0])
+        expect(k, `${d.id}: «${mias[0]}» sigue como línea propia`).toBeGreaterThan(0)
+        expect(r.slice(k, k + 3), d.id).toEqual(mias) // juntas y en orden
+        expect(r.at(-1), d.id).toBe('Pregunta por el video 🎥')
+        for (const l of r) if (l !== mias[0]) expect(l, d.id).not.toMatch(/.\s✅ Llantas nuevas/) // nunca pegada a otra línea
+        if (v2.precio === '11000' && d.texto.includes('$11.500')) expect(r.join('\n'), d.id).toContain('$11.000')
+      }
+    }
+  })
+})
+
 describe('los retoques a mano sobreviven a los cambios', () => {
   it('por líneas: cambia, quita y agrega sin perder lo escrito', () => {
     const base = 'uno\nprecio 10\nnegociable\nfin'

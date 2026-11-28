@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { fichaDe, faltantesDe, formatoCilindraje, textoWhatsApp, UNIDAD_VACIA, valorFicha, type Unidad } from '../catalogo/inventario'
 import { partirLista } from './etiquetas'
+import { completarUnidad, completarVehiculo, listaCampos, pendientes, urgentes } from './pendientes'
 import { comentarios, descripciones, GRUPOS_TITULO, titulos } from './plantillas'
 import { camposCambiados, cambiosParaUnidad, cambiosParaVehiculo, filtrarCambios, motorDeCilindraje, precioAnteriorTras } from './sincronia'
 import { BENEFICIOS_PREDETERMINADOS, VEHICULO_VACIO, type Perfil, type Vehiculo } from './tipos'
@@ -117,6 +118,32 @@ describe('ficha del catálogo con correcciones del vendedor', () => {
   it('el PDF y WhatsApp anuncian la rebaja', () => {
     const u = unidad({ manual: { marca: 'Kia', modelo: 'Rio', anio: '2016' }, precio: 3990, precioAnterior: 4490 })
     expect(textoWhatsApp([u], { telefono: '', ubicacion: '' }, 'Negocio')).toContain('*$3.990* (antes ~$4.490~)')
+  })
+})
+
+describe('avisos de datos por completar', () => {
+  const pub = (id: string, v: Partial<Vehiculo>, placa?: string, estado?: 'vendido') => ({ id, fecha: '', texto: '', vehiculo: { ...VEHICULO_VACIO, ...v }, origenes: {}, titulo: '', descripcion: '', placa, estado })
+  it('lista lo que falta, primero lo importante; el catálogo manda sobre la publicación de la misma placa; los vendidos no cuentan', () => {
+    const l = pendientes(
+      [pub('a', { marca: 'Kia', modelo: 'Rio', anio: '2016', precio: '9000', kilometraje: '80000', transmision: 'Manual' }), pub('b', { marca: 'Kia' }, 'PBA1234'), pub('c', {}, undefined, 'vendido')],
+      [unidad({ manual: { marca: 'Chevrolet', modelo: 'Aveo', anio: '2012' }, error: 'x' })],
+      { PBA1234: 0 },
+    )
+    expect(l.map((p) => p.clave)).toEqual(['PBA1234', 'a'])
+    expect(l[0].faltan).toEqual(['cilindraje', 'kilometraje', 'transmision', 'combustible', 'color', 'fotos'])
+    expect(l[0].nombre).toBe('Chevrolet Aveo 2012')
+    expect(l[1].faltan).toEqual(['cilindraje'])
+    expect(urgentes(l).length).toBe(2)
+    expect(listaCampos(['precio', 'anio', 'cilindraje'])).toBe('precio, año y cilindraje')
+  })
+  it('completar desde el aviso: en el catálogo como corrección del vendedor; en la publicación con el formato correcto', () => {
+    expect(completarUnidad(unidad(), 'cilindraje', '1600')).toEqual({ manual: { cilindraje: '1600' } })
+    expect(completarUnidad(unidad(), 'precio', '3.990')).toEqual({ precio: 3990 })
+    expect(completarUnidad(unidad(), 'kilometraje', '120.000 km')).toEqual({ kilometraje: '120000' })
+    expect(completarVehiculo('cilindraje', '1600')).toEqual(['motor', '1.6'])
+    expect(completarVehiculo('precio', '11.500')).toEqual(['precio', '11500'])
+    expect(completarVehiculo('anio', '2012 ')).toEqual(['anio', '2012'])
+    expect(completarVehiculo('fotos', 'x')).toBeNull()
   })
 })
 
