@@ -3,11 +3,12 @@ import { Copiar } from '../componentes/Copiar'
 import { copiar } from '../servicios/almacen'
 import { normalizarPlaca, placaValida } from '../servicios/placa'
 import { pedirAmt, pedirConsulta, titulo } from './consulta'
+import { usaServidorPropio } from '../servicios/servidorPropio'
 import { precio as precioTexto, precioDeTexto, recortar, recortarAmt, UNIDAD_VACIA, type Unidad } from '../catalogo/inventario'
 import { crearRepositorio } from '../catalogo/repositorio'
 import { contacto as contactoNegocio, LOGO } from '../catalogo/marca'
 import {
-  avisosDe, compararFuentes, dinero, fecha, FUENTES_MANUALES, informeTexto, interpretacion, km, kilometraje, NOMBRE_FUENTE, nivelDeVerificacion,
+  avisosDe, centroRtv, compararFuentes, estadoRtv, resumenRtv, tipoAmt, dinero, fecha, FUENTES_MANUALES, informeTexto, interpretacion, km, kilometraje, NOMBRE_FUENTE, nivelDeVerificacion,
   textoNivel, valoresPendientes, type AmtConsulta, type Fuente, type MedicionAmt, type RespuestaConsulta, type SriConsulta,
 } from './informe'
 
@@ -192,6 +193,7 @@ function Resultado({ datos, estadoAmt, actualizar }: { datos: RespuestaConsulta;
           <div>
             <h2 id="t-resumen">{nombre || 'Sin datos del vehículo'}</h2>
             <p className="consultado">Consultado el {new Date(datos.consultado).toLocaleString('es-EC', { dateStyle: 'long', timeStyle: 'short' })}</p>
+            <p className="consultado">{usaServidorPropio() ? '🟢 Con tu servidor propio (Ecuador): incluye la AMT de Quito' : '☁️ Con el servidor en la nube (sin la AMT de Quito)'}</p>
           </div>
         </div>
         <div className={`sello nivel-${nivel}`} role="status">
@@ -299,7 +301,9 @@ function RevisionesAmt({ amt, estado }: { amt?: AmtConsulta; estado: EstadoAmt }
     return (
       <section className="tarjeta" aria-labelledby="t-amt">
         <h2 id="t-amt">Revisión técnica · AMT Quito</h2>
-        <p className="ayuda">La AMT de Quito no respondió al servidor de consultas (solo atiende conexiones desde Ecuador). Ábrela con el botón de «Otras consultas oficiales»: se copia la placa para pegarla allí.</p>
+        <p className="ayuda">{usaServidorPropio()
+          ? 'La AMT de Quito no respondió a tu servidor propio. Intenta «Actualizar datos» en un momento.'
+          : <>La AMT de Quito solo atiende conexiones desde Ecuador. Conecta tu <a href="../catalogo/">servidor propio</a> (en el Catálogo) para ver aquí las revisiones, el kilometraje y los defectos; mientras tanto, ábrela con «Otras consultas oficiales».</>}</p>
       </section>
     )
   }
@@ -307,13 +311,26 @@ function RevisionesAmt({ amt, estado }: { amt?: AmtConsulta; estado: EstadoAmt }
   const v = amt.vehiculo
   const revs = amt.revisiones ?? []
   const ultima = revs.find((r) => r.mediciones?.length)
+  const rt = resumenRtv(amt)
+  const t = tipoAmt(v?.tipo, v?.subtipo)
   return (
     <section className="tarjeta" aria-labelledby="t-amt">
       <h2 id="t-amt">Revisión técnica · AMT Quito</h2>
+      {rt && (
+        <div className="cifras">
+          <div className={rt.vigenteHasta ? 'cifra-ok' : rt.pendiente ? 'cifra-alerta' : ''}>
+            <span>Estado actual</span>
+            <strong>{rt.vigenteHasta ? `Vigente hasta ${fecha(rt.vigenteHasta)}` : rt.pendiente ? 'Pendiente' : 'Sin vigencia'}</strong>
+            {rt.pendiente && <small>No se presentó a la que vencía el {fecha(rt.pendiente.vence)}</small>}
+          </div>
+          {rt.ultima && <div><span>Última presentada</span><strong>{rt.ultima.estado} · {fecha(rt.ultima.fecha)}</strong><small>{rt.ultima.centro}</small></div>}
+          <div><span>Revisiones</span><strong>{rt.presentadas} presentada{rt.presentadas === 1 ? '' : 's'}</strong>{rt.noPresentadas > 0 && <small>{rt.noPresentadas} sin presentar · desde {rt.desde}</small>}</div>
+        </div>
+      )}
       {v && (
         <dl className="ficha compacta">
-          {([['Tipo', v.tipo], ['Subtipo', v.subtipo], ['Placa anterior', v.placaAnterior], ['Chasis (parcial)', v.chasis], ['Motor (parcial)', v.motor]] as [string, string | null][])
-            .filter(([, x]) => x).map(([k, x]) => <div key={k}><dt>{k}</dt><dd>{titulo(x).replace(/\*+/g, '•••')}</dd></div>)}
+          {([['Tipo', t.clase], ['Motor', t.motor ? `De ${t.motor}` : ''], ['Placa anterior', v.placaAnterior], ['Chasis (parcial)', v.chasis], ['Motor n.º (parcial)', v.motor]] as [string, string | null][])
+            .filter(([, x]) => x).map(([k, x]) => <div key={k}><dt>{k}</dt><dd>{String(x).replace(/\*+/g, '•••')}</dd></div>)}
         </dl>
       )}
       {!revs.length ? <p className="ayuda">Sin revisiones registradas.</p> : (
@@ -322,8 +339,8 @@ function RevisionesAmt({ amt, estado }: { amt?: AmtConsulta; estado: EstadoAmt }
             <thead><tr><th scope="col">Fecha</th><th scope="col">Resultado</th><th scope="col" className="num">Kilometraje</th></tr></thead>
             <tbody>{revs.map((r, i) => (
               <tr key={i}>
-                <td>{r.fecha ? fecha(r.fecha) : <span className="ayuda">Vencía {fecha(r.vence)}</span>}{r.centro && <small className="desglose">{titulo(r.centro)}</small>}</td>
-                <td><span className={`etiqueta-estado ${claseResultado(r.estado)}`}>{titulo(r.estado)}</span>{r.defectos.length > 0 && <small className="desglose">{r.defectos.length} defecto(s)</small>}</td>
+                <td>{r.fecha ? fecha(r.fecha) : <span className="ayuda">Vencía {fecha(r.vence)}</span>}{r.centro && <small className="desglose">{centroRtv(r.centro)}</small>}</td>
+                <td><span className={`etiqueta-estado ${claseResultado(r.estado)}`}>{estadoRtv(r.estado)}</span>{r.defectos.length > 0 && <small className="desglose">{r.defectos.length} {r.defectos.length === 1 ? 'defecto' : 'defectos'}</small>}</td>
                 <td className="num">{r.kilometraje ? km(r.kilometraje) : '—'}</td>
               </tr>
             ))}</tbody>
@@ -332,7 +349,7 @@ function RevisionesAmt({ amt, estado }: { amt?: AmtConsulta; estado: EstadoAmt }
       )}
       {revs.filter((r) => r.defectos.length).map((r, i) => (
         <details key={i} className="detalle">
-          <summary>Defectos del {fecha(r.fecha)} · {titulo(r.estado)} ({r.defectos.length})</summary>
+          <summary>Defectos del {fecha(r.fecha)} · {estadoRtv(r.estado)} ({r.defectos.length})</summary>
           <ListaMediciones lista={r.defectos} />
         </details>
       ))}

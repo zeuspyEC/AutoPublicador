@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { avisosDe, compararFuentes, informeTexto, kilometraje, mismoModelo, nivelDeVerificacion, textoNivel, valoresPendientes, type AmtConsulta, type RespuestaConsulta } from './informe'
+import { avisosDe, centroRtv, compararFuentes, estadoRtv, resumenRtv, tipoAmt, informeTexto, kilometraje, mismoModelo, nivelDeVerificacion, textoNivel, valoresPendientes, type AmtConsulta, type RespuestaConsulta } from './informe'
 
 // Misma forma que la respuesta real de /consulta/PLACA (valores inventados)
 const respuesta = (cambios: Partial<RespuestaConsulta> = {}): RespuestaConsulta => ({
@@ -98,14 +98,34 @@ describe('consulta de placas: AMT Quito (tercera fuente, kilometraje y revisione
     expect(avisosDe(respuesta({ amt: amt([rev(null, 'NO SE PRESENTÓ', null), rev('2024-05-01', 'APROBADO', 1000)]) }))
       .some((a) => a.includes('NO se presentó a la revisión técnica que vencía el 31/12/2024'))).toBe(true)
     const cond = avisosDe(respuesta({ amt: amt([rev('2025-05-01', 'CONDICIONAL', 1000, [{ elemento: 'PARABRISAS', resultado: 'Peligroso' }, { elemento: 'LUZ', resultado: 'Moderado' }])]) }))
-    expect(cond.some((a) => a.includes('«CONDICIONAL» con 1 defecto(s) grave(s): parabrisas'))).toBe(true)
+    expect(cond.some((a) => a.includes('«Condicional» con 1 defecto(s) grave(s): parabrisas'))).toBe(true)
   })
   it('el informe incluye la revisión de la AMT, el kilometraje y el retroceso', () => {
     const t = informeTexto(respuesta({ amt: amt([rev('2025-06-10', 'APROBADO', 150000), rev('2023-06-01', 'APROBADO', 160000)]) }))
-    expect(t).toContain('Tipo (AMT): LIVIANO · AUTOMOVIL 4 TIEMPOS')
-    expect(t).toContain('Revisión técnica AMT Quito: 2 presentada(s), la última el 10/06/2025 (APROBADO)')
+    expect(t).toContain('Tipo (AMT): Automóvil liviano · motor de 4 tiempos')
+    expect(t).toContain('Revisión técnica AMT Quito: 2 presentada(s) desde 2023, la última el 10/06/2025 (Aprobada)')
     expect(t).toMatch(/Kilometraje registrado: 150.000 km \(10\/06\/2025\)/)
     expect(t).toContain('⚠ El kilometraje bajó de 160.000 km')
     expect(t).toContain('AMT Quito (web.amt.gob.ec)')
+  })
+})
+
+describe('consulta de placas: revisión técnica con buen formato', () => {
+  it('estados en femenino y con mayúscula inicial; tipo y centro legibles', () => {
+    expect(['APROBADO', 'NO SE PRESENTÓ', 'EXONERADO', 'CONDICIONAL', 'RECHAZADO'].map(estadoRtv)).toEqual(['Aprobada', 'No se presentó', 'Exonerada', 'Condicional', 'Rechazada'])
+    expect(tipoAmt('LIVIANO', 'AUTOMOVIL 4 TIEMPOS')).toEqual({ clase: 'Automóvil liviano', motor: '4 tiempos' })
+    expect(tipoAmt('PESADO', 'CAMION')).toEqual({ clase: 'Camión pesado', motor: '' })
+    expect(centroRtv('CENTRO LIV.SAN ISIDRO DEL INCA')).toBe('Centro Liv. San Isidro del Inca')
+    expect(centroRtv('MATRICULACION BICENTENARIO LIV')).toBe('Matriculación Bicentenario Liv')
+    expect(centroRtv('CENTRO LIVIANOS VIA CHILLOS')).toBe('Centro Livianos Vía Chillos')
+  })
+  it('resumen: vigente hasta el fin del período, o pendiente si no se presentó', () => {
+    const hoy = new Date('2025-11-28T12:00:00')
+    const r = resumenRtv(amt([rev('2025-06-10', 'APROBADO', 150000), rev(null, 'NO SE PRESENTÓ', null), rev('2023-06-01', 'APROBADO', 160000)]), hoy)
+    expect(r).toMatchObject({ presentadas: 2, noPresentadas: 1, desde: '2023', vigenteHasta: '2025-12-31', pendiente: null })
+    expect(r?.ultima).toMatchObject({ fecha: '2025-06-10', estado: 'Aprobada', centro: 'Centro A' })
+    const p = resumenRtv(amt([rev(null, 'NO SE PRESENTÓ', null), rev('2024-05-01', 'APROBADO', 1000)]), hoy)
+    expect(p).toMatchObject({ vigenteHasta: null, pendiente: { vence: '2024-12-31' } })
+    expect(resumenRtv(undefined)).toBeNull()
   })
 })

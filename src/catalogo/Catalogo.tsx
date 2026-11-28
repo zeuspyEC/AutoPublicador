@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Copiar } from '../componentes/Copiar'
 import { almacen } from '../servicios/almacen'
-import { configServidor, guardarServidor, probarServidor, type Salud } from '../servicios/servidorPropio'
+import { configServidor, guardarServidor, probarServidor, usaServidorPropio, type Salud } from '../servicios/servidorPropio'
 import { aplicarApariencia } from '../servicios/tema'
 import { pedirAmt, pedirConsulta } from '../placas/consulta'
 import { dinero } from '../placas/informe'
@@ -19,7 +19,7 @@ import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, migrarAlServidor, typ
 
 const CLAVE_SELECCION = 'ap.catalogo.seleccion'
 const leerSeleccion = (): string[] => { try { return JSON.parse(localStorage.getItem(CLAVE_SELECCION) ?? '[]') } catch { return [] } }
-const conServidor = () => !!configServidor()
+const conServidor = usaServidorPropio
 
 export function Catalogo() {
   const [repo, setRepo] = useState<Repositorio>(crearRepositorio)

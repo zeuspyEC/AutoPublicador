@@ -157,7 +157,8 @@
 .h-cabecera { display: flex; align-items: center; gap: 18px; height: 96px; padding: 0 34px 0 0; background: var(--tpc-marino); color: #fff; flex: none; }
 .h-cabecera-logo { height: 100%; display: flex; align-items: center; padding: 0 34px 0 30px; background: var(--tpc-amarillo); clip-path: polygon(0 0, 100% 0, calc(100% - 34px) 100%, 0 100%); }
 .h-cabecera-logo img { height: 70px; display: block; }
-.h-cabecera-texto { flex: 1; display: grid; }
+.h-cabecera-texto { flex: 1; display: grid; min-width: 0; }
+.h-cabecera-texto span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .h-cabecera-texto strong { font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-style: italic; font-size: 32px; text-transform: uppercase; letter-spacing: .02em; line-height: 1; }
 .h-cabecera-texto span { color: var(--tpc-amarillo); font-weight: 600; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; margin-top: 4px; }
 
@@ -206,6 +207,7 @@
 .h-resumen tfoot td { font-size: 17px; }
 .h-al-dia { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 17px; color: var(--tpc-verde); background: #e3f6ea; border-radius: 10px; padding: 10px 12px; }
 .h-al-dia svg { width: 22px; height: 22px; }
+.h-sin-datos { font-size: 14px !important; border: 1px dashed var(--tpc-linea); border-radius: 12px; padding: 14px; margin: 0 !important; }
 .h-nota { color: var(--tpc-gris); font-size: 11.5px; margin-top: 8px !important; }
 .h-razones { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; font-size: 13.5px; }
 .h-razones li { display: flex; gap: 6px; align-items: flex-start; }

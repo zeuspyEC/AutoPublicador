@@ -5,7 +5,7 @@ import { ALIAS_MARCA } from '../dominio/catalogo'
 import type { Publicacion } from '../servicios/almacen'
 import { normalizarPlaca, placaValida } from '../servicios/placa'
 import { titulo } from '../placas/consulta'
-import { dinero, fecha, fuentesConDatos, interpretacion, kilometraje, km as kmTexto, NOMBRE_FUENTE, nivelDeVerificacion, valoresPendientes, type AmtConsulta, type Fuente, type RespuestaConsulta } from '../placas/informe'
+import { dinero, estadoRtv, fecha, fuentesConDatos, interpretacion, kilometraje, resumenRtv, tipoAmt, km as kmTexto, NOMBRE_FUENTE, nivelDeVerificacion, valoresPendientes, type AmtConsulta, type Fuente, type RespuestaConsulta } from '../placas/informe'
 
 /** Los valores pendientes del SRI: los paga el comprador aparte, o el precio ya los incluye. */
 export type Deudas = 'aparte' | 'incluidas'
@@ -101,7 +101,7 @@ export function alertasDe(u: Unidad): string[] {
   if (revs[0] && !revs[0].fecha) a.push(`No se presentó a la revisión técnica que vencía el ${fecha(revs[0].vence)}.`)
   const hecha = revs.find((r) => r.fecha)
   const graves = (hecha?.defectos ?? []).filter((d) => /GRAVE|PELIGRO/i.test(d.resultado))
-  if (hecha && graves.length && !/APROB/i.test(hecha.estado)) a.push(`Última revisión técnica «${hecha.estado}» con defectos graves: ${graves.map((d) => d.elemento.toLowerCase()).join(', ')}.`)
+  if (hecha && graves.length && !/APROB/i.test(hecha.estado)) a.push(`Última revisión técnica «${estadoRtv(hecha.estado)}» con defectos graves: ${graves.map((d) => d.elemento.toLowerCase()).join(', ')}.`)
   const km = +u.kilometraje.replace(/\D/g, '')
   if (km && k.ultima && km < k.ultima.km) a.push(`Escribiste ${kmTexto(km)}, pero la revisión técnica de ${fecha(k.ultima.fecha)} registró ${kmTexto(k.ultima.km)}.`)
   return a
@@ -143,12 +143,15 @@ export function fichaDe(u: Unidad): Ficha {
   const pagado = String(b.ultimoAnioPagado ?? '').match(/\d{4}/)?.[0] ?? ''
   const q = u.amt?.encontrada ? u.amt.vehiculo : undefined
   const rev = ultimaRevision(u)
+  const rt = resumenRtv(u.amt)
+  const uso = kilometraje(u.amt).porAnio
   const datos: [string, string][] = [
     ['Marca', marca], ['Modelo', modelo], ['Versión', u.version], ['Año', anio], ['Cilindraje', cilindraje],
-    ['Kilometraje', km ? kmTexto(+km) : odometro ? `${kmTexto(odometro.km)} (RTV ${odometro.fecha.slice(0, 4)})` : ''], ['Transmisión', u.transmision || de('transmision')],
-    ['Combustible', u.combustible], ['Color', u.color || de('color')], ['Carrocería', de('carroceria') || titulo([q?.tipo, q?.subtipo].filter(Boolean).join(' · '))], ['Puertas', de('puertas')],
-    ['País de origen', titulo(b.descripcionPais)], ['Matrícula pagada hasta', pagado],
-    ['Revisión técnica', rev ? `${titulo(rev.estado)} · ${fecha(rev.fecha)}` : ''], ['Placa', u.placa],
+    ['Kilometraje', km ? kmTexto(+km) : odometro ? `${kmTexto(odometro.km)} (RTV ${odometro.fecha.slice(5, 7)}/${odometro.fecha.slice(0, 4)})` : ''],
+    ['Transmisión', u.transmision || de('transmision')], ['Combustible', u.combustible], ['Color', u.color || de('color')], ['Matrícula pagada hasta', pagado],
+    ['Revisión técnica', rev ? `${estadoRtv(rev.estado)} · ${fecha(rev.fecha)}` : ''], ['RTV vigente hasta', rt?.vigenteHasta ? fecha(rt.vigenteHasta) : ''],
+    ['Uso promedio', uso ? `${kmTexto(uso)} por año` : ''], ['Carrocería', de('carroceria') || tipoAmt(q?.tipo, q?.subtipo).clase], ['Puertas', de('puertas')],
+    ['País de origen', titulo(b.descripcionPais)], ['Placa', u.placa],
   ]
   return { marca, modelo, anio, datos: datos.filter(([, v]) => v) }
 }
@@ -184,9 +187,12 @@ export function razonesDe(u: Unidad, c = cuentasDe(u)): string[] {
   const f = fuentesDe(u)
   if (con && nivelDeVerificacion(con) === 'verificada') r.push(`Marca, modelo y año verificados en ${f.length} fuentes oficiales: ${listaFuentes(f)}.`)
   const rev = ultimaRevision(u)
-  if (rev && /APROB/i.test(rev.estado)) r.push(`Revisión técnica aprobada el ${fecha(rev.fecha)} (${rev.fuente}).`)
+  const rt = resumenRtv(u.amt)
+  if (rt?.vigenteHasta && rev) r.push(`Revisión técnica vigente hasta el ${fecha(rt.vigenteHasta)} (${estadoRtv(rev.estado).toLowerCase()} el ${fecha(rev.fecha)}, ${rev.fuente}).`)
+  else if (rev && /APROB/i.test(rev.estado)) r.push(`Revisión técnica aprobada el ${fecha(rev.fecha)} (${rev.fuente}).`)
   const k = kilometraje(u.amt)
-  if (k.ultima && !k.retrocesos.length) r.push(`Kilometraje registrado por la AMT en la revisión técnica: ${kmTexto(k.ultima.km)} (${fecha(k.ultima.fecha)}).`)
+  if (k.ultima && !k.retrocesos.length) r.push(`Kilometraje registrado en la revisión técnica: ${kmTexto(k.ultima.km)} (${fecha(k.ultima.fecha)})${k.porAnio ? `, unos ${kmTexto(k.porAnio)} por año` : ''}.`)
+  if (rt && rt.presentadas >= 2) r.push(`${rt.presentadas} revisiones técnicas presentadas en Quito desde ${rt.desde}.`)
   const pagado = String(con?.sri.base?.ultimoAnioPagado ?? '').match(/\d{4}/)?.[0]
   if (pagado) r.push(`Matrícula pagada hasta ${pagado}.`)
   const desde = con?.sri.resumenPagos?.primerPago?.slice(0, 4)

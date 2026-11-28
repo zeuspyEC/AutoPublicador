@@ -97,6 +97,60 @@ export function textoNivel(r: RespuestaConsulta, nivel = nivelDeVerificacion(r))
   }[nivel]
 }
 
+// ── Revisión técnica: textos con buen formato (los mismos en la consulta, el catálogo y el PDF) ──
+
+const ACENTOS: Record<string, string> = { AUTOMOVIL: 'automóvil', CAMION: 'camión', MOTOCICLETA: 'motocicleta', VEHICULO: 'vehículo', OMNIBUS: 'ómnibus', TRICIMOTO: 'tricimoto', CUADRON: 'cuadrón' }
+const oracion = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)
+
+/** «APROBADO» → «Aprobada», «NO SE PRESENTÓ» → «No se presentó» (la revisión técnica es femenina). */
+export function estadoRtv(estado?: string | null): string {
+  const e = String(estado ?? '').trim().toUpperCase()
+  const fijo: Record<string, string> = { APROBADO: 'Aprobada', APROBADA: 'Aprobada', RECHAZADO: 'Rechazada', RECHAZADA: 'Rechazada', EXONERADO: 'Exonerada', EXONERADA: 'Exonerada', CONDICIONAL: 'Condicional' }
+  return fijo[e] ?? oracion(e.toLowerCase())
+}
+
+/** «LIVIANO» + «AUTOMOVIL 4 TIEMPOS» → { clase: «Automóvil liviano», motor: «4 tiempos» }. */
+export function tipoAmt(tipo?: string | null, subtipo?: string | null): { clase: string; motor: string } {
+  const sub = String(subtipo ?? '').toUpperCase()
+  const motor = sub.match(/(\d)\s*TIEMPOS/)?.[1]
+  const base = sub.replace(/\d\s*TIEMPOS/, '').trim().split(/\s+/).filter(Boolean).map((w) => ACENTOS[w] ?? w.toLowerCase()).join(' ')
+  const t = String(tipo ?? '').trim().toLowerCase()
+  const clase = [base, t && !base.includes(t) ? t : ''].filter(Boolean).join(' ')
+  return { clase: oracion(clase), motor: motor ? `${motor} tiempos` : '' }
+}
+
+/** «CENTRO LIV.SAN ISIDRO DEL INCA» → «Centro Liv. San Isidro del Inca». */
+export const centroRtv = (c?: string | null) => String(c ?? '').replace(/\.(?=\S)/g, '. ').toLowerCase()
+  .replace(/(^|\s)(\p{L})/gu, (_, a, b) => a + b.toUpperCase()).replace(/(?<=\s)(De|Del|La|Las|Los|Y|En)(?=\s)/g, (m) => m.toLowerCase())
+  .replace(/\b(Matriculacion|Via|Revision)\b/g, (m) => ({ Matriculacion: 'Matriculación', Via: 'Vía', Revision: 'Revisión' })[m] ?? m) // la AMT escribe sin tildes
+
+export interface ResumenRtv {
+  presentadas: number
+  noPresentadas: number
+  desde: string | null // año de la primera revisión registrada
+  ultima: { fecha: string; estado: string; centro: string; vence: string | null } | null // última PRESENTADA
+  vigenteHasta: string | null // si la revisión del período actual está aprobada o exonerada y no ha vencido
+  pendiente: { vence: string } | null // el período más reciente no se presentó
+}
+
+/** Resumen de la revisión técnica en Quito: ¿está vigente?, ¿cuántas se presentaron?, ¿desde cuándo? */
+export function resumenRtv(amt?: AmtConsulta, hoy = new Date()): ResumenRtv | null {
+  const revs = amt?.encontrada ? amt.revisiones ?? [] : []
+  if (!revs.length) return null
+  const hechas = revs.filter((r) => r.fecha)
+  const u = hechas[0]
+  const reciente = revs[0]
+  const dia = new Date(hoy); dia.setHours(0, 0, 0, 0)
+  const vigente = reciente.fecha && /APROB|EXONER/i.test(reciente.estado) && reciente.vence && Date.parse(`${reciente.vence}T23:59:59`) >= dia.getTime()
+  const anios = revs.map((r) => (r.fecha ?? r.vence ?? '').slice(0, 4)).filter(Boolean).sort()
+  return {
+    presentadas: hechas.length, noPresentadas: revs.filter((r) => !r.fecha).length, desde: anios[0] ?? null,
+    ultima: u ? { fecha: u.fecha!, estado: estadoRtv(u.estado), centro: centroRtv(u.centro), vence: u.vence } : null,
+    vigenteHasta: vigente ? reciente.vence : null,
+    pendiente: !reciente.fecha && reciente.vence ? { vence: reciente.vence } : null,
+  }
+}
+
 /**
  * Historial del odómetro según las revisiones técnicas de la AMT (más antiguo primero). Un «retroceso» es una lectura
  * menor que la anterior: posible cambio de tablero o adulteración del kilometraje.
@@ -161,7 +215,7 @@ export function avisosDe(r: RespuestaConsulta, inter = interpretacion(r)): strin
   const ultimaHecha = revs.find((x) => x.fecha)
   const graves = (ultimaHecha?.defectos ?? []).filter((d) => /GRAVE|PELIGRO/i.test(d.resultado))
   if (ultimaHecha && graves.length && !/APROB/i.test(ultimaHecha.estado))
-    a.push(`La última revisión técnica (${fecha(ultimaHecha.fecha)}) quedó «${ultimaHecha.estado}» con ${graves.length} defecto(s) grave(s): ${graves.map((d) => d.elemento.toLowerCase()).join(', ')}.`)
+    a.push(`La última revisión técnica (${fecha(ultimaHecha.fecha)}) quedó «${estadoRtv(ultimaHecha.estado)}» con ${graves.length} defecto(s) grave(s): ${graves.map((d) => d.elemento.toLowerCase()).join(', ')}.`)
   return a
 }
 
@@ -176,7 +230,7 @@ export function informeTexto(r: RespuestaConsulta): string {
     l.push(`${x.dato}: ${v[0][1]}${x.estado === 'difiere' ? ` (${v.map(([f, y]) => `${NOMBRE_FUENTE[f]}: ${y}`).join(' · ')})` : ''}`)
   }
   const q = r.amt?.encontrada ? r.amt.vehiculo : null
-  if (q?.tipo) l.push(`Tipo (AMT): ${[q.tipo, q.subtipo].filter(Boolean).join(' · ')}`)
+  if (q?.tipo || q?.subtipo) { const t = tipoAmt(q.tipo, q.subtipo); l.push(`Tipo (AMT): ${t.clase}${t.motor ? ` · motor de ${t.motor}` : ''}`) }
   if (r.sri.encontrada && b) {
     const extra: [string, unknown][] = [['País de origen', b.descripcionPais], ['Clase', b.nombreClase], ['Servicio', b.descripcionServicio], ['Cantón', b.descripcionCanton], ['Último año pagado', b.ultimoAnioPagado]]
     for (const [k, v] of extra) if (v) l.push(`${k}: ${v}`)
@@ -196,7 +250,10 @@ export function informeTexto(r: RespuestaConsulta): string {
   if (r.amt?.encontrada) {
     const revs = (r.amt.revisiones ?? []).filter((x) => x.fecha)
     const k = kilometraje(r.amt)
-    l.push(revs.length ? `Revisión técnica AMT Quito: ${revs.length} presentada(s), la última el ${fecha(revs[0].fecha)} (${revs[0].estado})` : 'Revisión técnica AMT Quito: sin revisiones presentadas')
+    const rt = resumenRtv(r.amt)
+    l.push(revs.length ? `Revisión técnica AMT Quito: ${revs.length} presentada(s) desde ${rt?.desde}, la última el ${fecha(revs[0].fecha)} (${estadoRtv(revs[0].estado)})` : 'Revisión técnica AMT Quito: sin revisiones presentadas')
+    if (rt?.vigenteHasta) l.push(`Revisión técnica vigente hasta el ${fecha(rt.vigenteHasta)}`)
+    else if (rt?.pendiente) l.push(`Revisión técnica pendiente: no se presentó a la que vencía el ${fecha(rt.pendiente.vence)}`)
     if (k.ultima) l.push(`Kilometraje registrado: ${km(k.ultima.km)} (${fecha(k.ultima.fecha)})${k.porAnio ? ` · promedio ${km(k.porAnio)} por año` : ''}`)
     for (const x of k.retrocesos) l.push(`⚠ El kilometraje bajó de ${km(x.antes.km)} (${fecha(x.antes.fecha)}) a ${km(x.despues.km)} (${fecha(x.despues.fecha)})`)
   }

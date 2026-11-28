@@ -85,7 +85,7 @@ function TablaIndice({ unidades, indice }: { unidades: Unidad[]; indice: number[
           return (
             <tr key={u.placa}>
               <td className="h-num">{String(i + 1).padStart(2, '0')}</td>
-              <td><strong>{f.marca}</strong> {f.modelo}</td>
+              <td>{f.marca || f.modelo ? <><strong>{f.marca}</strong> {f.modelo}</> : <>Placa <strong>{u.placa}</strong></>}</td>
               <td>{f.anio}</td>
               <td>{cc}</td>
               <td className="num"><strong>{precio(u.precio)}</strong></td>
@@ -120,7 +120,9 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
   const f = fichaDe(u)
   const c = cuentasDe(u)
   const razones = razonesDe(u, c).slice(0, 6)
-  const datos = f.datos.filter(([k]) => k !== 'Marca' && k !== 'Placa')
+  // Hasta 12 datos (3 filas): la lista ya viene ordenada por importancia, así la ficha nunca se pasa de la hoja
+  const datos = f.datos.filter(([k]) => k !== 'Marca' && k !== 'Placa').slice(0, 12)
+  const chip = (k: string) => datos.find(([x]) => x === k)?.[1].replace(/\s*\(.*\)$/, '')
   const consultado = u.consulta ? new Date(u.consulta.consultado).toLocaleDateString('es-EC') : ''
   const verificada = !!u.consulta && nivelDeVerificacion({ ...u.consulta, amt: u.amt }) === 'verificada'
   const fuentes = fuentesDe(u)
@@ -131,7 +133,7 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
         <div className="h-heroe">
           <div className={`h-foto${foto ? '' : ' sin-foto'}`}>
             {foto ? <img src={foto} crossOrigin="anonymous" alt={`${f.marca} ${f.modelo}`} /> : (
-              <div className="h-foto-vacia"><span>{f.marca}</span><strong>{f.anio}</strong><em>Pide fotos y video por WhatsApp</em></div>
+              <div className="h-foto-vacia"><span>{f.marca || 'Vehículo'}</span><strong>{f.anio || u.placa}</strong><em>Pide fotos y video por WhatsApp</em></div>
             )}
             {u.estado === 'reservado' && <span className="h-reservado">Reservado</span>}
             {masFotos > 0 && <span className="h-mas-fotos">+{masFotos} {masFotos === 1 ? 'foto' : 'fotos'} en la hoja siguiente</span>}
@@ -142,8 +144,8 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
             {u.version && <p className="h-version">{u.version}</p>}
             <div className="h-chips">
               {f.anio && <span>{f.anio}</span>}
-              {datos.find(([k]) => k === 'Cilindraje') && <span>{datos.find(([k]) => k === 'Cilindraje')?.[1]}</span>}
-              {datos.find(([k]) => k === 'Kilometraje') && <span>{datos.find(([k]) => k === 'Kilometraje')?.[1]}</span>}
+              {chip('Cilindraje') && <span>{chip('Cilindraje')}</span>}
+              {chip('Kilometraje') && <span>{chip('Kilometraje')}</span>}
             </div>
             {verificada && <p className="h-verificado">{Icono.escudo}Verificado en {listaFuentes(fuentes, true)}</p>}
             <div className="h-precio">
@@ -157,15 +159,17 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
 
         <section className="h-bloque">
           <h3>Ficha técnica</h3>
-          <dl className="h-tecnica">
-            {datos.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
-          </dl>
+          {datos.length ? (
+            <dl className="h-tecnica">
+              {datos.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+            </dl>
+          ) : <p className="h-nota h-sin-datos">Las fuentes oficiales no tienen datos de la placa {u.placa}. Pide la ficha completa por WhatsApp.</p>}
         </section>
 
         <div className="h-dos">
           <section className="h-bloque h-valores">
             <h3>Valores pendientes en el SRI</h3>
-            {!c.consultado ? <p className="h-nota">Sin consulta del SRI.</p> : c.pendientes <= 0 ? (
+            {!c.consultado ? <p className="h-nota">El SRI no tiene datos de esta placa.</p> : c.pendientes <= 0 ? (
               <p className="h-al-dia">{Icono.check}Sin valores pendientes</p>
             ) : (
               <table>
@@ -207,6 +211,7 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
 export function HojaGaleria({ u, fotos, numero, n, total, comun }: { u: Unidad; fotos: { id: string; url: string }[]; numero: number; n: number; total: number; comun: Comun }) {
   const f = fichaDe(u)
   const lista = fotos.slice(0, 12)
+  const sobran = fotos.length - lista.length
   return (
     <Hoja clase="h-ficha h-galeria" n={n} total={total} contacto={comun.contacto} fecha={comun.fecha}>
       <Cabecera contacto={comun.contacto} titulo="Fotos del vehículo" subtitulo={`${[f.marca, f.modelo, f.anio].filter(Boolean).join(' ')} · vehículo ${String(numero).padStart(2, '0')}`} placa={u.placa} />
@@ -216,7 +221,7 @@ export function HojaGaleria({ u, fotos, numero, n, total, comun }: { u: Unidad; 
         </div>
         <div className="h-galeria-pie">
           <div><small>{f.marca} {f.modelo} {f.anio}</small><strong>{precio(u.precio)}</strong></div>
-          <p>¿Te gusta? <b>Ven a verlo en persona</b> o pide más fotos y un video por WhatsApp.</p>
+          <p>¿Te gusta? <b>Ven a verlo en persona</b> o pide {sobran === 1 ? 'la otra foto' : sobran > 1 ? `las otras ${sobran} fotos` : 'más fotos'} y un video por WhatsApp.</p>
         </div>
       </div>
     </Hoja>

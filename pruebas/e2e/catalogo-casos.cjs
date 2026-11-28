@@ -1,0 +1,104 @@
+// Catálogo con TODAS las combinaciones de fotos y datos: sin fotos, 1 foto, 2 fotos, 14 fotos, una placa que solo tiene
+// la ATM (AAA0001: Nissan 1976, sin SRI) y una que no existe en ninguna fuente (XXX0000). Comprueba hojas, hoja de fotos, textos, que nada se salga de la hoja, la opción sin hoja de fotos,
+// quitar todas las fotos y el PDF real.   node pruebas/e2e/catalogo-casos.cjs [--url ...]
+const fs = require('fs')
+const path = require('path')
+const { abrirApp, navegador, SALIDA } = require('./comun.cjs')
+
+const FOTOS = (n) => Array.from({ length: n }, (_, i) => path.resolve(__dirname, `fotos/prueba-${(i % 7) + 1}.jpg`))
+
+;(async () => {
+  const app = await abrirApp()
+  const pagina = app.url.replace(/\/?$/, '/') + 'catalogo/'
+  const { b, p, errores } = await navegador(pagina)
+  const fallos = []
+  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const esperar = (f, arg, ms = 20000) => p.waitForFunction(f, { timeout: ms, polling: 200 }, arg).then(() => true, () => false)
+  const hojas = () => p.$$eval('.hoja', (x) => x.length)
+  const hojaDe = (placa) => p.evaluate((pl) => [...document.querySelectorAll('.h-ficha:not(.h-galeria)')].find((h) => h.textContent.includes(pl))?.textContent ?? '', placa)
+  const abrir = (placa) => p.evaluate((pl) => [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes(pl)).click(), placa)
+  const subir = async (placa, n) => {
+    await abrir(placa)
+    const input = await p.waitForSelector('.item-inventario.abierta .gestor-fotos input[type=file]')
+    await input.uploadFile(...FOTOS(n))
+    const ok = await esperar((m) => document.querySelectorAll('.item-inventario.abierta .miniaturas li').length === m, n, 60000)
+    await abrir(placa) // cerrar
+    return ok
+  }
+  const sinDesbordes = () => p.$$eval('.hoja', (x) => x.flatMap((h, i) => {
+    const limite = (h.querySelector('.h-pie, .h-llamada') ?? h).getBoundingClientRect().top
+    return [...h.querySelectorAll('.h-cuerpo > *, .h-portada > :not(.h-agua):not(.h-llamada)')].filter((e) => e.getBoundingClientRect().bottom > limite + 1).map(() => i + 1)
+  }))
+
+  try {
+    await p.reload({ waitUntil: 'networkidle0' })
+    await p.type('#lista-placas', 'MCW0516 -> 3.990\nPJT512 -> 2.800\nJQ051K -> 1.250\nGSD5678 -> 6.500\nAAA0001 -> 999\nXXX0000 -> 500')
+    await p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.startsWith('Agregar 6')).click())
+    exigir(await esperar(() => /agregados|consultadas/.test(document.body.textContent), null, 240000), '6 placas agregadas (una solo en la ATM, otra en ninguna fuente)')
+
+    // Sin ninguna foto: portada + 5 fichas, todas con el recuadro «Pide fotos»
+    exigir((await hojas()) === 7, 'sin fotos: portada + 6 fichas, sin hojas de fotos')
+    exigir((await p.$$('.h-foto.sin-foto')).length === 6, 'sin fotos: las 6 fichas muestran el recuadro de la marca y el año')
+    const soloAtm = await hojaDe('AAA0001')
+    exigir(soloAtm.includes('Modelo160J') && soloAtm.includes('El SRI no tiene datos de esta placa') && !soloAtm.includes('Verificado en'), 'solo ATM: ficha con sus datos, sin deudas inventadas ni sello de verificación')
+    const inexistente = await hojaDe('XXX0000')
+    exigir(inexistente.includes('Las fuentes oficiales no tienen datos de la placa XXX0000') && inexistente.includes('El SRI no tiene datos de esta placa'), 'placa sin datos: lo dice con claridad (sin casillas vacías)')
+    exigir(inexistente.includes('VehículoXXX0000'), 'placa sin datos: el recuadro muestra la placa en vez de quedar vacío')
+    exigir((await p.evaluate(() => document.querySelector('.h-indice').textContent)).includes('Placa XXX0000'), 'placa sin datos: en el índice aparece con su placa')
+
+    // 1 foto (solo principal), 2 fotos (1 en su hoja), 14 fotos (12 en su hoja + aviso de la que falta)
+    exigir(await subir('PJT512', 1), 'PJT512: 1 foto subida')
+    exigir(await subir('JQ051K', 2), 'JQ051K: 2 fotos subidas')
+    exigir(await subir('GSD5678', 14), 'GSD5678: 14 fotos subidas')
+    exigir(await esperar(() => document.querySelectorAll('.h-galeria').length === 2), 'hojas de fotos solo para los que tienen más de una (JQ051K y GSD5678)')
+    exigir((await hojas()) === 9, 'portada + 6 fichas + 2 hojas de fotos')
+    exigir(!(await hojaDe('PJT512')).includes('en la hoja siguiente'), '1 foto: la ficha no promete otra hoja')
+    exigir((await hojaDe('JQ051K')).includes('+1 foto en la hoja siguiente'), '2 fotos: «+1 foto en la hoja siguiente» (singular)')
+    const galeria = await p.evaluate(() => { const g = [...document.querySelectorAll('.h-galeria')].find((h) => h.textContent.includes('GSD5678')); return { fotos: g.querySelectorAll('figure').length, texto: g.textContent } })
+    exigir(galeria.fotos === 12, '14 fotos: la hoja muestra 12 (la principal está en la ficha)')
+    exigir(galeria.texto.includes('pide la otra foto'), '14 fotos: avisa la que no cupo («la otra foto»)')
+    exigir(await esperar(() => [...document.querySelectorAll('.hoja img')].every((i) => i.complete && i.naturalWidth > 0)), 'todas las fotos de las hojas cargaron')
+    const d1 = await sinDesbordes()
+    exigir(!d1.length, `nada se sale de ninguna hoja${d1.length ? ` (hojas ${d1.join(', ')})` : ''}`)
+
+    // Sin hoja de fotos
+    const opcionGaleria = () => p.evaluate(() => [...document.querySelectorAll('.exportar label')].find((l) => l.textContent.includes('hoja de fotos')).querySelector('input').click())
+    await opcionGaleria()
+    exigir((await hojas()) === 7 && !(await p.$('.h-galeria')), 'opción sin hoja de fotos: vuelven a ser 7 hojas')
+    exigir(!(await p.evaluate(() => document.querySelector('.vista-hojas').textContent.includes('en la hoja siguiente'))), 'sin hoja de fotos, ninguna ficha la menciona')
+    await opcionGaleria()
+
+    // Quitar todas las fotos de JQ051K: vuelve al recuadro y desaparece su hoja de fotos
+    await abrir('JQ051K')
+    for (let i = 0; i < 2; i++) {
+      await p.evaluate(() => document.querySelector('.item-inventario.abierta .miniaturas li button[aria-label="Quitar foto"]').click())
+      await esperar((n) => document.querySelectorAll('.item-inventario.abierta .miniaturas li').length === n, 1 - i)
+    }
+    exigir(await esperar(() => document.querySelectorAll('.h-galeria').length === 1), 'sin fotos otra vez: JQ051K pierde su hoja de fotos')
+    exigir(await p.evaluate(() => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes('JQ051K')).querySelector('.h-foto').classList.contains('sin-foto')), 'sin fotos otra vez: vuelve el recuadro de marca y año')
+
+    // PDF real con la mezcla (portada + 6 fichas + 1 hoja de fotos), pedido con «Compartir» en un celular sin menú de compartir
+    const cdp = await p.createCDPSession()
+    const carpeta = fs.mkdtempSync(path.join(SALIDA, 'pdf-casos-'))
+    await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: carpeta })
+    await p.evaluate(() => { navigator.canShare = () => false; [...document.querySelectorAll('button')].find((x) => x.textContent === 'Compartir PDF').click() })
+    await esperar(() => /PDF descargado|No se pudo/.test(document.body.textContent), null, 180000)
+    for (let i = 0; i < 20 && !fs.readdirSync(carpeta).some((f) => f.endsWith('.pdf')); i++) await new Promise((r) => setTimeout(r, 250))
+    const archivo = fs.readdirSync(carpeta).find((f) => f.endsWith('.pdf'))
+    const txt = archivo ? fs.readFileSync(path.join(carpeta, archivo)).toString('latin1') : ''
+    exigir((txt.match(/\/Type \/Page\b/g) ?? []).length === 8, 'PDF desde el celular (sin menú de compartir → se descarga): 8 hojas')
+    await p.setViewport({ width: 1000, height: 900, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
+    for (const [i, h] of (await p.$$('.hoja')).entries()) await h.screenshot({ path: path.join(SALIDA, `casos-hoja-${i + 1}.png`) })
+    fs.rmSync(carpeta, { recursive: true, force: true })
+    exigir(!errores.length, `sin errores de JavaScript${errores.length ? ': ' + errores.join(' | ') : ''}`)
+  } catch (e) {
+    fallos.push(e.message)
+    console.log('FALLA', e.message)
+    await p.screenshot({ path: path.join(SALIDA, 'casos-error.png'), fullPage: true }).catch(() => {})
+  } finally {
+    await b.close()
+    app.cerrar()
+  }
+  console.log(fallos.length ? `\n${fallos.length} FALLA(S)` : '\nCORRECTO')
+  process.exit(fallos.length ? 1 : 0)
+})()

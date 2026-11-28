@@ -2,6 +2,8 @@
 // en una página A4. Los enlaces marcados con data-enlace (WhatsApp, SRI) siguen siendo tocables dentro del PDF.
 export const HOJA = { ancho: 794, alto: 1123 } // A4 a 96 ppp
 const MM = { ancho: 210, alto: 297 }
+// Si una foto no carga (servidor apagado, archivo borrado), se dibuja un recuadro gris en vez de fallar todo el PDF
+const SIN_FOTO = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"><rect width="4" height="3" fill="#e3e8f2"/></svg>')
 
 export async function generarPdf(hojas: HTMLElement[], titulo: string, avance?: (hecho: number, total: number) => void): Promise<Blob> {
   const [{ jsPDF }, { toJpeg, getFontEmbedCSS }] = await Promise.all([import('jspdf'), import('html-to-image')])
@@ -13,7 +15,7 @@ export async function generarPdf(hojas: HTMLElement[], titulo: string, avance?: 
   for (const [i, hoja] of hojas.entries()) {
     avance?.(i, hojas.length)
     const imagen = await toJpeg(hoja, {
-      quality: 0.9, pixelRatio: 2, backgroundColor: '#ffffff', fontEmbedCSS, cacheBust: false,
+      quality: 0.9, pixelRatio: 2, backgroundColor: '#ffffff', fontEmbedCSS, cacheBust: false, imagePlaceholder: SIN_FOTO,
       width: HOJA.ancho, height: HOJA.alto, style: { transform: 'none', margin: '0', boxShadow: 'none' },
     })
     if (i) pdf.addPage('a4', 'portrait')

@@ -25,6 +25,9 @@ export function servidorConsultas(): string {
   try { return configServidor()?.url || localStorage.getItem('ap.placas.servidor') || SERVIDOR_PLACAS } catch { return SERVIDOR_PLACAS }
 }
 
+/** ¿Las consultas van a un servidor propio (en Ecuador, con la AMT) y no al de la nube? */
+export const usaServidorPropio = () => servidorConsultas() !== SERVIDOR_PLACAS
+
 export interface Salud { ok: boolean; version?: string; capacidades?: string[]; fuentes?: Record<string, { ok: boolean; detalle: string }>; sriDirecto?: boolean; conectados?: number }
 
 /** Comprueba la dirección y la clave: devuelve el estado del servidor o un mensaje claro de qué falló. */

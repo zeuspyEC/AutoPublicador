@@ -120,25 +120,38 @@ describe('catálogo: AMT Quito (servidor propio) y relación con AutoPublicador'
     expect([listaFuentes(['SRI']), listaFuentes(['SRI', 'ATM', 'AMT'], true)]).toEqual(['SRI', 'el SRI, la ATM y la AMT'])
     expect(razonesDe(u)).toEqual(expect.arrayContaining([
       'Marca, modelo y año verificados en 3 fuentes oficiales: SRI, ATM y AMT.',
-      'Revisión técnica aprobada el 10/06/2025 (AMT Quito).',
-      'Kilometraje registrado por la AMT en la revisión técnica: 175.729 km (10/06/2025).',
+      'Kilometraje registrado en la revisión técnica: 175.729 km (10/06/2025).',
     ]))
     expect(textoWhatsApp([u], { telefono: '', ubicacion: '' }, 'X')).toContain('Datos verificados en el SRI, la ATM y la AMT.')
   })
   it('ficha: kilometraje de la RTV si el vendedor no escribió otro, revisión técnica y tipo de la AMT', () => {
     const d = Object.fromEntries(fichaDe(unidad({ amt: amt([['2025-06-10', 'APROBADO', 175729]]) })).datos)
-    expect(d.Kilometraje).toBe('175.729 km (RTV 2025)')
-    expect(d['Revisión técnica']).toBe('Aprobado · 10/06/2025')
+    expect(d.Kilometraje).toBe('175.729 km (RTV 06/2025)')
+    expect(d['Revisión técnica']).toBe('Aprobada · 10/06/2025')
+    expect(d.Carrocería).toBe('Automóvil liviano')
     expect(Object.fromEntries(fichaDe(unidad({ kilometraje: '180000', amt: amt([['2025-06-10', 'APROBADO', 175729]]) })).datos).Kilometraje).toBe('180.000 km')
   })
   it('alertas solo para el vendedor: odómetro que bajó, defectos graves, kilometraje escrito menor que el de la RTV', () => {
     const a = alertasDe(unidad({ kilometraje: '100000', amt: amt([['2025-06-10', 'CONDICIONAL', 150000], ['2023-06-01', 'APROBADO', 160000]]) }))
     expect(a).toEqual([
       'El kilometraje bajó de 160.000 km (01/06/2023) a 150.000 km (10/06/2025).',
-      'Última revisión técnica «CONDICIONAL» con defectos graves: parabrisas.',
+      'Última revisión técnica «Condicional» con defectos graves: parabrisas.',
       'Escribiste 100.000 km, pero la revisión técnica de 10/06/2025 registró 150.000 km.',
     ])
     expect(alertasDe(unidad())).toEqual([])
+  })
+  it('vigencia de la RTV, uso promedio por año e historial de revisiones (con fechas reales)', () => {
+    const fin = `${new Date().getFullYear()}-12-31`
+    const hoy = new Date().toISOString().slice(0, 10)
+    const a = amt([[hoy, 'APROBADO', 120000], [`${new Date().getFullYear() - 4}-06-01`, 'APROBADO', 40000]])
+    a.revisiones![0].vence = fin
+    const u = unidad({ amt: a })
+    const d = Object.fromEntries(fichaDe(u).datos)
+    expect(d['RTV vigente hasta']).toBe(fin.split('-').reverse().join('/'))
+    expect(d['Uso promedio']).toMatch(/^\d{1,2}\.\d{3} km por año$/)
+    const r = razonesDe(u)
+    expect(r.some((x) => x.startsWith('Revisión técnica vigente hasta el '))).toBe(true)
+    expect(r).toContain(`2 revisiones técnicas presentadas en Quito desde ${new Date().getFullYear() - 4}.`)
   })
   it('recortarAmt quita las mediciones (pesan y el catálogo no las usa)', () => {
     expect(recortarAmt(amt([['2025-06-10', 'APROBADO', 1]])).revisiones?.[0]).not.toHaveProperty('mediciones')
