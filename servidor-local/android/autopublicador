@@ -354,10 +354,13 @@ instalar_python() {
     "$VENV/bin/python" -m pip install -q aiohttp
 }
 
+# Copia con archivo temporal + mv: el comando que se está ejecutando sigue leyendo su versión vieja
+# (bash lee el script por partes; sobrescribirlo encima rompe al proceso en curso).
+instalar_archivo() { cp "$1" "$2.nuevo" && chmod +x "$2.nuevo" && mv -f "$2.nuevo" "$2"; }
 copiar_comandos() {
-  cp "$CODIGO/servidor-local/android/autopublicador" "$PREFIX/bin/autopublicador" && chmod +x "$PREFIX/bin/autopublicador"
+  instalar_archivo "$CODIGO/servidor-local/android/autopublicador" "$PREFIX/bin/autopublicador"
   mkdir -p "$HOME/.termux/boot"
-  cp "$CODIGO/servidor-local/android/arranque.sh" "$HOME/.termux/boot/autopublicador" && chmod +x "$HOME/.termux/boot/autopublicador"
+  instalar_archivo "$CODIGO/servidor-local/android/arranque.sh" "$HOME/.termux/boot/autopublicador"
 }
 
 admin_cli() { ( cd "$CODIGO/servidor-local" && "$VENV/bin/python" admin.py usuario "$@" ); }
