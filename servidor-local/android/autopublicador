@@ -323,7 +323,7 @@ estado() {
   if salud_admin >/dev/null; then
     local red_admin; red_admin="$(echo "$s" | dato red)"
     echo "  Panel (Wi-Fi):         ${red_admin:+${red_admin%:*}:$ADMIN_PUERTO}$( [ "$ADMIN_SOLO_TAILSCALE" = 1 ] && echo '  (desactivado: solo Tailscale)')"
-    echo "  Panel (Tailscale):     ${ts:+http://$ts:$ADMIN_PUERTO}${ts:-Tailscale no conectado}"
+    if [ -n "$ts" ]; then echo "  Panel (Tailscale):     http://$ts:$ADMIN_PUERTO"; else echo "  Panel (Tailscale):     Tailscale no conectado"; fi
   else
     aviso "El panel de administración está apagado (autopublicador iniciar)."
   fi
