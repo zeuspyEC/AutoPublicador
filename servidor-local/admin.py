@@ -494,11 +494,54 @@ PROCESOS = [("_vigilar_admin", "Vigilante del panel"), ("_vigilar", "Vigilante d
             ("servidor.py", "AutoPublicador"), ("cloudflared", "Túnel https"), ("sshd", "SSH"), ("Xtigervnc", "Escritorio VNC")]
 
 
+def _sysinfo() -> tuple[float, list[float]] | None:
+    """Tiempo encendido y carga con la llamada sysinfo() de Linux: Android 8+ (SELinux) bloquea leer
+    /proc/uptime y /proc/loadavg a las apps, pero la llamada al sistema sí está permitida."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        import ctypes
+        import ctypes.util
+
+        class SysInfo(ctypes.Structure):
+            _fields_ = [("uptime", ctypes.c_long), ("loads", ctypes.c_ulong * 3), ("relleno", ctypes.c_char * 256)]
+
+        libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so", use_errno=True)
+        info = SysInfo()
+        if libc.sysinfo(ctypes.byref(info)) != 0:
+            return None
+        return float(info.uptime), [round(x / 65536, 2) for x in info.loads]
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def tiempo_encendido() -> float | None:
+    """Segundos desde que se encendió el teléfono (incluye el tiempo dormido)."""
+    try:
+        return time.clock_gettime(time.CLOCK_BOOTTIME)  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        pass
+    si = _sysinfo()
+    if si:
+        return si[0]
+    partes = leer("/proc/uptime").split()
+    return float(partes[0]) if partes else None
+
+
+def carga_sistema() -> list[float] | None:
+    try:
+        return [round(x, 2) for x in os.getloadavg()]
+    except (AttributeError, OSError):
+        pass
+    si = _sysinfo()
+    return si[1] if si else None
+
+
 def procesos() -> list[dict]:
     """Procesos del servidor (los de Termux son del mismo usuario, así que /proc los muestra)."""
     if not Path("/proc").is_dir():
         return []
-    uptime = float((leer("/proc/uptime").split() or ["0"])[0])
+    uptime = tiempo_encendido() or 0.0
     tick = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
     lista = []
     for d in Path("/proc").iterdir():
@@ -594,15 +637,12 @@ async def estado(request: web.Request):
         avisos.append({"nivel": "aviso", "texto": f"Batería al {bat['porcentaje']} % y sin cargar."})
     if conf.get("PUBLICO") == "1" and not leer(str(e.base / "tunel.txt")).strip():
         avisos.append({"nivel": "aviso", "texto": "El acceso https de la app está activado pero el túnel no está abierto."})
-    uptime = leer("/proc/uptime").split()
-    try:
-        carga = list(os.getloadavg())
-    except (AttributeError, OSError):
-        carga = None
+    encendido = tiempo_encendido()
+    carga = carga_sistema()
     return json_r({
         "panel": {"version": VERSION, "pid": os.getpid()},
         "servidor": {"responde": bool(app), "salud": app, "vigilante": proceso_vivo(e.base / "vigilante.pid"), "version": (leer(str(e.base / "app" / "version.txt")) or "").strip()},
-        "dispositivo": {"encendidoSeg": int(float(uptime[0])) if uptime else None, "carga": carga, "memoria": mem, "discos": dsk, "bateria": bat,
+        "dispositivo": {"encendidoSeg": int(encendido) if encendido is not None else None, "carga": carga, "memoria": mem, "discos": dsk, "bateria": bat,
                         "procProc": Path("/proc").is_dir()},
         "red": {"wifi": (app or {}).get("red"), "publico": leer(str(e.base / "tunel.txt")).strip() or None, "puertoApp": conf["PUERTO"]},
         "procesos": procs, "respaldos": {"ultimo": lista_resp[0] if lista_resp else None, "cantidad": len(lista_resp), "hora": conf["HORA_RESPALDO"]},
