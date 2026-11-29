@@ -24,7 +24,8 @@ SUSTITUTO = textwrap.dedent("""
     if orden == "lento":
         time.sleep(3)
     print(f"✔ hecho: {orden}")
-    sys.exit(1 if orden in ("falla", "reiniciar-falla") else 0)
+    falla_ssh = orden == "ssh-iniciar" and pathlib.Path(sys.argv[0]).with_name("falla-ssh").exists()
+    sys.exit(1 if orden in ("falla", "reiniciar-falla") or falla_ssh else 0)
 """)
 
 
@@ -282,6 +283,88 @@ class RespaldosYRegistros(Base):
         self.assertIn("AutoPublicador no responde.", [x["texto"] for x in e["avisos"]])
         self.assertEqual(e["red"]["puertoApp"], "8796")
         self.assertIn("discos", e["dispositivo"])
+
+
+def llave_ed25519(semilla: int, comentario: str = "mi-pc") -> str:
+    import base64
+    import struct
+    blob = struct.pack(">I", 11) + b"ssh-ed25519" + struct.pack(">I", 32) + bytes([semilla]) * 32
+    return f"ssh-ed25519 {base64.b64encode(blob).decode()} {comentario}"
+
+
+class LlavesSsh(Base):
+    async def get_application(self):
+        app = await super().get_application()
+        self.archivo = self.base / ".ssh" / "authorized_keys"
+        app[a.ENTORNO].llaves = self.archivo
+        return app
+
+    async def test_autorizar_listar_y_quitar(self):
+        csrf = await self.entrar()
+        self.assertEqual(await (await self.client.get("/api/ssh-llaves")).json(), [])
+        r = await self.client.post("/api/ssh-llaves", json={"llave": llave_ed25519(7)}, headers={"X-CSRF": csrf})
+        self.assertEqual(r.status, 201, await r.text())
+        llave = (await r.json())["llave"]
+        self.assertTrue(llave["huella"].startswith("SHA256:"))
+        self.assertEqual(llave["comentario"], "mi-pc")
+        # repetida: no se duplica
+        r = await self.client.post("/api/ssh-llaves", json={"llave": llave_ed25519(7, "otro-nombre")}, headers={"X-CSRF": csrf})
+        self.assertEqual(r.status, 200)
+        await self.client.post("/api/ssh-llaves", json={"llave": llave_ed25519(9, "laptop")}, headers={"X-CSRF": csrf})
+        lista = await (await self.client.get("/api/ssh-llaves")).json()
+        self.assertEqual([x["comentario"] for x in lista], ["mi-pc", "laptop"])
+        self.assertNotIn("linea", lista[0])
+        self.assertEqual(len(self.archivo.read_text().splitlines()), 2)
+        r = await self.client.delete(f"/api/ssh-llaves/{llave['id']}", headers={"X-CSRF": csrf})
+        self.assertEqual(r.status, 200)
+        self.assertEqual([x["comentario"] for x in await (await self.client.get("/api/ssh-llaves")).json()], ["laptop"])
+        self.assertEqual((await self.client.delete(f"/api/ssh-llaves/{llave['id']}", headers={"X-CSRF": csrf})).status, 404)
+        acciones = [json.loads(x)["accion"] for x in (self.base / "admin" / "auditoria.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertIn("autorizar llave SSH", acciones)
+        self.assertIn("quitar llave SSH", acciones)
+
+    async def test_rechaza_lo_que_no_es_llave_y_conserva_lineas_ajenas(self):
+        self.archivo.parent.mkdir(parents=True)
+        self.archivo.write_text('command="x" ssh-ed25519 AAAA raro\n' + llave_ed25519(3, "vieja") + "\n", encoding="utf-8")
+        csrf = await self.entrar()
+        for mala in ["hola", "ssh-ed25519 corto", llave_ed25519(1) + "\nssh-rsa " + "A" * 60, "ssh-dss " + "A" * 60, 'command="rm -rf /" ' + llave_ed25519(1)]:
+            r = await self.client.post("/api/ssh-llaves", json={"llave": mala}, headers={"X-CSRF": csrf})
+            self.assertEqual(r.status, 400, mala)
+        await self.client.post("/api/ssh-llaves", json={"llave": llave_ed25519(4, "nueva")}, headers={"X-CSRF": csrf})
+        lineas = self.archivo.read_text().splitlines()
+        self.assertEqual(lineas[0], 'command="x" ssh-ed25519 AAAA raro')  # lo que no entiende no lo toca
+        self.assertEqual(len(lineas), 3)
+
+    async def test_lector_no_puede_y_sin_csrf_no(self):
+        csrf = await self.entrar("lector", "clave-segura-2")
+        self.assertEqual((await self.client.get("/api/ssh-llaves")).status, 200)
+        self.assertEqual((await self.client.post("/api/ssh-llaves", json={"llave": llave_ed25519(5)}, headers={"X-CSRF": csrf})).status, 403)
+        await self.client.delete("/api/sesion", headers={"X-CSRF": csrf})
+        await self.entrar()
+        self.assertEqual((await self.client.post("/api/ssh-llaves", json={"llave": llave_ed25519(5)})).status, 403)
+        self.assertFalse(self.archivo.exists())
+
+    async def test_activar_ssh_que_falla_deja_la_config_como_estaba(self):
+        csrf = await self.entrar()
+        (self.base / "falla-ssh").touch()
+        r = await self.client.put("/api/config", json={"valores": {"SSH": "1"}}, headers={"X-CSRF": csrf})
+        self.assertEqual(r.status, 500)
+        self.assertNotIn("SSH=1", (self.base / "ajustes.conf").read_text())
+        (self.base / "falla-ssh").unlink()
+        r = await self.client.put("/api/config", json={"valores": {"SSH": "1"}}, headers={"X-CSRF": csrf})
+        self.assertEqual(r.status, 200, await r.text())
+        self.assertIn("SSH=1", (self.base / "ajustes.conf").read_text())
+
+    def test_huella_igual_a_ssh_keygen(self):
+        import shutil
+        import subprocess
+        if not shutil.which("ssh-keygen"):
+            self.skipTest("sin ssh-keygen")
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "k.pub"
+            f.write_text(llave_ed25519(7) + "\n")
+            salida = subprocess.run(["ssh-keygen", "-lf", str(f)], capture_output=True, text=True).stdout
+        self.assertIn(a.llaves_de_texto(llave_ed25519(7))[0]["huella"], salida)
 
 
 class LineaDeComandos(unittest.TestCase):

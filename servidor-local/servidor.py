@@ -45,7 +45,8 @@ MAX_FOTO_BYTES = 6 * 1024 * 1024
 
 ORIGENES = [re.compile(r"^https://zeuspyec\.github\.io$"), re.compile(r"^http://localhost(:\d+)?$"), re.compile(r"^http://127\.0\.0\.1(:\d+)?$"),
             re.compile(r"^http://192\.168\.\d+\.\d+(:\d+)?$"), re.compile(r"^http://10\.\d+\.\d+\.\d+(:\d+)?$"),
-            re.compile(r"^http://172\.(1[6-9]|2\d|3[01])\.\d+\.\d+(:\d+)?$")]
+            re.compile(r"^http://172\.(1[6-9]|2\d|3[01])\.\d+\.\d+(:\d+)?$"),
+            re.compile(r"^http://100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+(:\d+)?$")]  # Tailscale (100.64.0.0/10)
 CONSULTAS_CON_CLAVE = os.environ.get("AP_CONSULTAS_CON_CLAVE", "") in ("1", "si", "sí", "true")
 ORIGENES += [re.compile("^" + re.escape(o.strip()) + "$") for o in os.environ.get("AP_ORIGENES", "").split(",") if o.strip()]
 

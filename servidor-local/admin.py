@@ -16,6 +16,7 @@ Variables: AP_BASE (carpeta ~/autopublicador), AP_ADMIN_PUERTO (8799), AP_ADMIN_
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import ipaddress
@@ -34,7 +35,7 @@ from typing import Any, Awaitable, Callable
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "admin_web"
 COOKIE = "ap_admin"
@@ -295,6 +296,7 @@ class Entorno:
     ocupado: asyncio.Lock | None = None
     http: ClientSession | None = None
     bateria: tuple[float, dict | None] = (0.0, None)
+    llaves: Path | None = None  # ~/.ssh/authorized_keys de Termux
 
     @property
     def admin(self) -> Path:
@@ -836,12 +838,13 @@ async def aplicar_config(e: Entorno, cambiados: list[str], nuevos: dict[str, str
         await ejecutar(e, ["reiniciar"], 150, salida)
         ok = await esperar_app(e)
         salida.append("✔ Responde en el puerto nuevo." if ok else "✖ No respondió en el puerto nuevo.")
+    # Encender algo que falla (p. ej. SSH sin OpenSSH) también cuenta como fallo: la configuración vuelve a como estaba
     if ok and "PUBLICO" in cambiados:
-        await ejecutar(e, ["publico" if nuevos["PUBLICO"] == "1" else "publico-cerrar"], 120, salida)
+        ok = await ejecutar(e, ["publico" if nuevos["PUBLICO"] == "1" else "publico-cerrar"], 120, salida) == 0 or nuevos["PUBLICO"] != "1"
     if ok and "SSH" in cambiados:
-        await ejecutar(e, ["ssh-iniciar" if nuevos["SSH"] == "1" else "ssh-detener"], 120, salida)
+        ok = await ejecutar(e, ["ssh-iniciar" if nuevos["SSH"] == "1" else "ssh-detener"], 120, salida) == 0 or nuevos["SSH"] != "1"
     if ok and "ESCRITORIO" in cambiados and nuevos["ESCRITORIO"] == "1":
-        await ejecutar(e, ["escritorio"], 120, salida)
+        ok = await ejecutar(e, ["escritorio"], 120, salida) == 0
     return ok
 
 
@@ -870,7 +873,7 @@ async def guardar_config(request: web.Request):
         salida = [f"Guardado: {', '.join(f'{k}={nuevos[k]}' for k in cambiados)}" + (f" (copia previa: {copia.name})" if copia else "")]
         ok = await aplicar_config(e, cambiados, nuevos, salida)
         if not ok:
-            # Si el servidor no volvió, se deja todo como estaba
+            # Si el servidor no volvió (o lo que se encendió falló), se deja todo como estaba
             if copia:
                 shutil.copy2(copia, e.conf)
             salida.append("↩ Se restauró la configuración anterior.")
@@ -942,6 +945,90 @@ async def restaurar_respaldo(request: web.Request):
     return json_r(t.resumen(), 202)
 
 
+# ── llaves SSH (acceso de consola por Tailscale; sshd solo acepta llaves) ──
+LLAVE_SSH = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) "
+                       r"([A-Za-z0-9+/]{40,}={0,3})(?: ([\x20-\x7e]{0,100}))?$")
+
+
+def leer_llaves(ruta: Path) -> list[dict]:
+    return llaves_de_texto(leer(str(ruta)))
+
+
+def llaves_de_texto(texto: str) -> list[dict]:
+    lista = []
+    for linea in texto.splitlines():
+        m = LLAVE_SSH.match(linea.strip())
+        if not m:
+            continue
+        try:
+            blob = base64.b64decode(m.group(2), validate=True)
+        except ValueError:
+            continue
+        lista.append({"id": hashlib.sha256(blob).hexdigest()[:24], "tipo": m.group(1), "comentario": (m.group(3) or "").strip(),
+                      "huella": "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("="), "linea": linea.strip()})
+    return lista
+
+
+def escribir_llaves(ruta: Path, lineas: list[str]) -> None:
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(ruta.parent, 0o700)
+    except OSError:
+        pass
+    tmp = ruta.with_name(ruta.name + ".nuevo")
+    tmp.write_text("".join(x + "\n" for x in lineas), encoding="utf-8", newline="\n")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, ruta)
+
+
+async def ver_llaves(request: web.Request):
+    e = request.app[ENTORNO]
+    assert e.llaves
+    return json_r([{k: v for k, v in x.items() if k != "linea"} for x in leer_llaves(e.llaves)])
+
+
+@requiere_admin
+async def agregar_llave(request: web.Request):
+    e, s = request.app[ENTORNO], request[SESION]
+    assert e.llaves
+    try:
+        llave = str((await request.json()).get("llave", "")).strip()
+    except ValueError:
+        return json_r({"error": "Datos no válidos."}, 400)
+    m = LLAVE_SSH.match(llave)
+    try:
+        valida = bool(m) and len(base64.b64decode(m.group(2), validate=True)) >= 32  # type: ignore[union-attr]
+    except ValueError:
+        valida = False
+    if not valida:
+        auditar(e, s.usuario, request.remote or "?", "autorizar llave SSH", "rechazado")
+        return json_r({"error": "Eso no es una llave pública SSH (una sola línea que empieza con ssh-ed25519 …)."}, 400)
+    actuales = leer_llaves(e.llaves)
+    nueva = llaves_de_texto(llave)[0]
+    if any(x["id"] == nueva["id"] for x in actuales):
+        return json_r({"ok": True, "llave": {k: v for k, v in nueva.items() if k != "linea"}, "aviso": "Esa llave ya estaba autorizada."})
+    otras = [ln for ln in leer(str(e.llaves)).splitlines() if ln.strip()]
+    escribir_llaves(e.llaves, otras + [llave])
+    auditar(e, s.usuario, request.remote or "?", "autorizar llave SSH", "ok", {"huella": nueva["huella"], "comentario": nueva["comentario"]})
+    return json_r({"ok": True, "llave": {k: v for k, v in nueva.items() if k != "linea"}}, 201)
+
+
+@requiere_admin
+async def quitar_llave(request: web.Request):
+    e, s = request.app[ENTORNO], request[SESION]
+    assert e.llaves
+    ident = request.match_info["id"]
+    quitar = {x["linea"] for x in leer_llaves(e.llaves) if x["id"] == ident}
+    if not quitar:
+        return json_r({"error": "Esa llave no está autorizada."}, 404)
+    escribir_llaves(e.llaves, [ln for ln in leer(str(e.llaves)).splitlines() if ln.strip() and ln.strip() not in quitar])
+    auditar(e, s.usuario, request.remote or "?", "quitar llave SSH", "ok", ident)
+    return json_r({"ok": True})
+
+
 async def ping(_request: web.Request):
     return json_r({"ok": True, "servicio": "AutoPublicador · administración", "version": VERSION})
 
@@ -957,7 +1044,8 @@ def crear_app(base: Path | None = None, comando: list[str] | None = None, espera
     if comando is None:
         ruta = os.environ.get("AP_ADMIN_COMANDO") or shutil.which("autopublicador") or str(RAIZ / "android" / "autopublicador")
         comando = ["bash", ruta]
-    e = Entorno(base=base, comando=comando, espera_salud=espera_salud or int(os.environ.get("AP_ADMIN_ESPERA_SALUD", "45")))
+    e = Entorno(base=base, comando=comando, espera_salud=espera_salud or int(os.environ.get("AP_ADMIN_ESPERA_SALUD", "45")),
+                llaves=Path(os.environ.get("AP_SSH_LLAVES", str(Path.home() / ".ssh" / "authorized_keys"))))
     e.admin.mkdir(parents=True, exist_ok=True)
     app = web.Application(middlewares=[seguridad, autenticacion], client_max_size=64 * 1024)
     app[ENTORNO] = e
@@ -1002,6 +1090,9 @@ def crear_app(base: Path | None = None, comando: list[str] | None = None, espera
     r.add_put("/api/config", guardar_config)
     r.add_post("/api/config/revertir", revertir_config)
     r.add_get("/api/respaldos", ver_respaldos)
+    r.add_get("/api/ssh-llaves", ver_llaves)
+    r.add_post("/api/ssh-llaves", agregar_llave)
+    r.add_delete("/api/ssh-llaves/{id}", quitar_llave)
     r.add_get("/api/respaldos/{nombre}", descargar_respaldo)
     r.add_post("/api/respaldos/{nombre}/restaurar", restaurar_respaldo)
     return app

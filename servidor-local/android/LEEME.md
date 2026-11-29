@@ -64,6 +64,23 @@ duplicados, archivar registros, abrir o cerrar el acceso https de la app, SSH, e
 (puerto, hora del respaldo, cuántos se guardan, accesos) con copia previa, aplicación por componente y reversión
 automática si el servidor no vuelve; restaurar o descargar respaldos; sesiones abiertas; historial de operaciones.
 
+## 3b. Conectar tu PC de una vez (SSH con llave + panel)
+
+En la PC (Windows, con Tailscale conectado en la misma cuenta), doble clic en `servidor-local\conectar-telefono.bat`.
+Pide solo la contraseña del usuario `admin` del panel y hace el resto: encuentra el teléfono en Tailscale, lo actualiza si
+su panel es antiguo, crea una llave SSH propia de esa PC (`~/.ssh/autopublicador_ed25519`), la autoriza en el teléfono,
+activa SSH (queda activado tras reiniciar el teléfono), configura `ssh autopublicador` y lo prueba. Después:
+
+```text
+ssh autopublicador                          consola de Termux (editar con nano, ver procesos, sqlite3, etc.)
+ssh autopublicador "autopublicador estado"  un comando suelto
+scp archivo autopublicador:~/               copiar archivos (y al revés)
+ssh autopublicador-escritorio               túnel al escritorio de Kali → visor VNC en localhost:5901
+```
+
+Otra PC u otro equipo: ejecuta el mismo script allí, o pega su llave pública en el panel → «Llaves SSH». Para quitarle
+el acceso: panel → «Llaves SSH» → «Quitar» (queda en el historial de operaciones).
+
 ## 4. Seguridad
 
 * **Usuarios propios del panel** (distintos de la clave de la app), con rol `admin` o `lector` (solo mira).

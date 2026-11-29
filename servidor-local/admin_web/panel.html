@@ -98,6 +98,17 @@
       </section>
 
       <section class="tarjeta">
+        <h2>Llaves SSH (consola por Tailscale)</h2>
+        <p class="ayuda">SSH en el puerto 8022, solo con estas llaves (nunca con contraseña). Actívalo en Configuración → SSH.</p>
+        <div id="llaves"></div>
+        <form id="form-llave" class="config solo-admin">
+          <label>Llave pública de tu equipo (una línea: ssh-ed25519 AAAA… nombre)<textarea name="llave" rows="3" required spellcheck="false"></textarea></label>
+          <button class="boton" type="submit">Autorizar llave</button>
+          <p id="msg-llave" role="status"></p>
+        </form>
+      </section>
+
+      <section class="tarjeta">
         <h2>Sesiones y contraseña</h2>
         <div id="sesiones"></div>
         <form id="form-clave" class="config">

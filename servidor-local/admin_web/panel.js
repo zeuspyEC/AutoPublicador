@@ -73,7 +73,7 @@ async function abrirPanel() {
   $('entrar').hidden = true; $('panel').hidden = false; $('salir').hidden = false
   $('quien').textContent = `${sesion.usuario} · ${sesion.rol === 'admin' ? 'administrador' : 'solo lectura'}`
   for (const n of document.querySelectorAll('.solo-admin')) n.hidden = sesion.rol !== 'admin'
-  await Promise.allSettled([cargarEstado(), cargarAcciones(), cargarConfig(), cargarRegistro(), cargarRespaldos(), cargarTareas(), cargarAuditoria(), cargarSesiones()])
+  await Promise.allSettled([cargarEstado(), cargarAcciones(), cargarConfig(), cargarRegistro(), cargarRespaldos(), cargarTareas(), cargarAuditoria(), cargarSesiones(), cargarLlaves()])
 }
 
 // ── estado ──
@@ -236,6 +236,27 @@ async function cargarSesiones() {
     sesion.rol === 'admin' && !s.actual ? el('button', { type: 'button', clase: 'boton chico peligro', onclick: async () => { await api(`/api/sesiones/${s.id}`, { method: 'DELETE' }).catch((e) => alert(e.message)); cargarSesiones() } }, 'Revocar') : '']), [1]))
 }
 
+// ── llaves SSH ──
+async function cargarLlaves() {
+  const lista = await api('/api/ssh-llaves')
+  if (!lista.length) { vaciar($('llaves'), el('p', { clase: 'ayuda' }, 'Ninguna llave autorizada: SSH no acepta a nadie.')); return }
+  vaciar($('llaves'), tabla(['Equipo', 'Tipo', 'Huella', ''], lista.map((k) => [k.comentario || '(sin nombre)', k.tipo, k.huella,
+    sesion.rol === 'admin' ? el('button', { type: 'button', clase: 'boton chico peligro', onclick: async () => {
+      if (!confirm(`¿Quitar la llave de «${k.comentario || k.huella}»? Ese equipo ya no podrá entrar por SSH.`)) return
+      await api(`/api/ssh-llaves/${k.id}`, { method: 'DELETE' }).catch((e) => alert(e.message)); cargarLlaves(); cargarAuditoria().catch(() => {})
+    } }, 'Quitar') : '']), [1, 2]))
+}
+
+async function agregarLlave(ev) {
+  ev.preventDefault()
+  const f = new FormData(ev.target)
+  try {
+    const r = await api('/api/ssh-llaves', { method: 'POST', body: JSON.stringify({ llave: String(f.get('llave')).trim() }) })
+    $('msg-llave').textContent = r.aviso || `Autorizada: ${r.llave.huella}`
+    ev.target.reset(); cargarLlaves(); cargarAuditoria().catch(() => {})
+  } catch (e) { $('msg-llave').textContent = e.message }
+}
+
 async function cambiarClave(ev) {
   ev.preventDefault()
   const f = new FormData(ev.target)
@@ -249,6 +270,7 @@ async function cambiarClave(ev) {
 // ── arranque ──
 $('form-entrar').addEventListener('submit', entrar)
 $('form-clave').addEventListener('submit', cambiarClave)
+$('form-llave').addEventListener('submit', agregarLlave)
 $('salir').addEventListener('click', async () => { await api('/api/sesion', { method: 'DELETE' }).catch(() => {}); mostrarEntrada() })
 $('registro').addEventListener('change', () => cargarRegistro().catch(() => {}))
 $('en-vivo').addEventListener('change', () => cargarRegistro().catch(() => {}))
