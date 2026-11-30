@@ -31,6 +31,8 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tarfile
+from zlib import error as zlib_error
 import tempfile
 import time
 import urllib.error
@@ -605,13 +607,36 @@ privada de Termux: la ves en el administrador de archivos y en la galería, y si
 
   fotos/       una carpeta por vehículo («PLACA - Marca Modelo Año»), con las fotos en el orden del catálogo
   fotos/quitados/   vehículos o fotos que se quitaron del catálogo (no se borran solos; bórralos tú si ya no sirven)
-  respaldos/   las copias completas más recientes (catálogo, fotos, clave y ajustes): se restauran con
-               «autopublicador importar respaldos/<archivo>.tar.gz» en este u otro teléfono o computadora
+  respaldos/   las copias completas más recientes (catálogo, fotos y ajustes): se restauran con
+               «autopublicador importar respaldos/<archivo>.tar.gz» en este u otro teléfono o computadora.
+               NO llevan la clave del negocio ni las contraseñas del panel (esta carpeta la puede leer cualquier
+               app con permiso de almacenamiento): al restaurar se conserva la clave del servidor que la recibe;
+               en un teléfono nuevo se crea otra y se comparte el enlace nuevo con el equipo
   vehiculos.csv   lista de vehículos (ábrela con Excel u Hojas de cálculo)
 
 Los originales (y los puntos de restauración) siguen en el servidor: borrar algo aquí no borra nada del catálogo.
 Para tener una copia fuera del teléfono, copia la carpeta «respaldos» a una computadora o a una memoria.
 """
+
+
+# Lo que NO sale a la carpeta compartida del teléfono (la puede leer cualquier app con permiso de almacenamiento)
+SECRETOS_RESPALDO = frozenset({"clave.txt", "config/usuarios.json", "config/puerta.conf"})
+
+
+def copia_sin_secretos(origen: Path, final: Path) -> None:
+    """Copia de una copia completa sin la clave del negocio ni las contraseñas del panel; solo archivos y carpetas
+    (nada de enlaces). Se escribe aparte y se renombra al terminar: nunca queda una copia a medias con el nombre final."""
+    parcial = final.with_name(final.name + ".parcial")
+    try:
+        with tarfile.open(origen, "r:gz") as ent, tarfile.open(parcial, "w:gz", compresslevel=1) as sal:
+            for m in ent:
+                if m.name.removeprefix("./") in SECRETOS_RESPALDO or not (m.isfile() or m.isdir()):
+                    continue
+                sal.addfile(m, ent.extractfile(m) if m.isfile() else None)
+        os.replace(parcial, final)
+    except BaseException:
+        parcial.unlink(missing_ok=True)
+        raise
 
 
 def copia_visible(r: Rutas, destino: Path, copias: int = 3) -> dict:
@@ -676,16 +701,20 @@ def copia_visible(r: Rutas, destino: Path, copias: int = 3) -> dict:
                 shutil.copyfile(origen, parcial)
                 os.replace(parcial, final)
                 cuenta["copiadas"] += 1
-    # Copias completas: las más recientes, tal cual (se restauran con «autopublicador importar»)
+    # Copias completas más recientes, sin secretos (se restauran con «autopublicador importar»). Una copia completa no
+    # cambia después de creada: si ya está aquí (con su nombre final) no se vuelve a copiar.
     carpeta_resp = destino / "respaldos"
     carpeta_resp.mkdir(parents=True, exist_ok=True)
     completas = sorted(r.raiz.parent.glob("autopublicador-*.tar.gz"), reverse=True)[:copias]
+    cuenta["respaldosConProblemas"] = []
     for a in completas:
         final = carpeta_resp / a.name
-        if not (final.exists() and final.stat().st_size == a.stat().st_size):
-            parcial = final.with_name(final.name + ".parcial")
-            shutil.copyfile(a, parcial)
-            os.replace(parcial, final)
+        if final.exists():
+            continue
+        try:
+            copia_sin_secretos(a, final)
+        except (tarfile.TarError, EOFError, OSError, zlib_error) as e:
+            cuenta["respaldosConProblemas"].append(f"{a.name}: no se pudo leer ({e.__class__.__name__}); se omite")
     nombres = {a.name for a in completas}
     for viejo in carpeta_resp.glob("autopublicador-*.tar.gz"):
         if viejo.name not in nombres:
@@ -759,8 +788,10 @@ def texto(orden: str, x) -> str:
                 f"  Base de datos {tam(x['baseDatos'])} · {x['fotosOriginales']['cantidad']} fotos originales {tam(x['fotosOriginales']['bytes'])} · "
                 f"crecimiento ≈ {tam(x['crecimientoDiario'])} por día · {ensayo_txt}.")
     if orden == "copia-visible":
-        return (f"✔ Copia visible al día en {x['destino']}: {x['vehiculos']} vehículos, {x['fotos']} fotos "
-                f"({x['copiadas']} copiadas ahora, {x['renombradas']} reordenadas, {x['aQuitados']} a «quitados») y {len(x['respaldos'])} copias completas.")
+        texto = (f"✔ Copia visible al día en {x['destino']}: {x['vehiculos']} vehículos, {x['fotos']} fotos "
+                 f"({x['copiadas']} copiadas ahora, {x['renombradas']} reordenadas, {x['aQuitados']} a «quitados») y "
+                 f"{len(x['respaldos']) - len(x['respaldosConProblemas'])} copias completas (sin la clave ni las contraseñas).")
+        return texto + "".join(f"\n⚠ {p}" for p in x["respaldosConProblemas"])
     if orden == "ensayo":
         if x["ok"]:
             return (f"✔ Ensayo de restauración del punto {x['id']}: {x['unidades']} vehículos y {x['fotosVerificadas']} de {x['fotos']} fotos "

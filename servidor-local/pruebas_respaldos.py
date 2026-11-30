@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import tarfile
 import tempfile
 import time
 import unittest
@@ -228,10 +229,28 @@ class Respaldos(AioHTTPTestCase):
         destino = Path(self.tmp.name) / "visible"
         resp = Path(self.tmp.name) / "respaldos"
         resp.mkdir(exist_ok=True)
+        # Copias completas como las del comando diario: base, clave, fotos y config (con las contraseñas del panel)
+        fuente = Path(self.tmp.name) / "fuente"
+        (fuente / "config").mkdir(parents=True)
+        (fuente / "fotos" / "PRB0123").mkdir(parents=True)
+        (fuente / "autopublicador.db").write_bytes(b"base")
+        (fuente / "clave.txt").write_text("clave-secreta")
+        (fuente / "config" / "usuarios.json").write_text('{"admin": "hash"}')
+        (fuente / "config" / "ajustes.conf").write_text("PUBLICO=1\n")
+        (fuente / "fotos" / "PRB0123" / "a.jpg").write_bytes(b"jpg")
         for dia in ("26", "27", "28", "29"):
-            (resp / f"autopublicador-2026-11-{dia}_030000.tar.gz").write_bytes(b"copia " + dia.encode())
+            with tarfile.open(resp / f"autopublicador-2026-11-{dia}_030000.tar.gz", "w:gz") as t:
+                t.add(fuente, arcname=".")
+        (resp / "autopublicador-2026-11-25_030000.tar.gz").write_bytes(b"no es una copia")  # más vieja: no se copia
         x = rp.copia_visible(self.r, destino)
         self.assertEqual((x["vehiculos"], x["fotos"], x["copiadas"]), (2, 3, 3))
+        with tarfile.open(destino / "respaldos" / "autopublicador-2026-11-29_030000.tar.gz") as t:
+            nombres = {n.removeprefix("./") for n in t.getnames()}
+        self.assertIn("autopublicador.db", nombres)
+        self.assertIn("fotos/PRB0123/a.jpg", nombres)
+        self.assertIn("config/ajustes.conf", nombres)
+        self.assertFalse(nombres & {"clave.txt", "config/usuarios.json"}, "la carpeta compartida no lleva secretos")
+        self.assertEqual(x["respaldosConProblemas"], [])
         carpetas = sorted(d.name.split(" ")[0] for d in (destino / "fotos").iterdir() if d.name != "quitados")
         self.assertEqual(carpetas, ["PRB0123", "TST4567"])
         prb = next((destino / "fotos").glob("PRB0123*"))
