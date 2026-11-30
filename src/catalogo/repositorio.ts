@@ -186,6 +186,18 @@ interface Espejo { clave: string; unidades: Unidad[]; fotos: Record<string, Foto
 
 /** Sin conexión con el servidor (red caída, sin señal, servidor apagado): el cambio queda en la cola. */
 class ErrorRed extends Error {}
+/** El servidor respondió, pero no puede atender AHORA (clave cambiada 401, freno 429, reinicio o puerta caída 5xx): el
+ * cambio se conserva y se reintenta. Solo un rechazo por datos no válidos (400, 404, 413…) saca un cambio de la cola. */
+class ErrorReintentable extends Error {
+  estado: number
+  constructor(mensaje: string, estado: number) { super(mensaje); this.estado = estado }
+}
+const reintentable = (estado: number) => estado === 401 || estado === 403 || estado === 408 || estado === 425 || estado === 429 || estado >= 500
+async function comprobar(r: Response, permitir404 = false): Promise<void> {
+  if (r.ok || (permitir404 && r.status === 404)) return
+  const mensaje = String((await r.json().catch(() => null))?.error ?? `El servidor respondió ${r.status}`)
+  throw reintentable(r.status) ? new ErrorReintentable(mensaje, r.status) : new Error(mensaje)
+}
 
 const IGNORAR = new Set(['actualizado', 'edicion'])
 const igual = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
@@ -236,9 +248,8 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   }
   async function pedir<T>(ruta: string, init: RequestInit = {}): Promise<T> {
     const r = await pedirCrudo(ruta, init)
-    const j = await r.json().catch(() => null)
-    if (!r.ok) throw new Error(j?.error ?? `El servidor respondió ${r.status}`)
-    return j as T
+    if (!r.ok) await comprobar(r)
+    return (await r.json().catch(() => null)) as T
   }
 
   // ── copia de lectura (lo último que se supo del servidor) ──
@@ -305,7 +316,10 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         if (vista) alCambiarUI?.({ tipo: 'unidad', unidad: vista }); else alCambiarUI?.({ tipo: 'borrada', placa: o.placa })
         return 'listo'
       }
-      if (!r.ok) throw new Error(j?.error ?? `El servidor respondió ${r.status}`)
+      if (!r.ok) {
+        const mensaje = String(j?.error ?? `El servidor respondió ${r.status}`)
+        throw reintentable(r.status) ? new ErrorReintentable(mensaje, r.status) : new Error(mensaje)
+      }
       const guardada = (j && j.placa ? j : o.unidad) as Unidad
       await fijarUnidad(guardada)
       await quitarOp(o.id)
@@ -315,18 +329,18 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     }
     if (o.tipo === 'borrar') {
       const r = await pedirCrudo(`/catalogo/${o.placa}`, { method: 'DELETE', headers: cab })
-      if (!r.ok && r.status !== 404) throw new Error((await r.json().catch(() => null))?.error ?? `El servidor respondió ${r.status}`)
+      await comprobar(r, true)
       await quitarUnidad(o.placa)
     } else if (o.tipo === 'foto') {
       // Con sus huellas: el servidor comprueba que llegó completa y no guarda dos veces la misma foto
       const r = await pedirCrudo(`/fotos/${o.placa}`, { method: 'POST', body: o.blob, headers: { ...cab, 'Content-Type': 'image/jpeg', ...(o.sha256 ? { 'X-Sha256': o.sha256 } : {}), ...(o.huella ? { 'X-Huella': o.huella } : {}) } }, 180000)
-      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `El servidor respondió ${r.status}`)
+      await comprobar(r)
     } else if (o.tipo === 'borrarFoto') {
       const r = await pedirCrudo(`/fotos/${o.placa}/${o.foto}`, { method: 'DELETE', headers: cab })
-      if (!r.ok && r.status !== 404) throw new Error((await r.json().catch(() => null))?.error ?? `El servidor respondió ${r.status}`)
+      await comprobar(r, true)
     } else {
       const r = await pedirCrudo(`/fotos/${o.placa}/orden`, { method: 'PUT', body: JSON.stringify({ ids: o.ids }), headers: { ...cab, 'Content-Type': 'application/json' } })
-      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `El servidor respondió ${r.status}`)
+      await comprobar(r)
     }
     await quitarOp(o.id)
     if (o.tipo !== 'borrar') {
@@ -355,6 +369,8 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
           if (estado === 'sin-conexion') fijarEstado('conectado') // la red volvió aunque el tiempo real no se haya cortado
         } catch (e) {
           if (e instanceof ErrorRed) { fijarEstado('sin-conexion'); break }
+          // El servidor respondió pero no puede atender ahora: el cambio se queda y se reintenta (cada 20 s o al reconectar)
+          if (e instanceof ErrorReintentable) { fijarEstado(e.estado === 401 || e.estado === 429 ? 'clave-incorrecta' : 'sin-conexion'); break }
           rechazos.push(`${o.placa}: ${(e as Error).message}`) // el servidor no lo acepta (p. ej., más de 15 fotos): se avisa y sale de la cola
           await quitarOp(o.id)
           if (o.tipo === 'foto') alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
@@ -397,11 +413,12 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         espejo = { clave: base, unidades: d.unidades, fotos: d.fotos, hasta: d.hasta ?? 0, guardado: '' }
         await escribirEspejo(espejo)
       } catch (e) {
-        if (!(e instanceof ErrorRed)) throw e
+        // Sin red, servidor caído, reiniciándose o clave cambiada: se trabaja con la copia guardada (si la hay)
+        if (!(e instanceof ErrorRed || e instanceof ErrorReintentable)) throw e
         const m = await leerEspejo()
         if (!m) throw new Error('Sin conexión con el servidor y aún no hay una copia del catálogo en este teléfono: se cargará al volver la señal.')
         espejo = m
-        fijarEstado('sin-conexion')
+        fijarEstado(e instanceof ErrorReintentable && (e.estado === 401 || e.estado === 429) ? 'clave-incorrecta' : 'sin-conexion')
       }
       const datos = await superponer(espejo)
       void procesar()
@@ -506,7 +523,12 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       }
       addEventListener('online', alVolver)
       // Con cambios en la cola se reintenta cada 20 s (la conexión en tiempo real puede seguir abierta aunque falle la red)
-      const reintento = window.setInterval(() => { void opsDe().then((o) => { if (o.some((x) => !(x.tipo === 'guardar' && x.conflicto))) void procesar() }) }, 20000)
+      // Con la clave rechazada se espera más (2 min): reintentar seguido no la arregla y solo suma intentos fallidos
+      let ultimoConClaveMala = 0
+      const reintento = window.setInterval(() => {
+        if (estado === 'clave-incorrecta') { if (Date.now() - ultimoConClaveMala < 120000) return; ultimoConClaveMala = Date.now() }
+        void opsDe().then((o) => { if (o.some((x) => !(x.tipo === 'guardar' && x.conflicto))) void procesar() })
+      }, 20000)
       conectar()
       void avisarCola()
       return () => { cerrado = true; clearTimeout(reloj); clearInterval(reintento); removeEventListener('online', alVolver); ws?.close(); alCambiarUI = null; alEstadoUI = null }
