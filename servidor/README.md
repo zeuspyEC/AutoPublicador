@@ -42,3 +42,19 @@ curl http://localhost:8787/salud
 ```
 
 Las pruebas automáticas (`npm test` en la raíz) cubren CORS, eliminación de datos personales, validación y errores.
+
+## Puerta fija del negocio (`src/puerta.js`)
+
+Además de consultar placas, este Worker es la **dirección fija** del servidor del negocio. El servidor (hoy el
+teléfono) abre un túnel de salida a Cloudflare y se registra con un secreto; la app entra siempre por aquí.
+
+```
+POST   /_puerta/registro   Authorization: Bearer <PUERTA_SECRETO>  {"url":"https://xxxx.trycloudflare.com"}
+DELETE /_puerta/registro   (baja)          GET /_puerta/estado → { conectado, desde }  (sin revelar la dirección)
+```
+
+- Reenvía solo rutas de la app (`/salud`, `/catalogo`, `/fotos`, `/ws`, `/consulta`, `/amt`, `/placa`, `/AutoPublicador`),
+  con la IP real del cliente (`X-AP-Cliente`) y la marca secreta (`X-AP-Puerta`); el servidor rechaza el túnel sin ella.
+- Sin servidor: las consultas de placas las responde este Worker (sin AMT) y el catálogo dice «no disponible» (503).
+- Configurar: `npx wrangler kv namespace create PUERTA` (id en `wrangler.toml`) y `npx wrangler secret put PUERTA_SECRETO`.
+- Pruebas: `src/puerta.test.js` y `node pruebas/e2e/puerta.cjs` (runtime real con `wrangler dev`).

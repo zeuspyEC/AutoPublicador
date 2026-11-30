@@ -146,3 +146,35 @@ Comprime `servidor-local\datos` de la PC, cópialo al teléfono y: `autopublicad
   enlaces simbólicos y rechaza ajustes con líneas que no sean `NOMBRE=valor`.
 * Acceso desde internet sin Tailscale: solo la APP por `autopublicador publico` (https de Cloudflare; tu IP queda oculta).
   El panel nunca.
+
+## 9. Dirección del negocio (fija, https, IP oculta) y migración
+
+```text
+App (GitHub Pages) y equipo ──https──► dirección del negocio (Cloudflare: autopublicador-placas.<subdominio>.workers.dev)
+                                              │  reenvía solo las rutas de la app (nunca el panel), con la IP real del
+                                              │  cliente y una marca secreta
+teléfono-servidor ──túnel de SALIDA (cloudflared)──┘  se registra con un secreto; no abre puertos; su IP no se ve
+```
+
+* **Enlace para el equipo:** `autopublicador estado` → «Desde cualquier lugar: https://zeuspyec.github.io/…/catalogo/#clave=…».
+  Quien lo abre queda conectado al catálogo compartido en tiempo real. Compártelo solo con quien debe editar.
+* Por el túnel solo se entra a través de la puerta: quien descubra la dirección del túnel recibe 403.
+* `autopublicador puerta` (estado) · `puerta configurar https://…` (pide el secreto) · `puerta quitar`.
+* `autopublicador clave-nueva`: cambia la clave de la app (los enlaces viejos dejan de entrar).
+* **Migrar a otro servidor (más grande, otro lugar):** 1) aquí `autopublicador exportar` (paquete con datos, clave,
+  ajustes, usuarios y la dirección del negocio; tiene secretos: cópialo por scp); 2) en el nuevo, instalar y
+  `autopublicador importar PAQUETE --con-ajustes`; al encender se registra en la puerta y **todos lo siguen solos**;
+  3) aquí `autopublicador apagar-todo` (se da de baja). Ningún teléfono ni la app cambian nada.
+* Límite honesto: el túnel es el modo gratuito de Cloudflare (sin garantía de servicio). Con un dominio propio se pasa a
+  un túnel con nombre cambiando solo `ORIGENES_PUERTA` en la puerta; la app y el equipo no notan nada.
+
+## 10. Uso diario: ¿qué hay que hacer?
+
+* **Nada.** Todo arranca solo al encender (Termux:Boot), los vigilantes lo levantan si se cae y el resucitador lo revisa
+  cada 15 minutos. El PC puede estar apagado.
+* Para ver cómo está: `autopublicador estado`. Para revisar TODO y reparar lo que falte: `autopublicador revisar`
+  (también lo hace `autopublicador iniciar` al terminar, y el panel tiene «Revisar todo»).
+* El panel (`http://<ip-tailscale>:8799`) es para mirar y administrar; no hace falta abrirlo para que funcione.
+* `autopublicador <clave>` no es un comando: la clave la usa el servidor solo.
+* **Tailscale** no es temporal: es la red privada y cifrada entre tus equipos para ADMINISTRAR (panel y SSH), que nunca
+  se publican en internet. La app y el catálogo van por la dirección del negocio.
