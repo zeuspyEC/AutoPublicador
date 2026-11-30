@@ -106,6 +106,7 @@ $bloque = @"
 # >>> autopublicador (lo escribe conectar-telefono.ps1)
 Host autopublicador
   HostName $Destino
+  HostKeyAlias autopublicador
   Port 8022
   User termux
   IdentityFile ~/.ssh/autopublicador_ed25519
@@ -114,6 +115,7 @@ Host autopublicador
   ServerAliveCountMax 4
 Host autopublicador-escritorio
   HostName $Destino
+  HostKeyAlias autopublicador
   Port 8022
   User termux
   IdentityFile ~/.ssh/autopublicador_ed25519
