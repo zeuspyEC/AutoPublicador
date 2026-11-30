@@ -187,8 +187,9 @@ _vigilar_admin() {
       vuelta=$((vuelta + 1)); [ $((vuelta % 12)) -eq 0 ] || continue
       if salud_admin >/dev/null; then sin_respuesta=0; else sin_respuesta=$((sin_respuesta + 1)); fi
       [ "$sin_respuesta" -ge 3 ] && { anotar_admin "El panel no responde hace 3 minutos: se reinicia."; kill "$hijo" 2>/dev/null; sin_respuesta=0; }
-      # SSH activado pero caído (p. ej., Android lo cerró): se vuelve a encender
-      [ "$SSH" = 1 ] && hay sshd && ! pgrep -x sshd >/dev/null 2>&1 && { sshd 2>>"$AREG" && anotar_admin "SSH vuelto a encender."; }
+      # SSH activado pero caído (p. ej., Android lo cerró): se vuelve a encender. El ajuste se lee del archivo en cada
+      # vuelta: este vigilante vive días y SSH puede activarse después de que arrancó (visto en el teléfono real)
+      grep -qx 'SSH=1' "$CONF" 2>/dev/null && hay sshd && ! pgrep -x sshd >/dev/null 2>&1 && { sshd 2>>"$AREG" && anotar_admin "SSH vuelto a encender."; }
     done
     wait "$hijo"
     anotar_admin "El panel se detuvo. Se vuelve a encender."
