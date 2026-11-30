@@ -41,6 +41,8 @@ configurar nada.
 ## Documentación
 
 Todo el proyecto (requisitos, arquitectura, flujo, decisiones y bitácora) está en [`CONTEXTO.md`](CONTEXTO.md).
+Auditoría, plan, escenarios y criterios de aceptación: [`docs/AUDITORIA-Y-PLAN.md`](docs/AUDITORIA-Y-PLAN.md) ·
+catálogo de 117 mejoras con estado: [`docs/MEJORAS.md`](docs/MEJORAS.md).
 
 ## Desarrollo
 

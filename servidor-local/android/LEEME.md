@@ -104,19 +104,41 @@ autopublicador estado            direcciones de la app y del panel, clave de la 
 autopublicador iniciar           enciende todo · detener (solo la app) · reiniciar · apagar-todo
 autopublicador registro -f       registro de la app en vivo · admin-registro -f: el del panel
 autopublicador actualizar        nueva versión con respaldo previo y reversión automática · revertir
-autopublicador respaldo          ahora · importar RESPALDO.tar.gz [--con-ajustes] para restaurar
+autopublicador respaldo          copia completa ahora · importar RESPALDO.tar.gz [--con-ajustes] para restaurarla
+autopublicador punto             punto de restauración ahora · puntos (lista y espacio) · puntos ID (sus vehículos)
+autopublicador restaurar ID      vuelve TODO a ese punto · restaurar ID --placa ABC0123: solo ese vehículo
 autopublicador admin-clave [U]   crea o cambia la contraseña de un usuario del panel (admin por defecto)
 autopublicador admin-usuario     crear NOMBRE --rol lector | revocar NOMBRE | borrar NOMBRE | lista
 autopublicador ssh-llave "ssh-ed25519 AAAA… mi-pc"   luego: ssh-iniciar (o SSH=1 en la configuración)
 autopublicador limpiar | verificar | dependencias | rotar | publico | publico-cerrar | escritorio
 ```
 
-## 6. Respaldos
+## 6. Respaldos y recuperación
 
-Diarios a la hora `HORA_RESPALDO` (3:00 por defecto), en caliente (SQLite en modo WAL, sin cortar nada), con catálogo,
-fotos, clave de la app, `ajustes.conf` y usuarios del panel (solo hashes). Se guardan los últimos `GUARDAR_RESPALDOS`
-(14). Restaurar (panel o `importar`) revisa la integridad del respaldo, hace antes un respaldo de lo actual y deja los
-datos anteriores en `datos.anterior`; con `--con-ajustes` también restaura ajustes y usuarios.
+Hay dos tipos, y los dos se hacen solos:
+
+| Tipo | Cuándo | Para qué |
+|---|---|---|
+| **Punto de restauración** | 03:00, 13:00 y 20:00 (`HORAS_RESPALDO=3-13-20`); si el teléfono estaba apagado, en cuanto vuelve | Volver **todo** o **un solo vehículo** a un momento exacto |
+| **Copia completa** (`.tar.gz`) | Diaria a la hora `HORA_RESPALDO` (3:00), y antes de actualizar o restaurar | Descargarla desde el panel o migrar a otro servidor |
+
+**Puntos de restauración** (en `respaldos/incremental/`): cada archivo se guarda **una sola vez** por su contenido
+(SHA-256), así que un punto nuevo ocupa solo lo que cambió (normalmente unos KB). Cada punto tiene un manifiesto con
+suma de control y se puede **verificar** byte a byte. Se conservan los de los últimos 7 días, el último de cada una de
+las 4 semanas más recientes y el último de cada uno de los 6 meses más recientes; lo que ya no usa ningún punto se libera solo.
+
+Restaurar, desde el panel (**Respaldos y recuperación**) o en Termux:
+
+1. `autopublicador puntos` → lista de puntos, cuánto ocupan y el espacio libre.
+2. **Un vehículo** (sin apagar nada): `autopublicador restaurar ID --placa ABC0123` (o «Un vehículo…» en el panel). Vuelven
+   sus datos y las fotos que falten; las que ya están no se duplican y las agregadas después se conservan. Antes se guarda
+   un punto de lo actual: el mensaje dice cómo deshacerlo.
+3. **Todo**: `autopublicador restaurar ID` (o «Restaurar todo»). Verifica el punto, guarda lo actual (punto y copia
+   completa), apaga, deja los datos de ahora en `datos.anterior` y enciende con los del punto. Con `--con-ajustes` también
+   vuelven los ajustes y los usuarios del panel de ese momento.
+
+Las copias completas se restauran con `importar` (o «Restaurar» en el panel), que revisa la integridad, respalda antes
+lo actual y deja los datos anteriores en `datos.anterior`. Se guardan las últimas `GUARDAR_RESPALDOS` (14).
 
 ## 7. Pasar los datos de la PC al teléfono
 
