@@ -32,8 +32,8 @@ const URL_SERVIDOR = `http://localhost:${PUERTO}`
   const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
   const esperar = (pg, f, arg, ms = 15000) => pg.waitForFunction(f, { timeout: ms, polling: 250 }, arg).then(() => true, () => false)
   const conectar = async (pg, conClave) => {
-    await pg.evaluate(() => { document.querySelector('.conexion').open = true })
-    const [url, cl] = await pg.$$('.conexion input')
+    await pg.evaluate(() => { document.querySelector('.conexion').open = true; document.querySelector('.conexion .avanzado').open = true })
+    const url = await pg.$('#direccion-servidor'), cl = await pg.$('#clave-negocio')
     await url.click({ clickCount: 3 }); await url.type(URL_SERVIDOR)
     await cl.click({ clickCount: 3 }); await cl.type(conClave)
     await pg.evaluate(() => [...document.querySelectorAll('.conexion button')].find((x) => /conectar/i.test(x.textContent)).click())

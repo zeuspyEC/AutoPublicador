@@ -5,6 +5,8 @@
 //   GET /placa/PBA1234  →  { placa, base: {...}, rubros: [...] }
 //   GET /salud          →  { ok: true }
 
+import { puerta } from './puerta.js'
+
 const SRI = 'https://srienlinea.sri.gob.ec/sri-matriculacion-vehicular-recaudacion-servicio-internet/rest'
 const ORIGENES = [/^https:\/\/zeuspyec\.github\.io$/, /^http:\/\/localhost(:\d+)?$/, /^http:\/\/127\.0\.0\.1(:\d+)?$/]
 const CACHE_SEGUNDOS = 6 * 60 * 60
@@ -28,7 +30,9 @@ export function sinDatosPersonales(valor) {
 
 function cabecerasCors(origen) {
   const permitido = origen && ORIGENES.some((re) => re.test(origen))
-  return permitido ? { 'Access-Control-Allow-Origin': origen, 'Access-Control-Allow-Methods': 'GET, OPTIONS', Vary: 'Origin' } : { Vary: 'Origin' }
+  // X-Clave: la app la manda cuando usa el servidor del negocio por la puerta; si ese servidor no está, la consulta cae
+  // aquí con la misma cabecera y el navegador exige que se permita
+  return permitido ? { 'Access-Control-Allow-Origin': origen, 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Clave, X-Cliente', Vary: 'Origin' } : { Vary: 'Origin' }
 }
 
 function json(cuerpo, estado, origen, extra = {}) {
@@ -294,4 +298,12 @@ export async function manejar(request, pedir = fetch) {
   return json(cuerpo, 200, origen, { 'X-Cache': 'MISS' })
 }
 
-export default { fetch: (request) => manejar(request) }
+export default {
+  // Primero la puerta fija (si hay servidor del negocio registrado, todo lo de la app va a él); si no, este Worker
+  // responde las consultas de placas por su cuenta (sin la AMT, que solo atiende desde Ecuador)
+  async fetch(request, env) {
+    const r = await puerta(request, env)
+    if (r === 'sin-servidor') return json({ error: 'El servidor del negocio no está disponible en este momento. Intenta en unos minutos.' }, 503, request.headers.get('Origin'))
+    return r ?? manejar(request)
+  },
+}

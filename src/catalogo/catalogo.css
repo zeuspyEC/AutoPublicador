@@ -32,6 +32,10 @@
 .conexion summary::after { content: '▾'; margin-left: auto; color: var(--texto-2); }
 .conexion[open] summary::after { content: '▴'; }
 .conexion summary .ayuda { margin: 0; }
+.conexion .avanzado { margin: .25rem 0 .6rem; }
+.conexion .avanzado > summary { min-height: 32px; font-size: .9rem; color: var(--texto-2); }
+.conexion .avanzado > summary::after { content: '▾'; }
+.conexion .avanzado[open] > summary::after { content: '▴'; }
 .conexion[open] summary { margin-bottom: .75rem; }
 .estado-conexion { font-weight: 700; font-size: .95rem; }
 .estado-conexion.conectado { color: var(--exito); }

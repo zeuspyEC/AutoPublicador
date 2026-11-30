@@ -9,13 +9,17 @@ umask 077  # archivos nuevos: solo los lee el usuario de Termux (otras apps no)
 #   autopublicador detener         apaga AutoPublicador (el panel sigue encendido para poder volver a encenderlo)
 #   autopublicador reiniciar       apaga y enciende AutoPublicador
 #   autopublicador apagar-todo     apaga todo: AutoPublicador, panel, túnel y SSH
-#   autopublicador estado          direcciones (app y panel), clave, fuentes y conexiones
+#   autopublicador estado          direcciones (app, panel y dirección del negocio), clave y conexiones
+#   autopublicador revisar         revisa TODO (servidor, panel, SSH, Tailscale, puerta, arranque…) y repara lo que falte
 #   autopublicador registro [-f]   registro de AutoPublicador (en vivo con -f) · admin-registro: el del panel
 #   autopublicador actualizar      última versión del servidor, del panel y de la app; si falla, vuelve a la anterior sola
 #   autopublicador revertir        vuelve a la versión anterior a la última actualización
 #   autopublicador respaldo        respaldo ahora (catálogo, fotos, clave, ajustes y usuarios del panel)
 #   autopublicador importar X      restaura un respaldo o trae los datos de otro servidor (.tar.gz, .zip o carpeta)
-#   autopublicador publico         acceso https de la APP desde internet (Cloudflare) · publico-cerrar para cerrarlo
+#   autopublicador publico         abre la app a internet por la dirección fija del negocio (https, IP oculta) · publico-cerrar
+#   autopublicador puerta          estado de la dirección fija · puerta configurar https://… (pide el secreto) · puerta quitar
+#   autopublicador clave-nueva     cambia la clave de la app (los enlaces viejos dejan de entrar)
+#   autopublicador exportar        paquete para MIGRAR a otro servidor (datos, clave, ajustes, usuarios y puerta)
 #   autopublicador admin-clave [U] crea o cambia la contraseña de un usuario del panel (por defecto «admin»)
 #   autopublicador admin-usuario   crear|borrar|revocar|lista NOMBRE [--rol admin|lector]
 #   autopublicador ssh-llave "…"   autoriza una llave pública SSH · ssh-iniciar / ssh-detener
@@ -53,9 +57,14 @@ ADMIN_PUERTO=8799
 # restaurar). Para sacar uno: panel → Respaldos → Descargar, o «scp autopublicador:autopublicador/respaldos/… .»
 RESPALDOS="$HOME/autopublicador/respaldos"
 [ -f "$CONF" ] && . "$CONF"
+# Puerta fija (dirección https estable en Cloudflare: servidor/src/puerta.js). Dirección y secreto van en un archivo
+# privado aparte (ajustes.conf lo muestra el panel) y solo se lee si cada línea tiene la forma esperada.
+PUERTA_CONF="$BASE/puerta.conf"
+PUERTA_URL="" PUERTA_SECRETO=""
+if [ -f "$PUERTA_CONF" ] && ! grep -vqE '^(PUERTA_URL=https://[A-Za-z0-9.-]+|PUERTA_SECRETO=[A-Za-z0-9_-]{32,})$' "$PUERTA_CONF"; then . "$PUERTA_CONF"; fi
 
 YO="$(command -v autopublicador 2>/dev/null || echo "$0")"
-export AP_PUERTO="$PUERTO" AP_DATOS="$DATOS" AP_APP="$APP" AP_CONSULTAS_CON_CLAVE=1 AP_SOLO_TAILSCALE="$APP_SOLO_TAILSCALE"
+export AP_PUERTO="$PUERTO" AP_DATOS="$DATOS" AP_APP="$APP" AP_CONSULTAS_CON_CLAVE=1 AP_SOLO_TAILSCALE="$APP_SOLO_TAILSCALE" AP_PUERTA_SECRETO="$PUERTA_SECRETO"
 export AP_BASE="$BASE" AP_ADMIN_PUERTO="$ADMIN_PUERTO" AP_ADMIN_COMANDO="$YO"
 
 if [ -n "${NO_COLOR:-}" ]; then
@@ -88,7 +97,7 @@ notificar() { # notificación fija con el estado (app Termux:API y «pkg install
   local red ts; red="$(salud | dato red)"; ts="$(ip_tailscale)"
   termux-notification --id autopublicador --ongoing --priority low \
     --title "AutoPublicador · servidor encendido" \
-    --content "App: ${red:-http://127.0.0.1:$PUERTO} · Panel: ${ts:+http://$ts:$ADMIN_PUERTO (Tailscale) · }${red:+${red%:*}:$ADMIN_PUERTO}$( [ -s "$TURL" ] && echo " · Internet: $(cat "$TURL")")" \
+    --content "App: ${red:-http://127.0.0.1:$PUERTO} · Panel: ${ts:+http://$ts:$ADMIN_PUERTO (Tailscale) · }${red:+${red%:*}:$ADMIN_PUERTO}$( [ -s "$TURL" ] && echo " · Internet: ${PUERTA_URL:-$(cat "$TURL")}")" \
     --button1 "Estado" --button1-action "$YO estado > $BASE/estado.txt; termux-toast -g bottom \"\$(head -c 300 $BASE/estado.txt)\"" \
     --button2 "Reiniciar" --button2-action "$YO reiniciar" \
     --button3 "Apagar todo" --button3-action "$YO apagar-todo" >/dev/null 2>&1 || true
@@ -212,15 +221,128 @@ _tunel() {
     # Solo la APP (puerto $PUERTO). El panel de administración nunca pasa por aquí.
     cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PUERTO" >> "$BASE/tunel.log" 2>&1 &
     hijo=$!
+    url=""
     for _ in $(seq 1 40); do
       url="$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$BASE/tunel.log" | head -1)"
-      [ -n "$url" ] && { echo "$url" > "$TURL"; anotar "Acceso desde internet: $url"; notificar; break; }
+      [ -n "$url" ] && { echo "$url" > "$TURL"; anotar "Túnel abierto."; registrar_puerta "$url"; notificar; break; }
       sleep 1
     done
-    wait "$hijo"
+    # Mientras viva el túnel: cada 30 minutos se vuelve a registrar (por si la puerta perdió el dato)
+    local vueltas=0
+    while kill -0 "$hijo" 2>/dev/null; do
+      sleep 60 & wait $!
+      vueltas=$((vueltas + 1)); [ $((vueltas % 30)) -eq 0 ] && [ -n "$url" ] && registrar_puerta "$url"
+    done
+    wait "$hijo" 2>/dev/null
     rm -f "$TURL"; anotar "El acceso desde internet se cortó; se vuelve a abrir."
     sleep 10
   done
+}
+
+
+# ───────────────────────── puerta fija ─────────────────────────
+# El secreto viaja en la configuración de curl por la entrada estándar: nunca en la línea de comandos (ps) ni en registros
+puerta_lista() { [ -n "$PUERTA_URL" ] && [ -n "$PUERTA_SECRETO" ]; }
+pedir_puerta() { printf 'header = "Authorization: Bearer %s"\n' "$PUERTA_SECRETO" | curl -fsS -m 20 -K - "$@"; }
+registrar_puerta() {
+  puerta_lista || return 0
+  if pedir_puerta -X POST -H 'Content-Type: application/json' -d "{\"url\":\"$1\"}" "$PUERTA_URL/_puerta/registro" >/dev/null 2>&1
+  then anotar "Puerta fija: este servidor quedó registrado."; else anotar "Puerta fija: no se pudo registrar (se reintenta solo)."; return 1; fi
+}
+baja_puerta() {
+  puerta_lista || return 0
+  pedir_puerta -X DELETE "$PUERTA_URL/_puerta/registro" >/dev/null 2>&1 && anotar "Puerta fija: este servidor se dio de baja."
+}
+puerta_conectada() { puerta_lista && [ "$(curl -fsS -m 8 "$PUERTA_URL/_puerta/estado" 2>/dev/null | dato conectado)" = "True" ]; }
+
+puerta() {
+  case "${1:-}" in
+    configurar)
+      local url="${2:-}" secreto=""
+      [[ "$url" =~ ^https://[A-Za-z0-9.-]+$ ]] || { falla "Uso: autopublicador puerta configurar https://DIRECCION   (después pide el secreto; no queda en el historial)"; return 1; }
+      read -rs -p "Secreto de la puerta: " secreto; echo
+      [[ "$secreto" =~ ^[A-Za-z0-9_-]{32,}$ ]] || { falla "Secreto no válido (mínimo 32 letras, números, - o _)."; return 1; }
+      printf 'PUERTA_URL=%s\nPUERTA_SECRETO=%s\n' "$url" "$secreto" > "$PUERTA_CONF.nuevo" && chmod 600 "$PUERTA_CONF.nuevo" && mv -f "$PUERTA_CONF.nuevo" "$PUERTA_CONF"
+      ok "Puerta configurada ($url). Para usarla: PUBLICO=1 en la configuración y «autopublicador reiniciar»."
+      ;;
+    quitar) baja_puerta; rm -f "$PUERTA_CONF"; ok "Puerta quitada de este servidor." ;;
+    *)
+      if ! puerta_lista; then aviso "Este servidor no tiene dirección fija (autopublicador puerta configurar https://…)."; return 0; fi
+      if puerta_conectada; then ok "Dirección del negocio: $PUERTA_URL → este servidor (https; tu IP queda oculta)."
+      else aviso "Dirección del negocio: $PUERTA_URL → sin servidor conectado. Ejecuta: autopublicador revisar"; fi
+      ;;
+  esac
+}
+
+# ───────────────────────── revisar (y reparar) ─────────────────────────
+revisar() {
+  local pendientes=() arreglar=0 ts
+  echo; info "Revisando el servidor…"
+  if vivo && salud >/dev/null; then ok "AutoPublicador responde."; else aviso "AutoPublicador no respondía."; arreglar=1; fi
+  if salud_admin >/dev/null; then ok "Panel de administración responde."; else aviso "El panel no respondía."; arreglar=1; fi
+  if [ "$SSH" = 1 ]; then if pgrep -x sshd >/dev/null 2>&1; then ok "SSH encendido (puerto 8022, solo con llave)."; else aviso "SSH estaba apagado."; arreglar=1; fi; fi
+  if [ "$PUBLICO" = 1 ] && ! vivo_pid "$TPIDF"; then aviso "El túnel hacia la dirección del negocio estaba cerrado."; arreglar=1; fi
+  if [ "$arreglar" = 1 ]; then info "Encendiendo lo que faltaba…"; AP_REVISANDO=1 iniciar >/dev/null 2>&1; sleep 3
+    { vivo && salud >/dev/null && salud_admin >/dev/null; } && ok "Arreglado: todo encendido." || pendientes+=("No se pudo encender todo: mira «autopublicador registro» y «admin-registro».")
+  fi
+  if [ "$PUBLICO" = 1 ] && puerta_lista; then
+    if puerta_conectada; then ok "Dirección del negocio conectada: $PUERTA_URL"
+    else
+      [ -s "$TURL" ] && registrar_puerta "$(cat "$TURL")" && sleep 2
+      puerta_conectada && ok "Dirección del negocio reconectada: $PUERTA_URL" || pendientes+=("La dirección del negocio no conecta: revisa internet y «autopublicador publico».")
+    fi
+  elif puerta_lista; then pendientes+=("La dirección del negocio está configurada pero cerrada: pon PUBLICO=1 en la configuración (o «autopublicador publico»).")
+  fi
+  ts="$(ip_tailscale)"
+  if [ -n "$ts" ]; then ok "Tailscale conectado ($ts): panel y SSH cifrados desde tus equipos."
+  else pendientes+=("Tailscale NO está activo para Termux: abre Tailscale → Conectar; arriba debe verse la llave 🔑. Si ya dice conectado: en Tailscale, que Termux no esté en las apps excluidas y que «permitir conexiones entrantes» esté activo.")
+  fi
+  if hay termux-job-scheduler; then
+    if timeout 20 termux-job-scheduler --pending 2>/dev/null | grep -q "$RESUCITADOR_ID"; then ok "Resucitador programado (cada 15 min, también tras reiniciar)."
+    else programar_resucitador; ok "Resucitador programado de nuevo."; fi
+  fi
+  local encendido_hace; encendido_hace="$("$VENV/bin/python" -c 'import time;print(int(time.clock_gettime(time.CLOCK_BOOTTIME)))' 2>/dev/null || echo 0)"
+  if [ -f "$HOME/.termux/boot/autopublicador" ]; then
+    if [ -f "$BASE/arranque.log" ] && [ $(( $(date +%s) - $(stat -c %Y "$BASE/arranque.log") )) -le "$encendido_hace" ]; then ok "Termux:Boot arrancó todo en el último encendido."
+    else pendientes+=("Termux:Boot no arrancó en el último encendido: abre la app Termux:Boot una vez y dale batería «sin restricciones» (el resucitador lo cubre en ≤15 min).")
+    fi
+  fi
+  if hay termux-battery-status; then
+    local b; b="$(timeout 15 termux-battery-status 2>/dev/null)"
+    echo "$b" | grep -q '"plugged": "UNPLUGGED"' && pendientes+=("El teléfono no está cargando: déjalo conectado para que funcione 24/7.")
+  fi
+  local ultimo; ultimo="$(cat "$BASE/ultimo-respaldo" 2>/dev/null)"
+  if [ -n "$ultimo" ] && [ $(( ($(date +%s) - $(date -d "$ultimo" +%s 2>/dev/null || echo 0)) / 86400 )) -le 1 ]; then ok "Último respaldo: $ultimo."
+  else pendientes+=("No hay respaldo reciente: «autopublicador respaldo».")
+  fi
+  echo
+  if [ ${#pendientes[@]} -eq 0 ]; then ok "Todo en orden."; else aviso "Queda por hacer:"; for x in "${pendientes[@]}"; do echo "   - $x"; done; fi
+  estado
+}
+
+# ───────────────────────── clave de la app y migración ─────────────────────────
+clave_nueva() {
+  local nueva; nueva="$("$VENV/bin/python" -c 'import secrets; print(secrets.token_urlsafe(18))')" || return 1
+  printf '%s' "$nueva" > "$DATOS/clave.txt.nuevo" && chmod 600 "$DATOS/clave.txt.nuevo" && mv -f "$DATOS/clave.txt.nuevo" "$DATOS/clave.txt"
+  anotar "Clave de la app cambiada: los enlaces y teléfonos con la clave anterior dejan de entrar."
+  detener >/dev/null; AP_REVISANDO=1 iniciar >/dev/null 2>&1
+  ok "Clave nueva lista. Comparte el enlace nuevo para tu equipo (sale en «autopublicador estado»)."
+}
+
+exportar() {
+  respaldo >/dev/null || { falla "No se pudo hacer el respaldo."; return 1; }
+  local ultimo tmp salida
+  ultimo="$(ls -1t "$RESPALDOS"/autopublicador-*.tar.gz "$BASE"/respaldos/autopublicador-*.tar.gz 2>/dev/null | head -1)"
+  [ -n "$ultimo" ] || { falla "No se encontró el respaldo."; return 1; }
+  tmp="$(mktemp -d)"; tar -xzf "$ultimo" -C "$tmp" && mkdir -p "$tmp/config"
+  [ -f "$PUERTA_CONF" ] && cp "$PUERTA_CONF" "$tmp/config/puerta.conf"
+  salida="$BASE/respaldos/migracion-$(date +%Y-%m-%d_%H%M%S).tar.gz"
+  mkdir -p "$BASE/respaldos" && tar -czf "$salida" -C "$tmp" . && chmod 600 "$salida"; rm -rf "$tmp"
+  ok "Paquete de migración: $salida"
+  info "Trae todo: catálogo, fotos, clave, ajustes, usuarios del panel y la dirección del negocio."
+  info "En el servidor nuevo: autopublicador importar ARCHIVO --con-ajustes → al encender se registra y todos lo siguen solos."
+  info "En este servidor, después: autopublicador apagar-todo (se da de baja de la dirección)."
+  aviso "Contiene secretos: cópialo solo por scp/SSH y bórralo cuando termines."
 }
 
 # ───────────────────────── servicios ─────────────────────────
@@ -257,7 +379,7 @@ iniciar() {
   [ "$SSH" = 1 ] && ssh_iniciar >/dev/null
   [ "${AP_RESUCITANDO:-}" = 1 ] || programar_resucitador
   notificar
-  estado
+  if [ "${AP_REVISANDO:-}" = 1 ] || [ "${AP_RESUCITANDO:-}" = 1 ]; then estado; else revisar; fi
 }
 
 # Resucitador: una tarea de Android (JobScheduler, vía Termux:API) que se ejecuta cada 15 minutos, sigue programada tras
@@ -358,7 +480,11 @@ estado() {
     [ -s "$TURL" ] && echo "  App desde internet:    $(cat "$TURL")/AutoPublicador/"
     echo "  Clave de la app:       $(clave)"
     # El enlace trae la clave después del «#»: quien lo abre queda conectado al catálogo compartido, sin configurar nada
-    echo "  Enlace para tu equipo (catálogo en tiempo real; compártelo solo con quien debe editar):"
+    if puerta_lista; then
+    if puerta_conectada; then echo "  Dirección del negocio: $PUERTA_URL  (https, tu IP oculta) ✔"; else echo "  Dirección del negocio: $PUERTA_URL  (sin conectar: autopublicador revisar)"; fi
+  fi
+  echo "  Enlace para tu equipo (catálogo en tiempo real; compártelo solo con quien debe editar):"
+  puerta_lista && echo "    Desde cualquier lugar: $SITIO/catalogo/#clave=$(clave)"
     [ -n "$ts" ] && echo "    Por Tailscale:       http://$ts:$PUERTO/AutoPublicador/catalogo/#clave=$(clave)"
     [ "$APP_SOLO_TAILSCALE" = 1 ] || echo "    En el Wi-Fi:         $red/AutoPublicador/catalogo/#clave=$(clave)"
     echo "  Conectados ahora:      $(echo "$s" | dato conectados)"
@@ -512,6 +638,9 @@ importar() {
       else cp "$raiz/config/ajustes.conf" "$CONF"; fi
     fi
     [ -f "$raiz/config/usuarios.json" ] && mkdir -p "$BASE/admin" && cp "$raiz/config/usuarios.json" "$BASE/admin/usuarios.json"
+    if [ -f "$raiz/config/puerta.conf" ] && ! grep -vqE '^(PUERTA_URL=https://[A-Za-z0-9.-]+|PUERTA_SECRETO=[A-Za-z0-9_-]{32,})$' "$raiz/config/puerta.conf"; then
+      cp "$raiz/config/puerta.conf" "$PUERTA_CONF" && chmod 600 "$PUERTA_CONF" && ok "Dirección del negocio restaurada: este servidor la tomará al encender."
+    fi
     ok "También se restauraron los ajustes y los usuarios del panel."
   fi
   rm -rf "$tmp"
@@ -527,12 +656,13 @@ publico() {
   if vivo_pid "$TPIDF"; then :; else nohup bash "$YO" _tunel >/dev/null 2>&1 & fi
   for _ in $(seq 1 45); do [ -s "$TURL" ] && break; sleep 1; done
   if [ -s "$TURL" ]; then
-    ok "Acceso https a la app: $(cat "$TURL")"
+    if puerta_lista; then ok "Dirección del negocio: $PUERTA_URL (https; tu IP queda oculta)."; else ok "Acceso https a la app: $(cat "$TURL")"; fi
     info "Solo la app (con su clave). El panel de administración no se publica: úsalo por Tailscale."
   else falla "No se pudo abrir el acceso desde internet. Mira $BASE/tunel.log"; return 1; fi
 }
 
 publico_cerrar() {
+  baja_puerta
   vivo_pid "$TPIDF" && kill "$(cat "$TPIDF")" 2>/dev/null
   hay pkill && pkill -f "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:$PUERTO" 2>/dev/null
   rm -f "$TPIDF" "$TURL"
@@ -574,6 +704,10 @@ case "${1:-estado}" in
   reiniciar) detener >/dev/null; iniciar ;;
   apagar-todo) apagar_todo ;;
   estado) estado ;;
+  revisar|diagnostico|recargar) revisar ;;
+  puerta) shift; puerta "$@" ;;
+  clave-nueva) clave_nueva ;;
+  exportar|migrar) exportar ;;
   clave) clave ;;
   registro) shift; [ "${1:-}" = "-f" ] && tail -n 30 -f "$REG" || tail -n 40 "$REG" ;;
   admin-registro) shift; [ "${1:-}" = "-f" ] && tail -n 30 -f "$AREG" || tail -n 40 "$AREG" ;;
@@ -599,5 +733,6 @@ case "${1:-estado}" in
   _vigilar) _vigilar ;;
   _vigilar_admin) _vigilar_admin ;;
   _tunel) _tunel ;;
-  *) sed -n '5,21p' "$0" | sed 's/^# \{0,1\}//' ;;
+  ayuda|-h|--help) grep '^#   autopublicador' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) aviso "Ese no es un comando (si escribiste una clave, no hace falta: el servidor la usa solo)."; grep '^#   autopublicador' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

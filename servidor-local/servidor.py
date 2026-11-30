@@ -470,7 +470,25 @@ def cliente_permitido(ip: str | None) -> bool:
 async def red(request: web.Request, handler):
     if not cliente_permitido(request.remote):
         return web.json_response({"ok": False, "error": "Este servidor solo atiende por Tailscale (conexión cifrada)."}, status=403)
-    return await handler(request)
+    # Con puerta fija (AP_PUERTA_SECRETO), por el túnel solo se entra a través de ella: quien descubra la dirección del
+    # túnel no puede usarla directamente
+    if por_tunel(request) and os.environ.get("AP_PUERTA_SECRETO") and not de_la_puerta(request):
+        return web.json_response({"ok": False, "error": "Entra por la dirección del negocio."}, status=403)
+    resp = await handler(request)
+    if not resp.prepared:  # marca de este servidor: la puerta distingue un error propio de un túnel caído
+        resp.headers["X-AP-Servidor"] = "1"
+    return resp
+
+
+def por_tunel(request: web.Request) -> bool:
+    """Llegó por el túnel de Cloudflare (o por la puerta fija, que también usa el túnel)."""
+    return bool(request.headers.get("Cf-Ray") or request.headers.get("Cf-Connecting-Ip"))
+
+
+def de_la_puerta(request: web.Request) -> bool:
+    """La petición la reenvió la puerta fija (trae su marca secreta, comparada en tiempo constante)."""
+    secreto, dada = os.environ.get("AP_PUERTA_SECRETO", ""), request.headers.get("X-AP-Puerta", "")
+    return bool(secreto and dada) and hmac.compare_digest(dada.encode(), secreto.encode())
 
 
 @web.middleware
@@ -506,6 +524,8 @@ MAX_FALLOS, VENTANA_FALLOS = 10, 600
 
 def quien(request: web.Request) -> str:
     ip = request.remote or "?"
+    if de_la_puerta(request) and request.headers.get("X-AP-Cliente"):  # IP real del cliente, informada por la puerta
+        return "puerta:" + request.headers["X-AP-Cliente"]
     if ip in ("127.0.0.1", "::1") and request.headers.get("Cf-Connecting-Ip"):
         return "cf:" + request.headers["Cf-Connecting-Ip"]
     return ip
@@ -532,7 +552,7 @@ def con_clave(handler):
             if len(FALLOS_CLAVE) > 5000:
                 FALLOS_CLAVE.clear()
             FALLOS_CLAVE.setdefault(cliente, []).append(time.time())
-            return json_r({"error": "Clave de acceso incorrecta. Cópiala del archivo datos/clave.txt del servidor."}, 401)
+            return json_r({"error": "Clave de acceso incorrecta."}, 401)
         return await handler(request)
     return envuelto
 
@@ -791,6 +811,6 @@ if __name__ == "__main__":
   En la red Wi-Fi:  http://{ip_local()}:{PUERTO}/AutoPublicador/
   Clave de acceso:  {app[CLAVE_ACCESO] if sys.stdout.isatty() else "(oculta en el registro: autopublicador estado)"}
   Datos y fotos:    {DATOS}
-  En la app: Catálogo → «Servidor propio» → pega la dirección y la clave.
+  En la app: Catálogo → «Clave del negocio» (o abre el enlace del equipo: autopublicador estado).
 """)
     web.run_app(app, host="0.0.0.0", port=PUERTO, print=None)

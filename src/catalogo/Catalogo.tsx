@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Copiar } from '../componentes/Copiar'
 import { almacen } from '../servicios/almacen'
+import { SERVIDOR_PLACAS } from '../servicios/placa'
 import { configServidor, guardarServidor, probarServidor, servidorDeEstaPagina, usaServidorPropio, type Salud } from '../servicios/servidorPropio'
 import { aplicarApariencia } from '../servicios/tema'
 import { pedirAmt, pedirConsulta } from '../placas/consulta'
@@ -145,14 +146,14 @@ export function Catalogo() {
 
 function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; conexion: EstadoConexion; alCambiar: () => void; setAviso: (s: string) => void }) {
   const actual = configServidor()
-  // Abierta desde el propio servidor (http://IP:8790/AutoPublicador/catalogo/) sin la clave en el enlace: se sugiere él
+  // Abierta desde el propio servidor sin la clave en el enlace: se sugiere él; si no, la dirección fija del negocio
   const sugerido = actual ? null : servidorDeEstaPagina()
-  const [url, setUrl] = useState(actual?.url ?? sugerido ?? '')
+  const [url, setUrl] = useState(actual?.url ?? sugerido ?? SERVIDOR_PLACAS)
   const [clave, setClave] = useState(actual?.clave ?? '')
   const [estado, setEstado] = useState<{ salud?: Salud; error?: string; probando?: boolean }>({})
   const [migrando, setMigrando] = useState('')
   const locales = leerUnidadesLocales().length
-  const etiqueta = { local: '📱 Guardado en este teléfono', conectado: '🟢 Servidor propio · tiempo real', conectando: '🟡 Conectando con el servidor…', 'sin-conexion': '🔴 Sin conexión con el servidor · reintentando' }[conexion]
+  const etiqueta = { local: '📱 Solo en este teléfono', conectado: '🟢 Servidor del negocio · tiempo real', conectando: '🟡 Conectando con el servidor del negocio…', 'sin-conexion': '🔴 Sin conexión con el servidor del negocio · reintentando' }[conexion]
 
   async function conectar() {
     setEstado({ probando: true })
@@ -163,34 +164,35 @@ function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; 
   async function migrar() {
     try {
       const n = await migrarAlServidor(repo, (h, t) => setMigrando(h < t ? `Pasando ${h + 1} de ${t}…` : ''))
-      setAviso(`${n} ${n === 1 ? 'vehículo pasado' : 'vehículos pasados'} al servidor con sus fotos.`)
+      setAviso(`${n} ${n === 1 ? 'vehículo pasado' : 'vehículos pasados'} al servidor del negocio con sus fotos.`)
     } catch (e) { setAviso(`No se pudo pasar al servidor: ${(e as Error).message}`) } finally { setMigrando('') }
   }
-  const fuentes = estado.salud?.fuentes
   return (
-    <details className="tarjeta conexion" open={!!estado.error || !!sugerido}>
+    <details className="tarjeta conexion" open={!!estado.error || !actual}>
       <summary>
         <span className={`estado-conexion ${conexion}`} role="status">{etiqueta}</span>
-        <span className="ayuda">Dónde se guardan el catálogo y las fotos</span>
+        <span className="ayuda">Catálogo compartido con tu equipo</span>
       </summary>
-      {sugerido && <p className="aviso">Abriste el catálogo desde tu servidor. Escribe su clave (sale en <code>autopublicador estado</code>) para ver y editar el catálogo compartido en tiempo real, o abre el «enlace para tu equipo», que ya la trae.</p>}
+      {sugerido && <p className="aviso">Abriste el catálogo desde el servidor del negocio: escribe su clave para ver y editar el catálogo compartido.</p>}
       <p className="ayuda">
-        Sin servidor, todo queda en este teléfono. Con tu <strong>servidor propio</strong> (carpeta <code>servidor-local</code>), el catálogo y las fotos se
-        guardan allí, se ven iguales en todos tus teléfonos al instante y las consultas incluyen la revisión técnica y el kilometraje de la AMT de Quito.
+        {actual
+          ? 'Conectado al servidor del negocio: el catálogo y las fotos se comparten al instante con todo tu equipo, por una conexión cifrada.'
+          : 'Escribe la clave del negocio (o abre el enlace que te compartieron) para usar el catálogo compartido con tu equipo, al instante y por una conexión cifrada. Sin conectar, lo que hagas queda solo en este teléfono.'}
       </p>
       <div className="campos-negocio">
-        <label className="campo"><span>Dirección del servidor</span><input className="entrada" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://localhost:8790" /></label>
-        <label className="campo"><span>Clave de acceso</span><input className="entrada" value={clave} onChange={(e) => setClave(e.target.value)} placeholder="datos/clave.txt" autoComplete="off" /></label>
+        <label className="campo"><span>Clave del negocio</span><input id="clave-negocio" className="entrada" type="password" value={clave} onChange={(e) => setClave(e.target.value)} autoComplete="off" /></label>
       </div>
+      <details className="avanzado">
+        <summary>Otra dirección de servidor (opcional)</summary>
+        <label className="campo"><span>Dirección del servidor</span><input id="direccion-servidor" className="entrada" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" /></label>
+      </details>
       <div className="fila">
-        <button type="button" className="boton principal" disabled={!url || estado.probando} onClick={() => void conectar()}>{estado.probando ? 'Probando…' : actual ? 'Guardar y reconectar' : 'Probar y conectar'}</button>
-        {actual && <button type="button" className="boton secundario" onClick={() => { guardarServidor(null); setUrl(''); setClave(''); setEstado({}); alCambiar() }}>Volver a este teléfono</button>}
+        <button type="button" className="boton principal" disabled={!url || !clave.trim() || estado.probando} onClick={() => void conectar()}>{estado.probando ? 'Conectando…' : actual ? 'Guardar y reconectar' : 'Conectar'}</button>
+        {actual && <button type="button" className="boton secundario" onClick={() => { guardarServidor(null); setUrl(SERVIDOR_PLACAS); setClave(''); setEstado({}); alCambiar() }}>Desconectar (usar solo este teléfono)</button>}
         {repo.tipo === 'servidor' && locales > 0 && <button type="button" className="boton secundario" disabled={!!migrando} onClick={() => void migrar()}>{migrando || `Pasar ${locales} de este teléfono al servidor`}</button>}
       </div>
       {estado.error && <p className="aviso error">{estado.error}</p>}
-      {estado.salud && !estado.error && (
-        <p className="aviso ok">Conectado · versión {estado.salud.version}{fuentes ? ` · fuentes: ${Object.entries(fuentes).map(([k, v]) => `${k.toUpperCase()} ${v.ok ? '✓' : '✗'}`).join(', ') || 'aún sin consultas'}` : ''}</p>
-      )}
+      {estado.salud && !estado.error && <p className="aviso ok">Conectado al servidor del negocio.</p>}
     </details>
   )
 }

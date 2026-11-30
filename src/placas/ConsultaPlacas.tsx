@@ -221,7 +221,7 @@ function Resultado({ datos, estadoAmt, actualizar }: { datos: RespuestaConsulta;
           <div>
             <h2 id="t-resumen">{nombre || 'Sin datos del vehículo'}</h2>
             <p className="consultado">Consultado el {new Date(datos.consultado).toLocaleString('es-EC', { dateStyle: 'long', timeStyle: 'short' })}</p>
-            <p className="consultado">{usaServidorPropio() ? '🟢 Con tu servidor propio (Ecuador): incluye la AMT de Quito' : '☁️ Con el servidor en la nube (sin la AMT de Quito)'}</p>
+            <p className="consultado">{usaServidorPropio() ? '🟢 Con el servidor del negocio (Ecuador): incluye la AMT de Quito' : '☁️ Con el servicio en la nube (sin la AMT de Quito)'}</p>
           </div>
         </div>
         <div className={`sello nivel-${nivel}`} role="status">
@@ -330,8 +330,8 @@ function RevisionesAmt({ amt, estado }: { amt?: AmtConsulta; estado: EstadoAmt }
       <section className="tarjeta" aria-labelledby="t-amt">
         <h2 id="t-amt">Revisión técnica · AMT Quito</h2>
         <p className="ayuda">{usaServidorPropio()
-          ? 'La AMT de Quito no respondió a tu servidor propio. Intenta «Actualizar datos» en un momento.'
-          : <>La AMT de Quito solo atiende conexiones desde Ecuador. Conecta tu <a href="../catalogo/">servidor propio</a> (en el Catálogo) para ver aquí las revisiones, el kilometraje y los defectos; mientras tanto, ábrela con «Otras consultas oficiales».</>}</p>
+          ? 'La AMT de Quito no respondió al servidor del negocio. Intenta «Actualizar datos» en un momento.'
+          : <>La AMT de Quito solo atiende conexiones desde Ecuador. Conéctate al <a href="../catalogo/">servidor del negocio</a> con su clave (en el Catálogo) para ver aquí las revisiones, el kilometraje y los defectos; mientras tanto, ábrela con «Otras consultas oficiales».</>}</p>
       </section>
     )
   }

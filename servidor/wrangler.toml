@@ -1,5 +1,12 @@
-# Servidor de placas de AutoPublicador (Cloudflare Workers, plan gratuito).
+# Servidor de placas y PUERTA FIJA de AutoPublicador (Cloudflare Workers, plan gratuito).
 # Desplegar:  cd servidor  →  npx wrangler login  →  npx wrangler deploy
+# Puerta (src/puerta.js): el servidor del negocio se registra aquí y la app entra siempre por esta misma dirección.
+#   Secreto (una vez):  npx wrangler secret put PUERTA_SECRETO   (el mismo que «autopublicador puerta configurar»)
 name = "autopublicador-placas"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
+
+# Guarda solo la dirección del túnel del servidor registrado (clave «origen»)
+[[kv_namespaces]]
+binding = "PUERTA"
+id = "7709a72720294920bf9230d3b97765cb"

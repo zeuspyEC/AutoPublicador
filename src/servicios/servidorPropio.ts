@@ -29,15 +29,17 @@ export function servidorDeEstaPagina(): string | null {
 }
 
 /**
- * Enlace para el equipo: «http://IP:8790/AutoPublicador/catalogo/#clave=…» (lo muestra `autopublicador estado`).
- * Quien lo abre queda conectado a ese servidor —catálogo y fotos compartidos en tiempo real, consultas con la AMT—
- * sin configurar nada. La clave va después del «#»: el navegador no la envía en las peticiones ni queda en los
- * registros, y se quita de la barra de direcciones apenas se lee. Se llama al cargar cada página.
+ * Enlace para el equipo (lo muestra `autopublicador estado`): «https://zeuspyec.github.io/AutoPublicador/catalogo/#clave=…»
+ * conecta con la dirección fija del negocio (la puerta en Cloudflare: https, IP del servidor oculta, sigue igual aunque
+ * el servidor se mude); abierto desde el propio servidor («http://IP:8790/AutoPublicador/…#clave=…») conecta con él.
+ * Quien lo abre queda conectado —catálogo y fotos compartidos en tiempo real, consultas con la AMT— sin configurar nada.
+ * La clave va después del «#»: el navegador no la envía en las peticiones ni queda en los registros, y se quita de la
+ * barra de direcciones apenas se lee. Se llama al cargar cada página.
  */
 export function configurarDesdeEnlace(): boolean {
   try {
     const m = /(?:^#|&)clave=([^&]+)/.exec(location.hash)
-    const url = servidorDeEstaPagina()
+    const url = servidorDeEstaPagina() ?? SERVIDOR_PLACAS
     if (!m || !url) return false
     guardarServidor({ url, clave: decodeURIComponent(m[1]) })
     const resto = location.hash.replace(/(^#|&)clave=[^&]+/, '').replace(/^#?&/, '#')
@@ -57,8 +59,11 @@ export function clavePara(url: string): Record<string, string> {
   return c?.clave && url.startsWith(c.url) ? { 'X-Clave': c.clave } : {}
 }
 
-/** ¿Las consultas van a un servidor propio (en Ecuador, con la AMT) y no al de la nube? */
-export const usaServidorPropio = () => servidorConsultas() !== SERVIDOR_PLACAS
+/**
+ * ¿Las consultas van al servidor del negocio (en Ecuador, con la AMT)? Sí si hay clave del negocio guardada —también
+ * cuando se entra por la dirección fija, que es la misma del servidor de la nube— o si se apuntó a otro servidor.
+ */
+export const usaServidorPropio = () => !!configServidor()?.clave || servidorConsultas() !== SERVIDOR_PLACAS
 
 export interface Salud { ok: boolean; version?: string; capacidades?: string[]; fuentes?: Record<string, { ok: boolean; detalle: string }>; sriDirecto?: boolean; conectados?: number }
 
@@ -73,7 +78,9 @@ export async function probarServidor(c: ConfigServidor): Promise<{ salud?: Salud
     const salud = (await s.json()) as Salud
     if (!salud.ok) return { error: 'El servidor respondió con un error.' }
     const cat = await fetch(`${url}/catalogo`, { headers: { 'X-Clave': c.clave.trim() }, signal: AbortSignal.timeout(8000) })
-    if (cat.status === 401) return { salud, error: 'La clave no es correcta: cópiala del archivo datos/clave.txt del servidor.' }
+    if (cat.status === 401) return { salud, error: 'La clave no es correcta. Pídela a quien administra el servidor del negocio.' }
+    if (cat.status === 429) return { salud, error: 'Demasiados intentos con una clave incorrecta. Espera unos minutos.' }
+    if (cat.status === 503) return { salud, error: 'El servidor del negocio no está disponible en este momento. Intenta en unos minutos.' }
     return { salud }
   } catch {
     // Chrome pide permiso para que una página de internet use un servidor de este equipo o de la red Wi-Fi

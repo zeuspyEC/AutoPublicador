@@ -65,13 +65,13 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
     exigir(cfg?.url === BASE && cfg?.clave === clave, 'el enlace guarda el servidor (esta misma dirección) y su clave')
     exigir(!p.url().includes('clave='), `la clave ya no está en la barra (${p.url()})`)
     await p.waitForFunction(() => /tiempo real/.test(document.querySelector('.estado-conexion')?.textContent ?? ''), { timeout: 15000 }).catch(() => null)
-    exigir(/tiempo real/.test(await p.$eval('.estado-conexion', (e) => e.textContent)), 'el catálogo dice «Servidor propio · tiempo real»')
+    exigir(/tiempo real/.test(await p.$eval('.estado-conexion', (e) => e.textContent)), 'el catálogo dice «Servidor del negocio · tiempo real»')
 
     // 5) Sin la clave en el enlace: se sugiere el servidor de esta página
     await p.evaluate(() => localStorage.removeItem('ap.servidor'))
     await p.goto(`${BASE}/AutoPublicador/catalogo/`, { waitUntil: 'networkidle0' })
     exigir(await p.evaluate((u) => [...document.querySelectorAll('.conexion input')].some((i) => i.value === u), BASE), 'sin clave: la dirección del servidor viene escrita')
-    exigir(/Abriste el catálogo desde tu servidor/.test(await p.evaluate(() => document.querySelector('.conexion')?.textContent ?? '')), 'sin clave: se explica qué escribir')
+    exigir(/Abriste el catálogo desde el servidor del negocio/.test(await p.evaluate(() => document.querySelector('.conexion')?.textContent ?? '')), 'sin clave: se explica qué escribir')
     exigir(n.errores.length === 0, `sin errores en la consola${n.errores.length ? ': ' + n.errores.join(' | ') : ''}`)
   } catch (e) {
     fallos.push(e.message); console.log('FALLA', e.message)

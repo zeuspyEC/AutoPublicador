@@ -116,12 +116,11 @@ export function Ajustes({ perfil, ajustes, guardarPerfil, guardarAjustes, borrar
         )}
       </section>
 
-      <section className="tarjeta">
-        <h2>Servidor de placas</h2>
+      <details className="tarjeta">
+        <summary><strong>Consultas de placas (avanzado)</strong></summary>
         <p className="ayuda">
-          El SRI no deja que otras páginas lean sus datos directamente desde el navegador. El servidor de placas (carpeta
-          {' '}<code>servidor</code> del repositorio) los consulta y se los entrega a la app. Si no hay servidor, la app intenta
-          directo y, si no puede, ofrece la consulta manual.
+          Las placas se consultan en el servidor del negocio (si te conectaste con su clave en el catálogo) o en el servicio
+          de consultas en la nube. Cambia esta dirección solo si te lo indican; vacía, la app usa la de siempre.
         </p>
         <form className="fila" onSubmit={(e) => { e.preventDefault(); setServidorOk(''); set({ servidorPlacas: servidor.trim().replace(/\/+$/, '') }) }}>
           <input value={servidor} onChange={(e) => setServidor(e.target.value)} placeholder={SERVIDOR_PLACAS ? 'Vacío = servidor de la app' : 'https://…workers.dev'} inputMode="url" autoComplete="off" />
@@ -139,7 +138,7 @@ export function Ajustes({ perfil, ajustes, guardarPerfil, guardarAjustes, borrar
           }}>Probar servidor</button>
           {servidorOk && <span>{servidorOk}</span>}
         </div>
-      </section>
+      </details>
 
       <Respaldo restaurado={restaurado} />
 

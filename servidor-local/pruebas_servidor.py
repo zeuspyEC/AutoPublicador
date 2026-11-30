@@ -178,6 +178,30 @@ class Proteccion(Api):
         await ws.close()
         s.FALLOS_CLAVE.clear()
 
+    async def test_puerta_fija(self):
+        """Con AP_PUERTA_SECRETO: por el túnel solo entra la puerta (con su marca); la IP real cuenta para el freno."""
+        import os
+        os.environ["AP_PUERTA_SECRETO"] = "secreto-de-prueba"
+        s.FALLOS_CLAVE.clear()
+        try:
+            tunel = {"Cf-Ray": "x", "Cf-Connecting-Ip": "198.51.100.1"}
+            r = await self.client.get("/catalogo", headers={**self.h(), **tunel})
+            self.assertEqual(r.status, 403)  # alguien que descubrió el túnel y entra sin la puerta
+            puerta = {**tunel, "X-AP-Puerta": "secreto-de-prueba", "X-AP-Cliente": "203.0.113.50"}
+            r = await self.client.get("/catalogo", headers={**self.h(), **puerta})
+            self.assertEqual((r.status, r.headers.get("X-AP-Servidor")), (200, "1"))
+            self.assertEqual((await self.client.get("/catalogo", headers={**tunel, "X-AP-Puerta": "mala"})).status, 403)
+            for _ in range(10):
+                await self.client.get("/catalogo", headers={**puerta, "X-Clave": "mala"})
+            self.assertEqual((await self.client.get("/catalogo", headers={**self.h(), **puerta})).status, 429)
+            otro = {**puerta, "X-AP-Cliente": "203.0.113.51"}  # otro cliente detrás de la misma puerta: no se bloquea
+            self.assertEqual((await self.client.get("/catalogo", headers={**self.h(), **otro})).status, 200)
+            # Sin túnel (Tailscale o el propio teléfono) todo sigue igual
+            self.assertEqual((await self.client.get("/catalogo", headers=self.h())).status, 200)
+        finally:
+            del os.environ["AP_PUERTA_SECRETO"]
+            s.FALLOS_CLAVE.clear()
+
     async def test_salud_por_el_tunel_sin_detalles_internos(self):
         j = await (await self.client.get("/salud", headers={"Cf-Ray": "x", "Cf-Connecting-Ip": "203.0.113.7"})).json()
         self.assertTrue(j["ok"])
