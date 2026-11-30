@@ -11,7 +11,7 @@ export type Evento =
   | { tipo: 'borrada'; placa: string }
   | { tipo: 'fotos'; placa: string; fotos: Foto[] }
   | { tipo: 'todo' } // hay que recargar todo (p. ej., al reconectar)
-export type EstadoConexion = 'local' | 'conectado' | 'conectando' | 'sin-conexion'
+export type EstadoConexion = 'local' | 'conectado' | 'conectando' | 'sin-conexion' | 'clave-incorrecta'
 export interface Datos { unidades: Unidad[]; fotos: Record<string, Foto[]> }
 
 export interface Repositorio {
@@ -195,9 +195,16 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         }
         ws.onclose = () => {
           if (cerrado) return
-          alEstado('sin-conexion')
-          reloj = window.setTimeout(conectar, espera)
-          espera = Math.min(espera * 2, 15000) // reintenta cada vez más espaciado, hasta 15 s
+          // ¿Se cerró porque el servidor no acepta la clave (401, o 429 tras varios intentos)? Se dice claro y se espera
+          // más entre intentos; si no, es la red: se reintenta cada vez más espaciado, hasta 15 s
+          void fetch(base + '/catalogo', { headers: { 'X-Clave': c.clave } })
+            .then((r) => (r.status === 401 || r.status === 429 ? 'clave-incorrecta' as const : 'sin-conexion' as const), () => 'sin-conexion' as const)
+            .then((e) => {
+              if (cerrado) return
+              alEstado(e)
+              reloj = window.setTimeout(conectar, e === 'clave-incorrecta' ? 120000 : espera)
+              espera = Math.min(espera * 2, 15000)
+            })
         }
       }
       conectar()

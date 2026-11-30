@@ -153,7 +153,7 @@ function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; 
   const [estado, setEstado] = useState<{ salud?: Salud; error?: string; probando?: boolean }>({})
   const [migrando, setMigrando] = useState('')
   const locales = leerUnidadesLocales().length
-  const etiqueta = { local: '📱 Solo en este teléfono', conectado: '🟢 Servidor del negocio · tiempo real', conectando: '🟡 Conectando con el servidor del negocio…', 'sin-conexion': '🔴 Sin conexión con el servidor del negocio · reintentando' }[conexion]
+  const etiqueta = { local: '📱 Solo en este teléfono', conectado: '🟢 Servidor del negocio · tiempo real', conectando: '🟡 Conectando con el servidor del negocio…', 'sin-conexion': '🔴 Sin conexión con el servidor del negocio · reintentando', 'clave-incorrecta': '🔑 La clave del negocio no es correcta' }[conexion]
 
   async function conectar() {
     setEstado({ probando: true })
@@ -168,7 +168,7 @@ function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; 
     } catch (e) { setAviso(`No se pudo pasar al servidor: ${(e as Error).message}`) } finally { setMigrando('') }
   }
   return (
-    <details className="tarjeta conexion" open={!!estado.error || !actual}>
+    <details className="tarjeta conexion" open={!!estado.error || !actual || conexion === 'clave-incorrecta'}>
       <summary>
         <span className={`estado-conexion ${conexion}`} role="status">{etiqueta}</span>
         <span className="ayuda">Catálogo compartido con tu equipo</span>
@@ -191,6 +191,7 @@ function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; 
         {actual && <button type="button" className="boton secundario" onClick={() => { guardarServidor(null); setUrl(SERVIDOR_PLACAS); setClave(''); setEstado({}); alCambiar() }}>Desconectar (usar solo este teléfono)</button>}
         {repo.tipo === 'servidor' && locales > 0 && <button type="button" className="boton secundario" disabled={!!migrando} onClick={() => void migrar()}>{migrando || `Pasar ${locales} de este teléfono al servidor`}</button>}
       </div>
+      {conexion === 'clave-incorrecta' && !estado.error && <p className="aviso error">El servidor no acepta esta clave (pudo cambiar). Abre el enlace más reciente del equipo o escribe la clave nueva y toca «Guardar y reconectar».</p>}
       {estado.error && <p className="aviso error">{estado.error}</p>}
       {estado.salud && !estado.error && <p className="aviso ok">Conectado al servidor del negocio.</p>}
     </details>
