@@ -2,10 +2,11 @@
 //  · «local»: en este teléfono (localStorage + IndexedDB), con las pestañas sincronizadas al instante (BroadcastChannel)
 //  · «servidor»: en el servidor propio (REST + WebSocket), con todos los teléfonos sincronizados al instante
 // Migrar = cambiar la dirección del servidor; la app no cambia.
-import { configServidor, type ConfigServidor } from '../servicios/servidorPropio'
+import { configServidor, idDispositivo, type ConfigServidor } from '../servicios/servidorPropio'
+import { huellaImagen, sha256Hex } from './huellas'
 import { UNIDAD_VACIA, type Unidad } from './inventario'
 
-export interface Foto { id: string; placa: string; orden: number; url: string }
+export interface Foto { id: string; placa: string; orden: number; url: string; sha256?: string | null; huella?: string | null }
 export type Evento =
   | { tipo: 'unidad'; unidad: Unidad }
   | { tipo: 'borrada'; placa: string }
@@ -88,6 +89,8 @@ const aFoto = (i: Imagen): Foto => {
   return { id: i.id, placa: i.placa, orden: i.orden, url: urls.get(i.id)! }
 }
 const imagenesDe = async (placa: string) => (await enBase<Imagen[]>('readonly', (s) => s.index('placa').getAll(placa))).sort((a, b) => a.orden - b.orden)
+/** Fotos guardadas en este teléfono (navegador o app instalada) para un vehículo: las usa «pasar al servidor». */
+export const imagenesLocales = (placa: string) => imagenesDe(placa).catch(() => [] as Imagen[])
 
 export function repositorioLocal(): Repositorio {
   const canal = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ap-catalogo') : null
@@ -157,7 +160,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   const cliente = crypto.randomUUID()
   const absoluta = (f: Foto): Foto => ({ ...f, url: /^https?:/.test(f.url) ? f.url : base + f.url })
   async function pedir<T>(ruta: string, init: RequestInit = {}): Promise<T> {
-    const r = await fetch(base + ruta, { ...init, headers: { 'X-Clave': c.clave, 'X-Cliente': cliente, ...(init.headers as Record<string, string>) } })
+    const r = await fetch(base + ruta, { ...init, headers: { 'X-Clave': c.clave, 'X-Cliente': cliente, 'X-Dispositivo': idDispositivo(), ...(init.headers as Record<string, string>) } })
     const j = await r.json().catch(() => null)
     if (!r.ok) throw new Error(j?.error ?? `El servidor respondió ${r.status}`)
     return j as T
@@ -172,7 +175,12 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     async guardar(u) { await pedir(`/catalogo/${u.placa}`, json('PUT', u)) },
     async borrar(placa) { await pedir(`/catalogo/${placa}`, { method: 'DELETE' }) },
     async subirFotos(placa, archivos) {
-      for (const a of archivos) await pedir(`/fotos/${placa}`, { method: 'POST', body: await prepararFoto(a), headers: { 'Content-Type': 'image/jpeg' } })
+      for (const a of archivos) {
+        const foto = await prepararFoto(a)
+        // Con sus huellas: el servidor comprueba que llegó completa y no guarda dos veces la misma foto
+        const [sha, huella] = await Promise.all([sha256Hex(foto), huellaImagen(foto)])
+        await pedir(`/fotos/${placa}`, { method: 'POST', body: foto, headers: { 'Content-Type': 'image/jpeg', ...(sha ? { 'X-Sha256': sha } : {}), ...(huella ? { 'X-Huella': huella } : {}) } })
+      }
       return (await pedir<Foto[]>(`/fotos/${placa}`)).map(absoluta)
     },
     async borrarFoto(placa, id) {
@@ -217,17 +225,4 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
 export function crearRepositorio(): Repositorio {
   const c = configServidor()
   return c ? repositorioServidor(c) : repositorioLocal()
-}
-
-/** Copia todo lo de este teléfono al servidor (vehículos y fotos), sin borrar lo local. */
-export async function migrarAlServidor(destino: Repositorio, avance?: (hecho: number, total: number) => void): Promise<number> {
-  const unidades = leerUnidadesLocales()
-  for (const [i, u] of unidades.entries()) {
-    avance?.(i, unidades.length)
-    await destino.guardar(u)
-    const imgs = await imagenesDe(u.placa).catch(() => [] as Imagen[])
-    if (imgs.length) await destino.subirFotos(u.placa, imgs.map((x) => x.blob))
-  }
-  avance?.(unidades.length, unidades.length)
-  return unidades.length
 }

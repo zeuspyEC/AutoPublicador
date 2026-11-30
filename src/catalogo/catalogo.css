@@ -325,3 +325,12 @@
   .marco-hoja { width: auto !important; height: auto !important; box-shadow: none; break-after: page; }
   .marco-hoja > div { transform: none !important; }
 }
+
+/* Informe de «pasar al servidor» y revisión del catálogo compartido */
+.informe-migracion { margin-top: .75rem; padding: .7rem .9rem; border: 1px solid var(--borde); border-radius: 12px; background: var(--superficie-2); font-size: .92rem; overflow-wrap: anywhere; }
+.informe-migracion ul { margin: .4rem 0 0; padding-left: 1.1rem; display: grid; gap: .25rem; }
+.error-texto { color: var(--peligro); }
+.revision-catalogo .duplicado, .revision-catalogo .parecidas { border-top: 1px dashed var(--borde); padding-top: .7rem; margin-top: .7rem; display: grid; gap: .5rem; }
+.revision-catalogo .pares { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+.revision-catalogo figure { margin: 0; display: grid; gap: .35rem; }
+.revision-catalogo img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; border: 1px solid var(--borde); }

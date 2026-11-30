@@ -22,7 +22,9 @@ import { Pendientes } from '../componentes/Pendientes'
 import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
 import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion } from './marca'
 import { entregarPdf, generarPdf, HOJA, puedeEntregar } from './pdf'
-import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, migrarAlServidor, type EstadoConexion, type Foto, type Repositorio } from './repositorio'
+import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type EstadoConexion, type Foto, type Repositorio } from './repositorio'
+import { migrarAlServidor, ultimoInforme, type InformeMigracion } from './migracion'
+import { InformeMigracionVista, RevisionCatalogo } from './Revision'
 
 const CLAVE_SELECCION = 'ap.catalogo.seleccion'
 const leerSeleccion = (): string[] => { try { return JSON.parse(localStorage.getItem(CLAVE_SELECCION) ?? '[]') } catch { return [] } }
@@ -129,6 +131,7 @@ export function Catalogo() {
       </header>
 
       <Conexion repo={repo} conexion={conexion} alCambiar={() => setRepo(crearRepositorio())} setAviso={setAviso} />
+      {repo.tipo === 'servidor' && configServidor() && <RevisionCatalogo c={configServidor()!} alCambiar={() => setRepo(crearRepositorio())} />}
       {/* key: si los datos cambian en AutoPublicador (otra pestaña), los campos se rehacen con lo nuevo al instante */}
       <DatosNegocio key={`${contacto.negocio}|${contacto.telefono}|${contacto.ubicacion}`} contacto={contacto} alCambiar={() => setContacto(leerContacto())} />
       <Agregar lista={lista} repo={repo} setLista={setLista} setSeleccion={setSeleccion} setAviso={setAviso} />
@@ -152,6 +155,7 @@ function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; 
   const [clave, setClave] = useState(actual?.clave ?? '')
   const [estado, setEstado] = useState<{ salud?: Salud; error?: string; probando?: boolean }>({})
   const [migrando, setMigrando] = useState('')
+  const [informe, setInforme] = useState<InformeMigracion | null>(ultimoInforme)
   const locales = leerUnidadesLocales().length
   const etiqueta = { local: '📱 Solo en este teléfono', conectado: '🟢 Servidor del negocio · tiempo real', conectando: '🟡 Conectando con el servidor del negocio…', 'sin-conexion': '🔴 Sin conexión con el servidor del negocio · reintentando', 'clave-incorrecta': '🔑 La clave del negocio no es correcta' }[conexion]
 
@@ -162,10 +166,14 @@ function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; 
     if (!r.error) { guardarServidor({ url, clave }); alCambiar() }
   }
   async function migrar() {
+    const c = configServidor()
+    if (!c) return
     try {
-      const n = await migrarAlServidor(repo, (h, t) => setMigrando(h < t ? `Pasando ${h + 1} de ${t}…` : ''))
-      setAviso(`${n} ${n === 1 ? 'vehículo pasado' : 'vehículos pasados'} al servidor del negocio con sus fotos.`)
-    } catch (e) { setAviso(`No se pudo pasar al servidor: ${(e as Error).message}`) } finally { setMigrando('') }
+      const i = await migrarAlServidor(c, setMigrando)
+      setInforme(i)
+      setAviso(`Listo: ${i.vehiculos.nuevos.length} vehículos nuevos y ${i.fotos.subidas} fotos subidas; ${i.fotos.yaEstaban + i.fotos.parecidas} fotos ya estaban (no se duplicaron). Lo de este teléfono se conserva.`)
+      alCambiar()
+    } catch (e) { setAviso(`No se pudo pasar al servidor: ${(e as Error).message}`); setInforme(ultimoInforme()) } finally { setMigrando('') }
   }
   return (
     <details className="tarjeta conexion" open={!!estado.error || !actual || conexion === 'clave-incorrecta'}>
@@ -186,15 +194,18 @@ function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; 
         <summary>Otra dirección de servidor (opcional)</summary>
         <label className="campo"><span>Dirección del servidor</span><input id="direccion-servidor" className="entrada" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" /></label>
       </details>
-      {repo.tipo === 'servidor' && locales > 0 && <p className="aviso">Tienes {locales} {locales === 1 ? 'vehículo guardado' : 'vehículos guardados'} solo en este teléfono, con sus fotos (no se perdieron). Toca «Pasar {locales} de este teléfono al servidor» para que tu equipo los vea.</p>}
+      {repo.tipo === 'servidor' && locales > 0 && (informe?.terminado
+        ? <p className="ayuda">Ya pasaste lo de este teléfono al servidor. Si agregaste algo sin conexión, puedes pasarlo de nuevo: no se duplica nada y lo del servidor no se pierde.</p>
+        : <p className="aviso">Tienes {locales} {locales === 1 ? 'vehículo guardado' : 'vehículos guardados'} solo en este teléfono, con sus fotos (no se perdieron). Toca «Pasar de este teléfono al servidor» para que tu equipo los vea: no se duplica nada y lo del servidor no se pierde.</p>)}
       <div className="fila">
         <button type="button" className="boton principal" disabled={!url || !clave.trim() || estado.probando} onClick={() => void conectar()}>{estado.probando ? 'Conectando…' : actual ? 'Guardar y reconectar' : 'Conectar'}</button>
         {actual && <button type="button" className="boton secundario" onClick={() => { guardarServidor(null); setUrl(SERVIDOR_PLACAS); setClave(''); setEstado({}); alCambiar() }}>Desconectar (usar solo este teléfono)</button>}
-        {repo.tipo === 'servidor' && locales > 0 && <button type="button" className="boton secundario" disabled={!!migrando} onClick={() => void migrar()}>{migrando || `Pasar ${locales} de este teléfono al servidor`}</button>}
+        {repo.tipo === 'servidor' && locales > 0 && <button type="button" className="boton secundario" disabled={!!migrando} onClick={() => void migrar()}>{migrando || (informe?.terminado ? `Pasar de nuevo (${locales} en este teléfono)` : `Pasar de este teléfono al servidor (${locales})`)}</button>}
       </div>
       {conexion === 'clave-incorrecta' && !estado.error && <p className="aviso error">El servidor no acepta esta clave (pudo cambiar). Abre el enlace más reciente del equipo o escribe la clave nueva y toca «Guardar y reconectar».</p>}
       {estado.error && <p className="aviso error">{estado.error}</p>}
       {estado.salud && !estado.error && <p className="aviso ok">Conectado al servidor del negocio.</p>}
+      {repo.tipo === 'servidor' && informe && <InformeMigracionVista informe={informe} />}
     </details>
   )
 }

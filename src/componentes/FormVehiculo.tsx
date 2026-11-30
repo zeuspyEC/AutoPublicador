@@ -5,7 +5,7 @@ import type { Origen, Origenes, Vehiculo } from '../dominio/tipos'
 const miles = (d: string) => (+d).toLocaleString('es-EC').replace(/,/g, '.')
 const sinTildes = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
 
-const ETIQUETA_ORIGEN: Record<Origen, string> = { texto: 'de tu texto', sri: 'SRI', amt: 'revisión técnica (AMT)', wikipedia: 'Wikipedia', google: 'Google', manual: 'editado', catalogo: 'catálogo', auto: 'automático' }
+const ETIQUETA_ORIGEN: Record<Origen, string> = { texto: 'de tu texto', sri: 'SRI', amt: 'revisión técnica (AMT)', wikipedia: 'Wikipedia', google: 'búsqueda anterior', manual: 'editado', catalogo: 'catálogo', auto: 'automático' }
 
 interface Props {
   v: Vehiculo

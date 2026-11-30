@@ -12,7 +12,7 @@
 // regular de direcciones aceptadas al registrarse; por defecto solo túneles *.trycloudflare.com).
 
 /** Rutas que se reenvían al servidor (nunca el panel de administración: ese no pasa por el túnel). */
-export const RUTAS_APP = /^\/(salud$|catalogo(\/|$)|fotos\/|ws$|consulta\/|amt\/|placa\/|AutoPublicador(\/|$))/
+export const RUTAS_APP = /^\/(salud$|catalogo(\/|$)|fotos\/|ws$|cambios$|consulta\/|amt\/|placa\/|AutoPublicador(\/|$))/
 /** Si el servidor no está, estas las atiende el propio Worker (consultas de placas sin la AMT). */
 export const RUTAS_CON_RESPALDO = /^\/(salud$|consulta\/|amt\/|placa\/)/
 const ORIGEN_DEFECTO = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/

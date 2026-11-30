@@ -4,7 +4,7 @@ import { analizar } from './dominio/analizador'
 import { publicacionVigente, comentarios as generarComentarios, descripciones as generarDescripciones, titulos as generarTitulos } from './dominio/plantillas'
 import { VEHICULO_VACIO, type Ajustes as TAjustes, type Origen, type Origenes, type Perfil, type Vehiculo } from './dominio/tipos'
 import { almacen, type PlacaConsultada, type Publicacion } from './servicios/almacen'
-import { investigarGoogle, investigarTextoPegado, investigarWikipedia, type Hallazgo, type Investigacion } from './servicios/investigador'
+import { investigarWikipedia, type Hallazgo, type Investigacion } from './servicios/investigador'
 import { consultarSri, ErrorPlaca, interpretarPegado, interpretarSri, normalizarPlaca, placaValida, resumenDePlaca } from './servicios/placa'
 import { servidorConsultas, usaServidorPropio } from './servicios/servidorPropio'
 import { pedirAmt } from './placas/consulta'
@@ -58,12 +58,10 @@ export default function App() {
   const [origenes, setOrigenes] = useState<Origenes>(borrador?.origenes ?? {})
   const [generado, setGenerado] = useState(!!borrador?.vehiculo?.modelo)
   const [wiki, setWiki] = useState<EstadoInvestigacion>({ estado: 'inactivo' })
-  const [google, setGoogle] = useState<EstadoInvestigacion>({ estado: 'inactivo' })
   const [placa, setPlaca] = useState(borrador?.placa ?? '')
   const [placaConsultada, setPlacaConsultada] = useState(borrador?.placa ?? '')
   const [seleccion, setSeleccion] = useState<Seleccion>(borrador?.seleccion ?? SELECCION_VACIA)
   const [sri, setSri] = useState<EstadoInvestigacion>({ estado: 'inactivo' })
-  const [pegado, setPegado] = useState<EstadoInvestigacion>({ estado: 'inactivo' })
   const [correcciones, setCorrecciones] = useState<string[]>([])
   const [diferencias, setDiferencias] = useState<Diferencia[]>([])
   const [historial, setHistorial] = useState<Publicacion[]>(() => almacen.historial())
@@ -225,10 +223,10 @@ export default function App() {
       const nv = { ...vActual.current }, no = { ...origenesActuales.current }
       for (const k of Object.keys(no) as (keyof Vehiculo)[]) if (no[k] === 'wikipedia' || no[k] === 'google') { (nv as unknown as Record<string, unknown>)[k] = VEHICULO_VACIO[k]; delete no[k] }
       vActual.current = nv; origenesActuales.current = no
-      setV(nv); setOrigenes(no); setGoogle({ estado: 'inactivo' })
+      setV(nv); setOrigenes(no)
       claveInvestigada.current = claveModelo
       const n = ++ronda.current
-      buscarWikipedia(nv, n); buscarGoogle(nv, n)
+      buscarWikipedia(nv, n)
     }, 1200)
     return () => clearTimeout(t)
   }, [claveModelo, generado, sri.estado, wiki.estado]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -271,19 +269,6 @@ export default function App() {
     setV(nv)
     setOrigenes((co) => { const n = { ...co }; for (const d of diferencias) n[d.campo] = 'texto'; return n })
     setDiferencias([])
-  }
-
-  async function buscarGoogle(base: Vehiculo, n: number) {
-    if (!ajustes.claveGemini) return
-    setGoogle({ estado: 'buscando' })
-    try {
-      const r = await investigarGoogle(base, ajustes.claveGemini)
-      if (n !== ronda.current) return
-      setGoogle({ estado: 'listo', resultado: r })
-      completarCon(r, 'google')
-    } catch (e) {
-      if (n === ronda.current) setGoogle({ estado: 'error', error: (e as Error).message })
-    }
   }
 
   async function buscarWikipedia(base: Vehiculo, n: number) {
@@ -342,17 +327,17 @@ export default function App() {
     const n = ++ronda.current
     vActual.current = a.vehiculo
     setV(a.vehiculo); setOrigenes(a.origenes); setGenerado(true); if (!mismo) { setIdPublicacion(crypto.randomUUID()); setSeleccion(SELECCION_VACIA) } setCorrecciones(a.correcciones); setDiferencias([]); origenesActuales.current = a.origenes
-    setGoogle({ estado: 'inactivo' }); setPegado({ estado: 'inactivo' }); setSri({ estado: 'inactivo' }); setWiki({ estado: 'inactivo' })
+    setSri({ estado: 'inactivo' }); setWiki({ estado: 'inactivo' })
     setPlacaConsultada(placa.trim() ? placaNormal : '')
     if (placa.trim()) completarConConocido(placaNormal, mismo ? idPublicacion : '')
     editadoAqui.current = true
     setTimeout(() => resultadosRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
     // Con placa: el SRI primero (puede ser la única fuente de marca y modelo). Si el texto ya trae el modelo, todo en paralelo.
-    // Con placa, el SRI va primero: Wikipedia y Google investigan el vehículo que realmente registra esa placa
+    // Con placa, el SRI va primero: Wikipedia investiga el vehículo que realmente registra esa placa
     if (placa.trim()) await buscarPlaca(placaNormal, n)
     if (n !== ronda.current) return
     const base = vActual.current
-    await Promise.all([buscarWikipedia(base, n), buscarGoogle(base, n)])
+    await buscarWikipedia(base, n)
   }
 
   /** Guarda la placa en el historial de placas consultadas (la más reciente primero). */
@@ -376,13 +361,12 @@ export default function App() {
     vActual.current = a.vehiculo
     textoGenerado.current = descripcion
     setTexto(descripcion); setPlaca(p.placa); setPlacaConsultada(p.placa); setCorrecciones(a.correcciones); setDiferencias([]); setOrigenes(a.origenes); origenesActuales.current = a.origenes; setV(a.vehiculo)
-    setGoogle({ estado: 'inactivo' }); setPegado({ estado: 'inactivo' }); setWiki({ estado: 'inactivo' })
+    setWiki({ estado: 'inactivo' })
     setSri({ estado: 'listo', resultado: p.resultado })
     completarConConocido(p.placa, '')
     completarCon(p.resultado, 'sri')
     setGenerado(true); setIdPublicacion(crypto.randomUUID()); setSeleccion(SELECCION_VACIA); setVista('crear')
     buscarWikipedia(vActual.current, n)
-    buscarGoogle(vActual.current, n)
   }
 
   function pegarSri(t: string): boolean {
@@ -393,12 +377,6 @@ export default function App() {
     registrarPlaca(placaConsultada, r)
     if (wiki.estado === 'inactivo' && vActual.current.modelo) buscarWikipedia(vActual.current, ronda.current)
     return true
-  }
-
-  function pegarGoogle(t: string) {
-    const r = investigarTextoPegado(t, vActual.current)
-    setPegado({ estado: 'listo', resultado: r })
-    completarCon(r, 'google')
   }
 
   function cambiar<K extends keyof Vehiculo>(campo: K, valor: Vehiculo[K]) {
@@ -423,7 +401,7 @@ export default function App() {
   function aplicar(h: Hallazgo, opcion: string) {
     const campo = h.campo
     if (!campo) return
-    const origen: Origen = /wikipedia\.org/.test(h.fuente.url) ? 'wikipedia' : /sri\.gob\.ec/.test(h.fuente.url) ? 'sri' : 'google'
+    const origen: Origen = /wikipedia\.org/.test(h.fuente.url) ? 'wikipedia' : /sri\.gob\.ec/.test(h.fuente.url) ? 'sri' : /amt\.gob\.ec/.test(h.fuente.url) ? 'amt' : 'manual'
     const valor = valorParaCampo(campo, opcion)
     if (campo === 'equipamiento') setV((cv) => ({ ...cv, equipamiento: cv.equipamiento.includes(valor) ? cv.equipamiento : [...cv.equipamiento, valor] }))
     else setV((cv) => ({ ...cv, [campo]: valor }))
@@ -434,7 +412,7 @@ export default function App() {
     ronda.current++
     claveInvestigada.current = ''; textoGenerado.current = ''; setSeleccion(SELECCION_VACIA)
     setTexto(''); setPlaca(''); setPlacaConsultada(''); setV(VEHICULO_VACIO); setOrigenes({}); setGenerado(false); setCorrecciones([]); setDiferencias([])
-    setWiki({ estado: 'inactivo' }); setGoogle({ estado: 'inactivo' }); setSri({ estado: 'inactivo' }); setPegado({ estado: 'inactivo' })
+    setWiki({ estado: 'inactivo' }); setSri({ estado: 'inactivo' })
     setIdPublicacion(crypto.randomUUID())
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -477,7 +455,7 @@ export default function App() {
     claveInvestigada.current = `${p.vehiculo.marca}|${p.vehiculo.modelo}|${p.vehiculo.anio}`
     setSeleccion(p.seleccion ?? SELECCION_VACIA)
     setTexto(p.texto); setV(migrar(p.vehiculo, VEHICULO_VACIO, (c) => p.origenes?.[c] === 'manual')); setOrigenes(p.origenes); setGenerado(true); setIdPublicacion(p.id)
-    setWiki({ estado: 'inactivo' }); setGoogle({ estado: 'inactivo' }); setSri({ estado: 'inactivo' }); setPegado({ estado: 'inactivo' })
+    setWiki({ estado: 'inactivo' }); setSri({ estado: 'inactivo' })
     setPlaca(p.placa ?? ''); setPlacaConsultada(p.placa ?? ''); setCorrecciones([]); setDiferencias([]); setVista('crear')
   }
 
@@ -593,9 +571,7 @@ export default function App() {
 
                 <section className="tarjeta paso">
                   <h2><span className="numero">3</span> Datos reales del modelo</h2>
-                  <PanelInvestigacion v={v} placa={placaConsultada} sri={sri} wikipedia={wiki} google={google} pegado={pegado}
-                    hayClaveGoogle={!!ajustes.claveGemini} investigarGoogle={() => buscarGoogle(v, ronda.current)}
-                    pegarSri={pegarSri} pegarGoogle={pegarGoogle} aplicar={aplicar} irAAjustes={() => setVista('ajustes')} />
+                  <PanelInvestigacion v={v} placa={placaConsultada} sri={sri} wikipedia={wiki} pegarSri={pegarSri} aplicar={aplicar} />
                 </section>
 
                 <section className="tarjeta paso">

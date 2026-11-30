@@ -5,7 +5,7 @@ import { fusionar } from '../dominio/fusion'
 import { descripciones, publicacionVigente, titulos } from '../dominio/plantillas'
 import { VEHICULO_VACIO, type Ajustes, type Origenes, type Perfil, type Vehiculo } from '../dominio/tipos'
 import type { PlacaConsultada, Publicacion } from './almacen'
-import { investigarGoogle, investigarWikipedia, type Investigacion } from './investigador'
+import { investigarWikipedia, type Investigacion } from './investigador'
 import { consultarSri, interpretarSri, normalizarPlaca, placaValida, resumenDePlaca } from './placa'
 import { servidorConsultas, usaServidorPropio } from './servidorPropio'
 import { pedirAmt } from '../placas/consulta'
@@ -46,9 +46,6 @@ export async function publicacionDePlaca(placa: string, perfil: Perfil, ajustes:
     if (amt) f = fusionar(f.vehiculo, f.origenes, amt, 'amt')
     const wikipedia = f.vehiculo.modelo ? await investigarWikipedia(f.vehiculo, pedir).catch(() => null) : null
     if (wikipedia) f = fusionar(f.vehiculo, f.origenes, wikipedia, 'wikipedia')
-    // Igual que la consulta individual: con clave de Google AI Studio, Gemini completa lo que falte (marcado «verificar»)
-    const google = ajustes.claveGemini && f.vehiculo.modelo ? await investigarGoogle(f.vehiculo, ajustes.claveGemini).catch(() => null) : null
-    if (google) f = fusionar(f.vehiculo, f.origenes, google, 'google')
     // Si la placa ya está en el catálogo, trae su precio y lo que el vendedor completó o corrigió allí
     const unidad = unidadesCatalogo.get(placa)
     const delCatalogo = unidad && cambiosParaVehiculo(f.vehiculo, f.origenes, unidad, true)

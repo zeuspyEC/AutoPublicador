@@ -25,6 +25,19 @@ export function mismaPuertaConOtroNombre(url: string): boolean {
   } catch { return false }
 }
 
+/** Identidad de ESTE dispositivo (al azar, se crea una vez): el servidor anota desde dónde llegó cada cambio o foto.
+ *  No es el nombre del vendedor ni una clave. */
+export function idDispositivo(): string {
+  try {
+    let d = localStorage.getItem('ap.dispositivo')
+    if (!d) {
+      d = globalThis.crypto?.randomUUID?.() ?? Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
+      localStorage.setItem('ap.dispositivo', d)
+    }
+    return d
+  } catch { return 'sin-almacenamiento' }
+}
+
 export function guardarServidor(c: ConfigServidor | null) {
   try {
     if (c?.url) localStorage.setItem(CLAVE, JSON.stringify({ url: c.url.trim().replace(/\/+$/, ''), clave: c.clave.trim() }))

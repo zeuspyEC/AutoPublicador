@@ -1,5 +1,7 @@
 """Pruebas del servidor propio (sin red: las fuentes oficiales se prueban con sus lectores; el resto con un cliente real
 de aiohttp contra la app en memoria).   .venv\\Scripts\\python -m unittest pruebas_servidor -v"""
+import hashlib
+import sqlite3
 import json
 import tempfile
 import unittest
@@ -213,6 +215,152 @@ class Proteccion(Api):
         for k in ("red", "fuentes", "conectados"):
             self.assertNotIn(k, j)
         self.assertIn("red", await (await self.client.get("/salud")).json())  # en la red propia, completo
+
+
+class Integridad(AioHTTPTestCase):
+    """v0.22: nada se pierde ni se duplica al pasar datos de los teléfonos al servidor."""
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        app = s.crear_app(Path(self.tmp.name))
+        self.clave = app[s.CLAVE_ACCESO]
+        self.alm = app[s.CLAVE_APP]
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.tmp.cleanup()
+
+    def h(self, **extra):
+        return {"X-Clave": self.clave, "X-Dispositivo": "telefono-de-prueba-1", **extra}
+
+    def unidad(self, placa, **campos):
+        base = {"placa": placa, "precio": 3000, "agregado": "2026-11-29T00:00:00Z", "version": "", "kilometraje": "", "color": "", "transmision": "",
+                "combustible": "", "destacados": "", "deudas": "aparte", "negociable": True, "estado": "disponible",
+                "consulta": {"consultado": "2026-11-28T10:00:00Z", "sri": {"base": {"descripcionMarca": "TOYOTA", "descripcionModelo": "CROWN", "anioAuto": 1985}}}}
+        return {**base, **campos}
+
+    async def test_precio_anterior_y_correcciones_ya_no_se_pierden(self):
+        u = self.unidad("ABC1234", precioAnterior=3650, manual={"anio": "1995", "cilindraje": "1.6"})
+        self.assertEqual((await self.client.put("/catalogo/ABC1234", json=u, headers=self.h())).status, 200)
+        guardada = (await (await self.client.get("/catalogo", headers=self.h())).json())["unidades"][0]
+        self.assertEqual((guardada["precioAnterior"], guardada["manual"]), (3650, {"anio": "1995", "cilindraje": "1.6"}))
+
+    async def test_completar_no_sobrescribe_y_reporta_conflictos(self):
+        await self.client.put("/catalogo/ABC1234", json=self.unidad("ABC1234", kilometraje="100000", destacados="Llantas nuevas"), headers=self.h())
+        llega = self.unidad("ABC1234", precio=3500, kilometraje="", color="Rojo", destacados="Llantas nuevas\nRecién afinado", manual={"anio": "1995"})
+        j = await (await self.client.put("/catalogo/ABC1234?modo=completar", json=llega, headers=self.h())).json()
+        u = j["unidad"]
+        self.assertFalse(j["creada"])
+        self.assertEqual(u["kilometraje"], "100000")  # lo del servidor no se borra con un campo vacío
+        self.assertEqual(u["color"], "Rojo")  # lo que faltaba se completa
+        self.assertEqual(u["destacados"], "Llantas nuevas\nRecién afinado")  # los puntos a favor se suman sin repetir
+        self.assertEqual(u["precio"], 3000)  # dato distinto: se conserva el del servidor…
+        self.assertIn({"campo": "precio", "servidor": 3000, "recibido": 3500}, j["conflictos"])  # …y se informa
+        self.assertEqual(u["manual"], {"anio": "1995"})
+        # Repetirlo no cambia nada (idempotente)
+        j2 = await (await self.client.put("/catalogo/ABC1234?modo=completar", json=llega, headers=self.h())).json()
+        self.assertEqual((j2["unidad"]["color"], j2["completados"]), ("Rojo", []))
+        nueva = await (await self.client.put("/catalogo/PBB1234?modo=completar", json=self.unidad("PBB1234"), headers=self.h())).json()
+        self.assertTrue(nueva["creada"])
+
+    async def test_la_misma_foto_no_se_guarda_dos_veces(self):
+        await self.client.put("/catalogo/ABC1234", json=self.unidad("ABC1234"), headers=self.h())
+        r1 = await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h())
+        r2 = await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h())
+        f1, f2 = await r1.json(), await r2.json()
+        self.assertEqual((r1.status, f1["estado"], r2.status, f2["estado"]), (201, "nueva", 200, "duplicada"))
+        self.assertEqual(f1["id"], f2["id"])
+        self.assertEqual(len(self.alm.fotos("ABC1234")), 1)
+        self.assertEqual(f1["sha256"], hashlib.sha256(JPEG).hexdigest())
+        self.assertEqual(f1["origen"], "telefono-de-prueba-1")
+
+    async def test_foto_incompleta_se_rechaza(self):
+        r = await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h(**{"X-Sha256": hashlib.sha256(JPEG + b"x").hexdigest()}))
+        self.assertEqual(r.status, 400)
+        self.assertEqual(self.alm.fotos("ABC1234"), [])
+        ok = await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h(**{"X-Sha256": hashlib.sha256(JPEG).hexdigest()}))
+        self.assertEqual(ok.status, 201)
+
+    async def test_foto_parecida_se_omite_solo_al_pasar_datos(self):
+        otra = JPEG + b"\x00" * 7  # misma imagen recomprimida: bytes distintos, huella visual casi igual
+        await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h(**{"X-Huella": "f0f0f0f0f0f0f0f0"}))
+        r = await self.client.post("/fotos/ABC1234", data=otra, headers=self.h(**{"X-Huella": "f0f0f0f0f0f0f0f3", "X-Omitir-Parecidas": "1"}))
+        self.assertEqual((r.status, (await r.json())["estado"]), (200, "parecida"))
+        self.assertEqual(len(self.alm.fotos("ABC1234")), 1)
+        r = await self.client.post("/fotos/ABC1234", data=otra, headers=self.h(**{"X-Huella": "f0f0f0f0f0f0f0f3"}))  # subida a mano: se guarda
+        self.assertEqual(r.status, 201)
+        rev = await (await self.client.get("/catalogo/revision", headers=self.h())).json()
+        self.assertEqual(len(rev["fotosParecidas"]), 1)  # y la revisión la muestra para decidir
+
+    async def test_revision_y_union_de_placa_escrita_de_dos_formas(self):
+        await self.client.put("/catalogo/PRB0123", json=self.unidad("PRB0123", precio=3000), headers=self.h())
+        await self.client.put("/catalogo/PRB123", json=self.unidad("PRB123", precio=3000, color="Azul"), headers=self.h())
+        await self.client.post("/fotos/PRB123", data=JPEG, headers=self.h())
+        await self.client.post("/fotos/PRB123", data=JPEG + b"\x00", headers=self.h())
+        await self.client.post("/fotos/PRB0123", data=JPEG, headers=self.h())  # la misma foto ya está en el otro registro
+        rev = await (await self.client.get("/catalogo/revision", headers=self.h())).json()
+        self.assertEqual([d["placas"] for d in rev["duplicados"]], [["PRB0123", "PRB123"]])
+        self.assertTrue(rev["duplicados"][0]["mismoVehiculo"])
+        self.assertEqual(len(self.alm.unidades()), 2)  # revisar no une nada solo
+        sin_confirmar = await self.client.post("/catalogo/unir", json={"de": "PRB123", "a": "PRB0123"}, headers=self.h())
+        self.assertEqual(sin_confirmar.status, 400)
+        inf = await (await self.client.post("/catalogo/unir", json={"de": "PRB123", "a": "PRB0123", "confirmado": True}, headers=self.h())).json()
+        self.assertEqual((inf["fotosMovidas"], inf["fotosRepetidas"]), (1, 1))
+        self.assertIn("color", inf["completados"])
+        self.assertEqual([u["placa"] for u in self.alm.unidades()], ["PRB0123"])
+        self.assertEqual(len(self.alm.fotos("PRB0123")), 2)
+        for f in self.alm.fotos("PRB0123"):
+            self.assertTrue(self.alm.ruta_foto("PRB0123", f["id"]).exists())
+        self.assertTrue((Path(self.tmp.name) / "seguridad" / inf["copiaPrevia"]).exists())  # copia previa de la base
+        tipos = [c["tipo"] for c in await (await self.client.get("/cambios?placa=PRB0123", headers=self.h())).json()]
+        self.assertIn("union", tipos)
+
+    async def test_historial_de_precio(self):
+        await self.client.put("/catalogo/ABC1234", json=self.unidad("ABC1234"), headers=self.h())
+        await self.client.put("/catalogo/ABC1234", json=self.unidad("ABC1234", precio=2800, precioAnterior=3000), headers=self.h())
+        cambios = await (await self.client.get("/cambios?placa=ABC1234", headers=self.h())).json()
+        self.assertEqual(cambios[0]["tipo"], "cambio")
+        self.assertEqual(cambios[0]["detalle"]["precio"], [3000, 2800])
+        self.assertEqual(cambios[0]["origen"], "telefono-de-prueba-1")
+        self.assertEqual(cambios[-1]["tipo"], "alta")
+        self.assertEqual((await self.client.get("/cambios")).status, 401)  # con clave
+
+
+class HuellaFaltante(Integridad):
+    """Solo la prueba de la huella (las de Integridad no se repiten aquí)."""
+    test_precio_anterior_y_correcciones_ya_no_se_pierden = test_completar_no_sobrescribe_y_reporta_conflictos = None
+    test_la_misma_foto_no_se_guarda_dos_veces = test_foto_incompleta_se_rechaza = test_foto_parecida_se_omite_solo_al_pasar_datos = None
+    test_revision_y_union_de_placa_escrita_de_dos_formas = test_historial_de_precio = None
+
+    async def test_huella_solo_se_completa_nunca_se_reemplaza(self):
+        f = await (await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h())).json()
+        self.assertIsNone(f["huella"])
+        r = await (await self.client.put(f"/fotos/ABC1234/{f['id']}/huella", json={"huella": "00ff00ff00ff00ff"}, headers=self.h())).json()
+        self.assertTrue(r["guardada"])
+        r = await (await self.client.put(f"/fotos/ABC1234/{f['id']}/huella", json={"huella": "ffffffffffffffff"}, headers=self.h())).json()
+        self.assertFalse(r["guardada"])
+        self.assertEqual(self.alm.fotos("ABC1234")[0]["huella"], "00ff00ff00ff00ff")
+        self.assertEqual((await self.client.put(f"/fotos/ABC1234/{f['id']}/huella", json={"huella": "no"}, headers=self.h())).status, 400)
+
+
+class EsquemaAnterior(unittest.TestCase):
+    def test_base_de_v0_21_se_actualiza_sin_perder_nada(self):
+        with tempfile.TemporaryDirectory() as t:
+            carpeta = Path(t)
+            (carpeta / "fotos" / "ABC1234").mkdir(parents=True)
+            (carpeta / "fotos" / "ABC1234" / ("a" * 32 + ".jpg")).write_bytes(JPEG)
+            db = sqlite3.connect(carpeta / "autopublicador.db")
+            db.executescript("""CREATE TABLE unidades (placa TEXT PRIMARY KEY, datos TEXT NOT NULL, actualizado TEXT NOT NULL);
+                CREATE TABLE fotos (id TEXT PRIMARY KEY, placa TEXT NOT NULL, orden INTEGER NOT NULL, ancho INTEGER, alto INTEGER, bytes INTEGER, creado TEXT NOT NULL);""")
+            db.execute("INSERT INTO fotos VALUES (?, 'ABC1234', 0, 20, 10, ?, '2026-11-29')", ("a" * 32, len(JPEG)))
+            db.commit()
+            db.close()
+            alm = s.Almacen(carpeta)
+            f = alm.fotos("ABC1234")[0]
+            self.assertEqual(f["sha256"], hashlib.sha256(JPEG).hexdigest())
+            self.assertIsNone(f["huella"])
+            alm.db.close()
 
 
 if __name__ == "__main__":

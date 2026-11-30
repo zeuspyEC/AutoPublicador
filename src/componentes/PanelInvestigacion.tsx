@@ -11,14 +11,8 @@ interface Props {
   placa: string
   sri: EstadoInvestigacion
   wikipedia: EstadoInvestigacion
-  google: EstadoInvestigacion
-  pegado: EstadoInvestigacion
-  hayClaveGoogle: boolean
-  investigarGoogle: () => void
   pegarSri: (texto: string) => boolean
-  pegarGoogle: (texto: string) => void
   aplicar: (h: Hallazgo, valor: string) => void
-  irAAjustes: () => void
 }
 
 /** Valor que se pone en el campo a partir de una opción encontrada («Hatchback 3 y 5 puertas» → «Hatchback»). */
@@ -95,23 +89,9 @@ function PegarSri({ placa, pegar }: { placa: string; pegar: Props['pegarSri'] })
   )
 }
 
-function PegarGoogle({ pegar }: { pegar: Props['pegarGoogle'] }) {
-  const [abierto, setAbierto] = useState(false)
-  const [texto, setTexto] = useState('')
-  if (!abierto) return <button type="button" className="boton secundario" onClick={() => setAbierto(true)}>📋 Pegar lo que copiaste de Google</button>
-  return (
-    <div className="pegar">
-      <p className="ayuda">Copia de Google la ficha técnica o el resumen (motor, transmisión, potencia, consumo…) y pégalo aquí. Sin claves ni APIs.</p>
-      <textarea rows={4} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Motor 1.6 L, 110 hp, transmisión manual de 5 velocidades…" />
-      <div className="fila"><button type="button" className="boton secundario" disabled={!texto.trim()} onClick={() => pegar(texto)}>Extraer datos</button></div>
-    </div>
-  )
-}
-
-/** Datos reales con su fuente (SRI por placa, Wikipedia, Google); el vendedor decide qué usar. */
+/** Datos reales con su fuente (SRI por placa, AMT y Wikipedia); el vendedor decide qué usar. */
 export function PanelInvestigacion(p: Props) {
   const { v } = p
-  const consulta = [v.marca, v.modelo, v.version, v.anio, 'ficha técnica Ecuador'].filter(Boolean).join(' ')
   return (
     <div className="panel-investigacion">
       {p.placa && (
@@ -122,26 +102,6 @@ export function PanelInvestigacion(p: Props) {
       )}
       {!v.modelo && !p.placa && <p className="ayuda">Escribe al menos la marca y el modelo (o la placa) para buscar sus datos reales.</p>}
       <Lista titulo="Wikipedia" est={p.wikipedia} v={v} aplicar={p.aplicar} />
-      <Lista titulo="Google" est={p.google} v={v} aplicar={p.aplicar} />
-      <Lista titulo="Copiado de Google" est={p.pegado} v={v} aplicar={p.aplicar} />
-      {v.modelo && (
-        <div className="acciones-google">
-          {p.hayClaveGoogle ? (
-            <button type="button" className="boton secundario" disabled={p.google.estado === 'buscando'} onClick={p.investigarGoogle}>
-              🔎 {p.google.estado === 'listo' || p.google.estado === 'error' ? 'Volver a buscar en Google' : 'Buscar datos exactos en Google'}
-            </button>
-          ) : (
-            <p className="ayuda">
-              Para datos exactos de la versión y el año, activa la búsqueda en Google en{' '}
-              <button type="button" className="enlace" onClick={p.irAAjustes}>Ajustes</button> (es gratis).
-            </p>
-          )}
-          <a className="boton enlace-externo" href={`https://www.google.com/search?q=${encodeURIComponent(consulta)}`} target="_blank" rel="noreferrer">
-            Abrir en Google ↗
-          </a>
-          <PegarGoogle pegar={p.pegarGoogle} />
-        </div>
-      )}
     </div>
   )
 }

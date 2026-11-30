@@ -69,4 +69,4 @@ const medirContraste = () => {
   return malos
 }
 
-module.exports = { abrirApp, navegador, clic, guardar, medirContraste, SALIDA }
+module.exports = { abrirApp, navegador, clic, guardar, medirContraste, SALIDA, CHROME }

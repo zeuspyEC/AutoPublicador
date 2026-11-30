@@ -325,6 +325,82 @@ def leer_detalle_amt(det: dict) -> dict | None:
 
 # ───────────────────────────── Almacenamiento ─────────────────────────────
 
+# Campos cuyo historial se guarda (precio, precio anterior, datos que completa el vendedor y correcciones)
+CAMPOS_HISTORIAL = ("precio", "precioAnterior", "version", "kilometraje", "color", "transmision", "combustible", "destacados", "deudas",
+                    "negociable", "estado", "manual")
+# Campos que la app llena con valores por defecto: si difieren no se tratan como conflicto (el servidor conserva el suyo)
+CAMPOS_POR_DEFECTO = ("deudas", "negociable", "estado")
+UMBRAL_PARECIDA = 4  # bits de diferencia (de 64) entre huellas visuales: la misma foto con otro tamaño o compresión da 0–3
+
+
+def placa_canonica(p: str) -> str:
+    """Placas antiguas de 3 letras y 3 números se escriben también con 0 (PRB123 = PRB0123 en el SRI). Solo para detectar
+    posibles duplicados: nunca se unen solas."""
+    return p[:3] + "0" + p[3:] if re.fullmatch(r"[A-Z]{3}\d{3}", p) else p
+
+
+def distancia_huellas(a: str, b: str) -> int:
+    try:
+        return bin(int(a, 16) ^ int(b, 16)).count("1")
+    except (TypeError, ValueError):
+        return 64
+
+
+def resumen_vehiculo(u: dict) -> str:
+    base = ((u.get("consulta") or {}).get("sri") or {}).get("base") or {}
+    atm = ((u.get("consulta") or {}).get("atm") or {})
+    marca = base.get("descripcionMarca") or atm.get("marca") or ""
+    modelo = base.get("descripcionModelo") or atm.get("modelo") or ""
+    anio = base.get("anioAuto") or atm.get("anio") or ""
+    return " ".join(str(x) for x in (marca, modelo, anio) if x).strip() or "sin datos oficiales"
+
+
+def vacio(v: Any) -> bool:
+    return v is None or v == "" or v == [] or v == {}
+
+
+def completar_unidad(actual: dict | None, nueva: dict) -> tuple[dict, list[str], list[dict]]:
+    """Une lo que llega de un teléfono con lo que ya tiene el servidor SIN perder nada: lo vacío se completa, los puntos
+    a favor se suman, la consulta oficial más reciente gana y, si un dato distinto ya existe, se conserva el del servidor y
+    se informa como conflicto (para revisarlo; nunca gana «el último que sincronizó»)."""
+    if actual is None:
+        return dict(nueva), [k for k in nueva if not vacio(nueva.get(k)) and k not in ("placa", "actualizado")], []
+    unida, completados, conflictos = dict(actual), [], []
+    for k, v in nueva.items():
+        if k in ("placa", "actualizado") or vacio(v):
+            continue
+        a = actual.get(k)
+        if k == "agregado":
+            unida[k] = min(a, v) if a and v else (a or v)
+        elif k in ("consulta", "amt"):
+            if vacio(a) or str((v or {}).get("consultado", "")) > str((a or {}).get("consultado", "")):
+                completados.append(f"{k} (más reciente)" if not vacio(a) else k)
+                unida[k] = v
+        elif k == "destacados":
+            lineas = [x for x in str(a or "").splitlines() if x.strip()]
+            nuevas = [x for x in str(v).splitlines() if x.strip() and x.strip() not in {y.strip() for y in lineas}]
+            if nuevas:
+                unida[k] = "\n".join(lineas + nuevas)
+                completados.append(k)
+        elif k == "manual" and isinstance(v, dict):
+            m = dict(a or {})
+            for campo, valor in v.items():
+                if vacio(valor):
+                    continue
+                if vacio(m.get(campo)):
+                    m[campo] = valor
+                    completados.append(f"manual.{campo}")
+                elif m[campo] != valor:
+                    conflictos.append({"campo": f"manual.{campo}", "servidor": m[campo], "recibido": valor})
+            unida[k] = m
+        elif vacio(a):
+            unida[k] = v
+            completados.append(k)
+        elif a != v and k not in CAMPOS_POR_DEFECTO:
+            conflictos.append({"campo": k, "servidor": a, "recibido": v})
+    return unida, completados, conflictos
+
+
 class Almacen:
     """SQLite (caché de consultas, catálogo, fotos) + archivos de fotos. Un solo archivo de base: fácil de respaldar."""
 
@@ -339,8 +415,53 @@ class Almacen:
             CREATE TABLE IF NOT EXISTS unidades (placa TEXT PRIMARY KEY, datos TEXT NOT NULL, actualizado TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS fotos (id TEXT PRIMARY KEY, placa TEXT NOT NULL, orden INTEGER NOT NULL, ancho INTEGER, alto INTEGER, bytes INTEGER, creado TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS meta (clave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS cambios (id INTEGER PRIMARY KEY AUTOINCREMENT, momento TEXT NOT NULL, placa TEXT, tipo TEXT NOT NULL,
+                                                detalle TEXT, origen TEXT);
+            CREATE INDEX IF NOT EXISTS cambios_placa ON cambios (placa, id);
         """)
+        self._migrar_esquema()
         self.db.commit()
+
+    def _migrar_esquema(self):
+        """Sin borrar nada: agrega a «fotos» la huella de contenido (sha256), la visual (huella) y el dispositivo de origen,
+        y calcula la sha256 de las fotos que ya estaban (lee cada archivo una sola vez)."""
+        columnas = {f[1] for f in self.db.execute("PRAGMA table_info(fotos)")}
+        for col in ("sha256", "huella", "origen"):
+            if col not in columnas:
+                self.db.execute(f"ALTER TABLE fotos ADD COLUMN {col} TEXT")
+        self.db.execute("CREATE INDEX IF NOT EXISTS fotos_placa_sha ON fotos (placa, sha256)")
+        for ident, placa in self.db.execute("SELECT id, placa FROM fotos WHERE sha256 IS NULL").fetchall():
+            ruta = self.ruta_foto(placa, ident)
+            if ruta.exists():
+                self.db.execute("UPDATE fotos SET sha256=? WHERE id=?", (hashlib.sha256(ruta.read_bytes()).hexdigest(), ident))
+
+    def anotar_cambio(self, placa: str | None, tipo: str, detalle: Any = None, origen: str | None = None):
+        """Historial de lo que cambió (precio, datos, fotos, uniones…) con el dispositivo de origen. Sin claves ni secretos."""
+        self.db.execute("INSERT INTO cambios (momento, placa, tipo, detalle, origen) VALUES (?, ?, ?, ?, ?)",
+                        (ahora_iso(), placa, tipo, json.dumps(detalle, ensure_ascii=False) if detalle is not None else None, (origen or "")[:64] or None))
+        # Retención: los 20 000 cambios más recientes (unos pocos MB)
+        self.db.execute("DELETE FROM cambios WHERE id <= (SELECT MAX(id) FROM cambios) - 20000")
+
+    def cambios(self, placa: str | None = None, limite: int = 200) -> list[dict]:
+        sql, args = "SELECT momento, placa, tipo, detalle, origen FROM cambios", ()
+        if placa:
+            sql, args = sql + " WHERE placa=?", (placa,)
+        filas = self.db.execute(sql + " ORDER BY id DESC LIMIT ?", (*args, max(1, min(limite, 1000)))).fetchall()
+        return [{"momento": m, "placa": p, "tipo": t, "detalle": json.loads(d) if d else None, "origen": o} for m, p, t, d, o in filas]
+
+    def instantanea(self, motivo: str) -> Path:
+        """Copia coherente de la base antes de una operación delicada (unir vehículos, restaurar…). Se guardan las 20 últimas."""
+        carpeta = self.carpeta / "seguridad"
+        carpeta.mkdir(exist_ok=True)
+        destino = carpeta / f"{motivo}-{datetime.now().strftime('%Y-%m-%d_%H%M%S_%f')}.db"
+        copia = sqlite3.connect(destino)  # «with» no cierra la conexión en sqlite3: se cierra a mano (si no, el archivo queda abierto)
+        try:
+            self.db.backup(copia)
+        finally:
+            copia.close()
+        for viejo in sorted(carpeta.glob("*.db"))[:-20]:
+            viejo.unlink(missing_ok=True)
+        return destino
 
     # Revisión: sube con cada cambio del catálogo o fotos (los clientes la usan para saber si se perdieron algo)
     def revision(self) -> int:
@@ -364,38 +485,139 @@ class Almacen:
     def unidades(self) -> list[dict]:
         return [json.loads(f[0]) for f in self.db.execute("SELECT datos FROM unidades ORDER BY actualizado")]
 
-    def guardar_unidad(self, u: dict):
+    def unidad(self, placa: str) -> dict | None:
+        f = self.db.execute("SELECT datos FROM unidades WHERE placa=?", (placa,)).fetchone()
+        return json.loads(f[0]) if f else None
+
+    def guardar_unidad(self, u: dict, origen: str | None = None):
+        antes = self.unidad(u["placa"])
         self.db.execute("INSERT OR REPLACE INTO unidades VALUES (?, ?, ?)", (u["placa"], json.dumps(u, ensure_ascii=False), ahora_iso()))
+        if antes is None:
+            self.anotar_cambio(u["placa"], "alta", {"precio": u.get("precio")}, origen)
+        else:
+            difs = {k: [antes.get(k), u.get(k)] for k in CAMPOS_HISTORIAL if antes.get(k) != u.get(k)}
+            if (antes.get("consulta") or {}).get("consultado") != (u.get("consulta") or {}).get("consultado"):
+                difs["consulta"] = "actualizada"
+            if difs:
+                self.anotar_cambio(u["placa"], "cambio", difs, origen)
         self.db.commit()
 
-    def borrar_unidad(self, placa: str):
+    def borrar_unidad(self, placa: str, origen: str | None = None):
         for f in self.fotos(placa):
-            self.borrar_foto(placa, f["id"])
+            self.borrar_foto(placa, f["id"], origen)
         self.db.execute("DELETE FROM unidades WHERE placa=?", (placa,))
+        self.anotar_cambio(placa, "baja", None, origen)
         self.db.commit()
 
     def fotos(self, placa: str) -> list[dict]:
-        filas = self.db.execute("SELECT id, orden, ancho, alto, bytes FROM fotos WHERE placa=? ORDER BY orden, creado", (placa,)).fetchall()
-        return [{"id": i, "placa": placa, "orden": o, "ancho": an, "alto": al, "bytes": b, "url": f"/fotos/{placa}/{i}.jpg"} for i, o, an, al, b in filas]
+        filas = self.db.execute("SELECT id, orden, ancho, alto, bytes, sha256, huella, creado, origen FROM fotos WHERE placa=? ORDER BY orden, creado", (placa,)).fetchall()
+        return [{"id": i, "placa": placa, "orden": o, "ancho": an, "alto": al, "bytes": b, "sha256": sh, "huella": hu, "creado": cr, "origen": og,
+                 "url": f"/fotos/{placa}/{i}.jpg"} for i, o, an, al, b, sh, hu, cr, og in filas]
 
     def ruta_foto(self, placa: str, ident: str) -> Path:
         return self.carpeta / "fotos" / placa / f"{ident}.jpg"
 
-    def agregar_foto(self, placa: str, datos: bytes, ancho: int | None, alto: int | None) -> dict:
+    def repetida(self, placa: str, sha: str, huella: str | None, contar_parecidas: bool) -> tuple[dict | None, str]:
+        """¿Ese vehículo ya tiene esta foto? Igual byte a byte (sha256) o, si se pide, casi igual a la vista (huella)."""
+        fotos = self.fotos(placa)
+        igual = next((f for f in fotos if f["sha256"] == sha), None)
+        if igual:
+            return igual, "duplicada"
+        if contar_parecidas and huella:
+            parecida = next((f for f in fotos if f["huella"] and distancia_huellas(huella, f["huella"]) <= UMBRAL_PARECIDA), None)
+            if parecida:
+                return parecida, "parecida"
+        return None, "nueva"
+
+    def agregar_foto(self, placa: str, datos: bytes, ancho: int | None, alto: int | None, huella: str | None = None,
+                     origen: str | None = None) -> dict:
         ident = uuid.uuid4().hex
         ruta = self.ruta_foto(placa, ident)
         ruta.parent.mkdir(parents=True, exist_ok=True)
-        ruta.write_bytes(datos)
+        # Primero a un archivo temporal y luego se renombra: una subida cortada nunca queda como foto válida
+        temporal = ruta.with_suffix(".parcial")
+        temporal.write_bytes(datos)
+        os.replace(temporal, ruta)
         orden = (self.db.execute("SELECT COALESCE(MAX(orden), -1) FROM fotos WHERE placa=?", (placa,)).fetchone()[0]) + 1
-        self.db.execute("INSERT INTO fotos VALUES (?, ?, ?, ?, ?, ?, ?)", (ident, placa, orden, ancho, alto, len(datos), ahora_iso()))
+        sha = hashlib.sha256(datos).hexdigest()
+        self.db.execute("INSERT INTO fotos (id, placa, orden, ancho, alto, bytes, creado, sha256, huella, origen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (ident, placa, orden, ancho, alto, len(datos), ahora_iso(), sha, huella, (origen or "")[:64] or None))
+        self.anotar_cambio(placa, "foto-agregada", {"id": ident, "sha256": sha[:16], "bytes": len(datos)}, origen)
         self.db.commit()
         return next(f for f in self.fotos(placa) if f["id"] == ident)
 
-    def borrar_foto(self, placa: str, ident: str) -> bool:
+    def borrar_foto(self, placa: str, ident: str, origen: str | None = None) -> bool:
         n = self.db.execute("DELETE FROM fotos WHERE id=? AND placa=?", (ident, placa)).rowcount
+        if n:
+            self.anotar_cambio(placa, "foto-quitada", {"id": ident}, origen)
         self.db.commit()
         self.ruta_foto(placa, ident).unlink(missing_ok=True)
         return n > 0
+
+    def revisar_catalogo(self) -> dict:
+        """Posibles duplicados (misma placa escrita de dos formas), fotos casi iguales y problemas de archivos.
+        Solo informa: nada se une ni se borra desde aquí."""
+        unidades = {u["placa"]: u for u in self.unidades()}
+        grupos: dict[str, list[str]] = {}
+        for p in unidades:
+            grupos.setdefault(placa_canonica(p), []).append(p)
+        duplicados = []
+        for ps in grupos.values():
+            if len(ps) > 1:
+                detalle = [{"placa": p, "fotos": len(self.fotos(p)), "precio": unidades[p].get("precio"), "vehiculo": resumen_vehiculo(unidades[p])} for p in sorted(ps)]
+                duplicados.append({"placas": sorted(ps), "detalle": detalle, "mismoVehiculo": len({d["vehiculo"] for d in detalle}) == 1})
+        registradas = {(p, i) for i, p in self.db.execute("SELECT id, placa FROM fotos")}
+        parecidas = []
+        for p in sorted({p for p, _ in registradas}):  # todas las placas con fotos, aunque su vehículo ya no exista
+            fs = [f for f in self.fotos(p) if f["huella"]]
+            for i, a in enumerate(fs):
+                for b in fs[i + 1:]:
+                    d = distancia_huellas(a["huella"], b["huella"])
+                    if d <= UMBRAL_PARECIDA:
+                        parecidas.append({"placa": p, "a": a, "b": b, "distancia": d})
+        faltantes = [{"placa": p, "id": i} for p, i in registradas if not self.ruta_foto(p, i).exists()]
+        huerfanas = [str(r.relative_to(self.carpeta)) for r in (self.carpeta / "fotos").glob("*/*.jpg") if (r.parent.name, r.stem) not in registradas]
+        sin_vehiculo = sorted({p for p, _ in registradas if p not in unidades})
+        sin_huella = self.db.execute("SELECT COUNT(*) FROM fotos WHERE huella IS NULL").fetchone()[0]
+        return {"duplicados": duplicados, "fotosParecidas": parecidas, "archivosFaltantes": faltantes, "archivosHuerfanos": huerfanas,
+                "fotosSinVehiculo": sin_vehiculo, "fotosSinHuella": sin_huella, "unidades": len(unidades), "fotos": len(registradas)}
+
+    def unir(self, de: str, a: str, origen: str | None = None) -> dict:
+        """Une dos registros del mismo vehículo: «a» se queda, recibe los datos que le falten y las fotos que no tenga
+        (las idénticas no se duplican); «de» se quita. Antes se copia la base (seguridad/antes-de-unir-…)."""
+        ua, ud = self.unidad(a), self.unidad(de)
+        if de == a or ua is None or ud is None:
+            raise ValueError("Elige dos vehículos distintos que existan.")
+        copia = self.instantanea("antes-de-unir")
+        unida, completados, conflictos = completar_unidad(ua, ud)
+        shas = {f["sha256"] for f in self.fotos(a)}
+        orden = (self.db.execute("SELECT COALESCE(MAX(orden), -1) FROM fotos WHERE placa=?", (a,)).fetchone()[0]) + 1
+        movidas = repetidas = 0
+        for f in self.fotos(de):
+            if f["sha256"] and f["sha256"] in shas:  # el mismo archivo ya está en «a»: no se duplica
+                self.db.execute("DELETE FROM fotos WHERE id=?", (f["id"],))
+                self.ruta_foto(de, f["id"]).unlink(missing_ok=True)
+                repetidas += 1
+                continue
+            destino = self.ruta_foto(a, f["id"])
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            if self.ruta_foto(de, f["id"]).exists():
+                os.replace(self.ruta_foto(de, f["id"]), destino)
+            self.db.execute("UPDATE fotos SET placa=?, orden=? WHERE id=?", (a, orden, f["id"]))
+            orden += 1
+            movidas += 1
+        unida["actualizado"] = ahora_iso()
+        self.db.execute("INSERT OR REPLACE INTO unidades VALUES (?, ?, ?)", (a, json.dumps(unida, ensure_ascii=False), ahora_iso()))
+        self.db.execute("DELETE FROM unidades WHERE placa=?", (de,))
+        informe = {"de": de, "a": a, "fotosMovidas": movidas, "fotosRepetidas": repetidas, "completados": completados, "conflictos": conflictos,
+                   "copiaPrevia": copia.name}
+        self.anotar_cambio(a, "union", informe, origen)
+        self.db.commit()
+        try:
+            (self.carpeta / "fotos" / de).rmdir()
+        except OSError:
+            pass
+        return informe
 
     def ordenar_fotos(self, placa: str, ids: list[str]):
         for i, ident in enumerate(ids):
@@ -506,7 +728,7 @@ async def cors(request: web.Request, handler):
             resp = web.Response(status=e.status, text=e.text, content_type=e.content_type)
     if origen_permitido(origen):
         resp.headers.update({"Access-Control-Allow-Origin": origen, "Access-Control-Allow-Methods": "GET, PUT, POST, DELETE, OPTIONS",
-                             "Access-Control-Allow-Headers": "Content-Type, X-Clave, X-Cliente", "Access-Control-Max-Age": "86400", "Vary": "Origin"})
+                             "Access-Control-Allow-Headers": "Content-Type, X-Clave, X-Cliente, X-Dispositivo, X-Sha256, X-Huella, X-Omitir-Parecidas", "Access-Control-Max-Age": "86400", "Vary": "Origin"})
         # Una página publicada en internet pidiendo a este equipo (red local): Chrome pide este permiso explícito
         if request.headers.get("Access-Control-Request-Private-Network") == "true":
             resp.headers["Access-Control-Allow-Private-Network"] = "true"
@@ -639,7 +861,7 @@ async def placa_sri(request: web.Request):
 # Catálogo y fotos (con clave) ─────────────────────────────────────────────
 
 CAMPOS_UNIDAD = {"placa", "precio", "agregado", "consulta", "amt", "error", "version", "kilometraje", "color", "transmision", "combustible", "destacados",
-                 "deudas", "negociable", "estado", "actualizado"}
+                 "deudas", "negociable", "estado", "actualizado", "precioAnterior", "manual"}  # precioAnterior y manual se perdían antes de v0.22
 
 
 @con_clave
@@ -655,8 +877,20 @@ async def guardar_unidad(request: web.Request):
     if not isinstance(u, dict) or normalizar(str(u.get("placa"))) != placa or not isinstance(u.get("precio"), (int, float)):
         return json_r({"error": "Datos del vehículo no válidos"}, 400)
     u = {k: v for k, v in u.items() if k in CAMPOS_UNIDAD}
+    alm, origen = request.app[CLAVE_APP], dispositivo(request)
+    if request.query.get("modo") == "completar":
+        # Pasar datos de un teléfono: completa lo que falte y reporta conflictos en vez de sobrescribir
+        actual = alm.unidad(placa)
+        unida, completados, conflictos = completar_unidad(actual, u)
+        unida["actualizado"] = ahora_iso()
+        alm.guardar_unidad(unida, origen)
+        if conflictos:
+            alm.anotar_cambio(placa, "conflicto", conflictos, origen)
+            alm.db.commit()
+        await avisar(request.app, {"tipo": "unidad", "unidad": unida}, request.headers.get("X-Cliente"))
+        return json_r({"unidad": unida, "creada": actual is None, "completados": completados, "conflictos": conflictos})
     u["actualizado"] = ahora_iso()
-    request.app[CLAVE_APP].guardar_unidad(u)
+    alm.guardar_unidad(u, origen)
     await avisar(request.app, {"tipo": "unidad", "unidad": u}, request.headers.get("X-Cliente"))
     return json_r(u)
 
@@ -664,7 +898,7 @@ async def guardar_unidad(request: web.Request):
 @con_clave
 async def borrar_unidad(request: web.Request):
     placa = placa_de(request)
-    request.app[CLAVE_APP].borrar_unidad(placa)
+    request.app[CLAVE_APP].borrar_unidad(placa, dispositivo(request))
     await avisar(request.app, {"tipo": "borrada", "placa": placa}, request.headers.get("X-Cliente"))
     return json_r({"ok": True})
 
@@ -677,15 +911,25 @@ async def listar_fotos(request: web.Request):
 @con_clave
 async def subir_foto(request: web.Request):
     placa, alm = placa_de(request), request.app[CLAVE_APP]
-    if len(alm.fotos(placa)) >= MAX_FOTOS:
-        return json_r({"error": f"Máximo {MAX_FOTOS} fotos por vehículo."}, 400)
     datos = await request.read()
     tipo, ancho, alto = medidas_imagen(datos)
     if not tipo or len(datos) > MAX_FOTO_BYTES:
         return json_r({"error": "La foto debe ser JPEG, PNG o WebP de hasta 6 MB."}, 400)
-    foto = alm.agregar_foto(placa, datos, ancho, alto)
+    sha = hashlib.sha256(datos).hexdigest()
+    esperado = (request.headers.get("X-Sha256") or "").lower()
+    if esperado and esperado != sha:  # el teléfono dice qué mandó: si no coincide, la foto llegó incompleta o alterada
+        return json_r({"error": "La foto llegó incompleta. Vuelve a intentarlo."}, 400)
+    huella = (request.headers.get("X-Huella") or "").lower()
+    huella = huella if re.fullmatch(r"[0-9a-f]{16}", huella) else None
+    # Repetida (misma foto ya guardada en este vehículo): no se guarda otra vez; responde la que ya está
+    ya, estado = alm.repetida(placa, sha, huella, request.headers.get("X-Omitir-Parecidas") == "1")
+    if ya:
+        return json_r({**ya, "estado": estado}, 200)
+    if len(alm.fotos(placa)) >= MAX_FOTOS:
+        return json_r({"error": f"Máximo {MAX_FOTOS} fotos por vehículo."}, 400)
+    foto = alm.agregar_foto(placa, datos, ancho, alto, huella, dispositivo(request))
     await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)}, request.headers.get("X-Cliente"))
-    return json_r(foto, 201)
+    return json_r({**foto, "estado": "nueva"}, 201)
 
 
 async def ver_foto(request: web.Request):
@@ -703,7 +947,7 @@ async def ver_foto(request: web.Request):
 @con_clave
 async def borrar_foto(request: web.Request):
     placa, alm = placa_de(request), request.app[CLAVE_APP]
-    if not alm.borrar_foto(placa, request.match_info["id"]):
+    if not alm.borrar_foto(placa, request.match_info["id"], dispositivo(request)):
         return json_r({"error": "Foto no encontrada"}, 404)
     await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)}, request.headers.get("X-Cliente"))
     return json_r({"ok": True})
@@ -716,6 +960,52 @@ async def ordenar_fotos(request: web.Request):
     alm.ordenar_fotos(placa, [str(i) for i in ids])
     await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)}, request.headers.get("X-Cliente"))
     return json_r(alm.fotos(placa))
+
+
+@con_clave
+async def poner_huella(request: web.Request):
+    """Huella visual de una foto que no la tenía (fotos anteriores a v0.22). La calcula el teléfono —el mismo cálculo que
+    al subir— y aquí solo se guarda si faltaba: nunca se reemplaza una que ya existe."""
+    placa, ident = placa_de(request), request.match_info["id"]
+    huella = str((await request.json()).get("huella", "")).lower()
+    if not re.fullmatch(r"[0-9a-f]{32}", ident) or not re.fullmatch(r"[0-9a-f]{16}", huella):
+        return json_r({"error": "Datos no válidos"}, 400)
+    alm = request.app[CLAVE_APP]
+    n = alm.db.execute("UPDATE fotos SET huella=? WHERE id=? AND placa=? AND huella IS NULL", (huella, ident, placa)).rowcount
+    alm.db.commit()
+    return json_r({"ok": True, "guardada": n > 0})
+
+
+def dispositivo(request: web.Request) -> str | None:
+    """Identidad del dispositivo (un identificador al azar que guarda cada teléfono; no es el nombre del vendedor)."""
+    d = request.headers.get("X-Dispositivo") or ""
+    return d if re.fullmatch(r"[A-Za-z0-9-]{8,64}", d) else None
+
+
+@con_clave
+async def revision_catalogo(request: web.Request):
+    return json_r(request.app[CLAVE_APP].revisar_catalogo())
+
+
+@con_clave
+async def unir_unidades(request: web.Request):
+    """Une dos registros del mismo vehículo. Solo a pedido y con confirmación de la persona (la app la pide)."""
+    cuerpo = await request.json()
+    de, a = normalizar(str(cuerpo.get("de", ""))), normalizar(str(cuerpo.get("a", "")))
+    if not (placa_valida(de) and placa_valida(a)) or not cuerpo.get("confirmado"):
+        return json_r({"error": "Indica las dos placas y confirma la unión."}, 400)
+    try:
+        informe = request.app[CLAVE_APP].unir(de, a, dispositivo(request))
+    except ValueError as e:
+        return json_r({"error": str(e)}, 400)
+    await avisar(request.app, {"tipo": "todo"}, request.headers.get("X-Cliente"))
+    return json_r(informe)
+
+
+@con_clave
+async def historial_cambios(request: web.Request):
+    placa = normalizar(request.query.get("placa", "")) or None
+    return json_r(request.app[CLAVE_APP].cambios(placa, int(request.query.get("limite", "200") or 200)))
 
 
 @con_clave
@@ -764,11 +1054,15 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None) -> web
     r.add_get("/amt/{placa}", protegida(amt))
     r.add_get("/placa/{placa}", protegida(placa_sri))
     r.add_get("/catalogo", catalogo)
+    r.add_get("/catalogo/revision", revision_catalogo)
+    r.add_post("/catalogo/unir", unir_unidades)
+    r.add_get("/cambios", historial_cambios)
     r.add_put("/catalogo/{placa}", guardar_unidad)
     r.add_delete("/catalogo/{placa}", borrar_unidad)
     r.add_get("/fotos/{placa}", listar_fotos)
     r.add_post("/fotos/{placa}", subir_foto)
     r.add_put("/fotos/{placa}/orden", ordenar_fotos)
+    r.add_put("/fotos/{placa}/{id}/huella", poner_huella)
     r.add_get("/fotos/{placa}/{id}.jpg", ver_foto)
     r.add_delete("/fotos/{placa}/{id}", borrar_foto)
     r.add_get("/ws", tiempo_real)
