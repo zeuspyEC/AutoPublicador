@@ -347,7 +347,7 @@ async def seguridad(request: web.Request, handler):
     if any(c in request.headers for c in CABECERAS_PROXY):
         return json_r({"error": "El panel no se atiende a través de túneles ni proxies. Conéctate por la red local o por Tailscale."}, 403)
     if not ip_permitida(request.remote, solo_ts):
-        return json_r({"error": "Conexión no permitida: usa la red local o Tailscale."}, 403)
+        return json_r({"error": "El panel solo atiende por Tailscale (conexión cifrada)." if solo_ts else "Conexión no permitida: usa la red local o Tailscale."}, 403)
     try:
         resp = await handler(request)
     except web.HTTPException as ex:
