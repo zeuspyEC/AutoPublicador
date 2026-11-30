@@ -5,6 +5,7 @@ Las acciones usan un comando SUSTITUTO (no el «autopublicador» real de Termux)
 """
 import asyncio
 import json
+import sqlite3
 import sys
 import tarfile
 import tempfile
@@ -290,6 +291,59 @@ def llave_ed25519(semilla: int, comentario: str = "mi-pc") -> str:
     import struct
     blob = struct.pack(">I", 11) + b"ssh-ed25519" + struct.pack(">I", 32) + bytes([semilla]) * 32
     return f"ssh-ed25519 {base64.b64encode(blob).decode()} {comentario}"
+
+
+class PuntosDeRestauracion(Base):
+    """Panel «Respaldos y recuperación»: puntos incrementales (respaldos.py), verificación y restauración."""
+
+    def sembrar(self):
+        datos = self.base / "datos"
+        (datos / "fotos" / "PRB0123").mkdir(parents=True)
+        db = sqlite3.connect(datos / "autopublicador.db")
+        db.executescript("CREATE TABLE unidades (placa TEXT PRIMARY KEY, datos TEXT NOT NULL, actualizado TEXT NOT NULL);"
+                         "CREATE TABLE fotos (id TEXT PRIMARY KEY, placa TEXT NOT NULL, orden INTEGER NOT NULL, creado TEXT NOT NULL);")
+        db.execute("INSERT INTO unidades VALUES ('PRB0123', ?, 'x')", (json.dumps({"placa": "PRB0123", "precio": 5000}),))
+        db.execute("INSERT INTO fotos VALUES ('f1', 'PRB0123', 0, 'x')")
+        db.commit()
+        db.close()
+        (datos / "fotos" / "PRB0123" / "f1.jpg").write_bytes(b"foto de prueba")
+        (datos / "clave.txt").write_text("clave-de-la-app")
+
+    async def test_crear_listar_verificar_y_restaurar_todo(self):
+        self.sembrar()
+        csrf = await self.entrar()
+        r = await self.client.post("/api/puntos", headers={"X-CSRF": csrf})
+        self.assertEqual(r.status, 201, await r.text())
+        p = await r.json()
+        lista = await (await self.client.get("/api/puntos")).json()
+        self.assertEqual([x["id"] for x in lista["puntos"]], [p["id"]])
+        self.assertEqual((lista["metricas"]["puntos"], lista["horas"]), (1, "3-13-20"))
+        self.assertTrue((self.base / "resp" / "incremental" / "puntos" / f"{p['id']}.json").exists())  # en la carpeta de respaldos
+        v = await (await self.client.post(f"/api/puntos/{p['id']}/verificar", headers={"X-CSRF": csrf})).json()
+        self.assertTrue(v["ok"])
+        c = await (await self.client.get(f"/api/puntos/{p['id']}/contenido")).json()
+        self.assertEqual([(x["placa"], x["fotos"]) for x in c], [("PRB0123", 1)])
+        estado = await (await self.client.get("/api/estado")).json()
+        self.assertEqual(estado["respaldos"]["puntos"], 1)
+        r = await self.client.post(f"/api/puntos/{p['id']}/restaurar", json={"conAjustes": True}, headers={"X-CSRF": csrf})
+        self.assertEqual(r.status, 202)
+        await self.esperar_tarea((await r.json())["id"])
+        self.assertEqual(self.llamadas(), [f"restaurar {p['id']} --con-ajustes"])
+
+    async def test_rutas_invalidas_y_el_lector_no_restaura(self):
+        self.sembrar()
+        csrf = await self.entrar()
+        p = await (await self.client.post("/api/puntos", headers={"X-CSRF": csrf})).json()
+        for ident in ("..%2Fx", "2026-11-30", "abc", "2026-11-30_000000"):
+            r = await self.client.post(f"/api/puntos/{ident}/restaurar", json={}, headers={"X-CSRF": csrf})
+            self.assertIn(r.status, (400, 404), ident)
+        r = await self.client.post(f"/api/puntos/{p['id']}/restaurar", json={"placa": "../x"}, headers={"X-CSRF": csrf})
+        self.assertEqual(r.status, 400)
+        csrf2 = await self.entrar("lector", "clave-segura-2")
+        self.assertEqual((await self.client.get("/api/puntos")).status, 200)
+        self.assertEqual((await self.client.post(f"/api/puntos/{p['id']}/restaurar", json={}, headers={"X-CSRF": csrf2})).status, 403)
+        self.assertEqual((await self.client.post("/api/puntos", headers={"X-CSRF": csrf2})).status, 403)
+        self.assertEqual(self.llamadas(), [])
 
 
 class LlavesSsh(Base):

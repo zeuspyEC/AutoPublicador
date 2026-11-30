@@ -83,7 +83,15 @@
       </section>
 
       <section class="tarjeta">
-        <h2>Respaldos</h2>
+        <h2>Respaldos y recuperación</h2>
+        <p class="explica">Puntos de restauración: se crean solos a las <span id="horas-puntos">03, 13 y 20</span> h (si el teléfono estaba
+          apagado, en cuanto vuelve). Cada punto ocupa solo lo que cambió: las fotos se guardan una sola vez. Se puede volver todo a un
+          punto o solo un vehículo, y antes siempre se guarda lo actual. Se conservan 7 días completos, 4 semanas y 6 meses.</p>
+        <div id="metricas-puntos" class="cifras"></div>
+        <div class="fila solo-admin"><button type="button" id="crear-punto" class="boton">Crear punto ahora</button></div>
+        <div id="puntos"></div>
+        <div id="restaurar-vehiculo" hidden></div>
+        <h3>Copias completas (para descargar o migrar)</h3>
         <div id="respaldos"></div>
       </section>
 

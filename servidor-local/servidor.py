@@ -36,7 +36,7 @@ from typing import Any
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -334,7 +334,7 @@ UMBRAL_PARECIDA = 4  # bits de diferencia (de 64) entre huellas visuales: la mis
 
 
 def placa_canonica(p: str) -> str:
-    """Placas antiguas de 3 letras y 3 números se escriben también con 0 (PRB123 = PRB0123 en el SRI). Solo para detectar
+    """Placas antiguas de 3 letras y 3 números se escriben también con 0 (ABC123 = ABC0123 en el SRI). Solo para detectar
     posibles duplicados: nunca se unen solas."""
     return p[:3] + "0" + p[3:] if re.fullmatch(r"[A-Z]{3}\d{3}", p) else p
 

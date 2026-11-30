@@ -53,6 +53,6 @@ export function distanciaHuellas(a: string, b: string): number {
   } catch { return 64 }
 }
 
-/** Placas antiguas de 3 letras y 3 números también se escriben con 0 (PRB123 = PRB0123 en el SRI). Solo para
+/** Placas antiguas de 3 letras y 3 números también se escriben con 0 (ABC123 = ABC0123 en el SRI). Solo para
  *  DETECTAR posibles duplicados: nunca se unen solas. */
 export const placaCanonica = (p: string) => (/^[A-Z]{3}\d{3}$/.test(p) ? `${p.slice(0, 3)}0${p.slice(3)}` : p)

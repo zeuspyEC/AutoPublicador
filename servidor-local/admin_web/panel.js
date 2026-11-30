@@ -19,7 +19,7 @@ function el(etiqueta, attrs = {}, ...hijos) {
   return n
 }
 const vaciar = (n, ...hijos) => { n.replaceChildren(...hijos.flat().filter(Boolean)); return n }
-const bytes = (b) => (b == null ? '—' : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`)
+const bytes = (b) => (b == null ? '—' : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : b >= 1e3 ? `${Math.round(b / 1e3)} KB` : `${b} B`)
 const duracion = (s) => {
   if (s == null) return '—'
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60)
@@ -73,7 +73,7 @@ async function abrirPanel() {
   $('entrar').hidden = true; $('panel').hidden = false; $('salir').hidden = false
   $('quien').textContent = `${sesion.usuario} · ${sesion.rol === 'admin' ? 'administrador' : 'solo lectura'}`
   for (const n of document.querySelectorAll('.solo-admin')) n.hidden = sesion.rol !== 'admin'
-  await Promise.allSettled([cargarEstado(), cargarAcciones(), cargarConfig(), cargarRegistro(), cargarRespaldos(), cargarTareas(), cargarAuditoria(), cargarSesiones(), cargarLlaves()])
+  await Promise.allSettled([cargarEstado(), cargarAcciones(), cargarConfig(), cargarRegistro(), cargarRespaldos(), cargarPuntos(), cargarTareas(), cargarAuditoria(), cargarSesiones(), cargarLlaves()])
 }
 
 // ── estado ──
@@ -141,7 +141,7 @@ async function vigilarTarea(id) {
       $('tarea-titulo').textContent = `${t.titulo} — ${t.estado === 'en curso' ? 'en curso…' : t.estado === 'ok' ? '✔ terminada' : '✖ con errores'}`
       $('tarea-salida').textContent = t.salida.join('\n')
       $('tarea-salida').scrollTop = 1e9
-      if (t.estado !== 'en curso') { cargarTareas(); cargarAuditoria(); cargarEstado().catch(() => {}); cargarRespaldos(); break }
+      if (t.estado !== 'en curso') { cargarTareas(); cargarAuditoria(); cargarEstado().catch(() => {}); cargarRespaldos(); cargarPuntos().catch(() => {}); break }
     } catch { /* el panel pudo reiniciarse (p. ej., al actualizar): se reintenta */ }
     await new Promise((r) => setTimeout(r, 1500))
   }
@@ -229,6 +229,70 @@ async function restaurar(nombre) {
   try { vigilarTarea((await api(`/api/respaldos/${encodeURIComponent(nombre)}/restaurar`, { method: 'POST' })).id) } catch (e) { alert(e.message) }
 }
 
+// ── puntos de restauración ──
+const motivoLegible = (m) => ({ programado: 'Programado', manual: 'Manual', panel: 'Desde el panel', 'antes-de-restaurar': 'Antes de restaurar' }[m]
+  ?? m.replace(/^antes-de-restaurar-/, 'Antes de restaurar ').replace(/-/g, ' '))
+
+async function cargarPuntos() {
+  const { puntos, metricas: m, horas } = await api('/api/puntos')
+  const admin = sesion.rol === 'admin'
+  $('horas-puntos').textContent = horas.split('-').map((h) => h.padStart(2, '0')).join(', ')
+  vaciar($('metricas-puntos'), cifra('Puntos', String(m.puntos)), cifra('Ocupan', bytes(m.ocupado)), cifra('Sin deduplicar serían', bytes(m.sinDeduplicar)),
+    cifra('Libre en el teléfono', bytes(m.libre)))
+  vaciar($('puntos'), puntos.length ? tabla(['Punto', 'Motivo', 'Vehículos', 'Fotos', 'Tamaño', 'Nuevo', ''], puntos.map((p) => [hora(p.fecha), motivoLegible(p.motivo),
+    p.unidades, p.fotos, bytes(p.bytes), p.sinCambios ? 'sin cambios' : bytes(p.nuevos),
+    admin ? el('span', {}, el('button', { type: 'button', clase: 'boton chico', onclick: () => verificarPunto(p.id) }, 'Verificar'), ' ',
+      el('button', { type: 'button', clase: 'boton chico', onclick: () => elegirVehiculo(p) }, 'Un vehículo…'), ' ',
+      el('button', { type: 'button', clase: 'boton chico peligro', onclick: () => restaurarPunto(p) }, 'Restaurar todo')) : '']), [1, 4, 5])
+    : el('p', { clase: 'vacio' }, 'Aún no hay puntos de restauración.'))
+}
+
+async function crearPunto() {
+  const b = $('crear-punto')
+  b.disabled = true
+  try { const p = await api('/api/puntos', { method: 'POST' }); alert(`✔ Punto creado: ${p.unidades} vehículos y ${p.fotos} fotos (ocupó ${bytes(p.nuevos)}).`) } catch (e) { alert(e.message) }
+  finally { b.disabled = false; cargarPuntos().catch(() => {}); cargarAuditoria() }
+}
+
+async function verificarPunto(id) {
+  try {
+    const v = await api(`/api/puntos/${encodeURIComponent(id)}/verificar`, { method: 'POST' })
+    alert(v.ok ? `✔ Punto íntegro: sus ${v.archivos} archivos se pueden restaurar.` : `✖ Ese punto tiene problemas:\n${v.problemas.join('\n')}`)
+  } catch (e) { alert(e.message) }
+}
+
+async function restaurarPunto(p) {
+  if (!confirm(`¿Volver TODO al punto del ${hora(p.fecha)}?\n\n${p.unidades} vehículos y ${p.fotos} fotos. Antes se guarda lo actual (punto y copia completa) y el servidor se reinicia: unos segundos sin servicio.`)) return
+  const conAjustes = confirm('¿Restaurar también los ajustes y los usuarios del panel de ese momento?\n\nAceptar: sí · Cancelar: solo catálogo, fotos y clave')
+  try { vigilarTarea((await api(`/api/puntos/${encodeURIComponent(p.id)}/restaurar`, { method: 'POST', body: JSON.stringify({ conAjustes }) })).id) } catch (e) { alert(e.message) }
+}
+
+async function elegirVehiculo(p) {
+  const caja = $('restaurar-vehiculo')
+  caja.hidden = false
+  vaciar(caja, el('p', { clase: 'vacio' }, 'Cargando los vehículos de ese punto…'))
+  try {
+    const lista = await api(`/api/puntos/${encodeURIComponent(p.id)}/contenido`)
+    const sel = el('select', { 'aria-label': 'Vehículo a restaurar' }, lista.map((v) => el('option', { value: v.placa }, `${v.placa} · ${v.vehiculo} · ${v.fotos} fotos`)))
+    vaciar(caja, el('h3', {}, `Restaurar un vehículo (punto del ${hora(p.fecha)})`),
+      el('p', { clase: 'explica' }, 'Sus datos vuelven a como estaban y se reponen las fotos que falten: las que ya están no se duplican y las agregadas después se conservan. Antes se guarda un punto de lo actual, así que se puede deshacer.'),
+      lista.length ? sel : el('p', { clase: 'vacio' }, 'Ese punto no tiene vehículos.'),
+      el('div', { clase: 'fila' },
+        lista.length ? el('button', { type: 'button', clase: 'boton peligro', onclick: () => restaurarVehiculo(p, sel.value) }, 'Restaurar este vehículo') : null,
+        el('button', { type: 'button', clase: 'boton', onclick: () => { caja.hidden = true } }, 'Cerrar')))
+  } catch (e) { vaciar(caja, el('p', { clase: 'error' }, e.message)) }
+}
+
+async function restaurarVehiculo(p, placa) {
+  if (!confirm(`¿Restaurar ${placa} como estaba el ${hora(p.fecha)}?`)) return
+  try {
+    const r = await api(`/api/puntos/${encodeURIComponent(p.id)}/restaurar`, { method: 'POST', body: JSON.stringify({ placa }) })
+    alert(`✔ ${r.placa} restaurado: ${r.fotos.restauradas} fotos repuestas, ${r.fotos.yaEstaban} ya estaban${r.fotos.fallidas ? `, ${r.fotos.fallidas} no se pudieron` : ''}.`)
+    $('restaurar-vehiculo').hidden = true
+  } catch (e) { alert(e.message) }
+  finally { cargarPuntos().catch(() => {}); cargarAuditoria() }
+}
+
 // ── sesiones y contraseña ──
 async function cargarSesiones() {
   const lista = await api('/api/sesiones')
@@ -277,6 +341,7 @@ $('en-vivo').addEventListener('change', () => cargarRegistro().catch(() => {}))
 $('recargar-registro').addEventListener('click', () => cargarRegistro().catch(() => {}))
 $('guardar-config').addEventListener('click', guardarConfig)
 $('revertir-config').addEventListener('click', revertirConfig)
+$('crear-punto').addEventListener('click', crearPunto)
 
 // El estado se refresca cada 10 s: así se nota enseguida si el teléfono o el servidor dejan de responder
 setInterval(() => { if (sesion) cargarEstado().catch(() => {}) }, 10000)

@@ -35,7 +35,9 @@ from typing import Any, Awaitable, Callable
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-VERSION = "1.1.0"
+import respaldos as rp  # puntos de restauración (respaldos incrementales, en esta misma carpeta)
+
+VERSION = "1.2.0"
 RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "admin_web"
 COOKIE = "ap_admin"
@@ -627,6 +629,7 @@ async def estado(request: web.Request):
     procs = procesos()
     cuenta = {n: sum(1 for p in procs if p["nombre"] == n) for _, n in PROCESOS}
     lista_resp = respaldos(e)
+    puntos_m = await asyncio.to_thread(rp.metricas, rutas_puntos(e))
     mem, dsk, bat = memoria(), [d for d in (disco(str(e.base)), disco("/sdcard")) if d], await bateria(e)
     avisos = []
     if not app:
@@ -637,6 +640,8 @@ async def estado(request: web.Request):
         avisos.append({"nivel": "aviso", "texto": "Aún no hay respaldos."})
     elif time.time() - datetime.fromisoformat(lista_resp[0]["fecha"]).timestamp() > 36 * 3600:
         avisos.append({"nivel": "aviso", "texto": "El último respaldo tiene más de un día y medio."})
+    if puntos_m["ultimo"] and time.time() - datetime.fromisoformat(puntos_m["ultimo"]["fecha"]).timestamp() > 12 * 3600:
+        avisos.append({"nivel": "aviso", "texto": "El último punto de restauración tiene más de 12 horas."})
     for d in dsk:
         if d["total"] and d["libre"] / d["total"] < 0.1:
             avisos.append({"nivel": "aviso", "texto": f"Queda poco espacio en {d['ruta']}."})
@@ -652,7 +657,8 @@ async def estado(request: web.Request):
         "dispositivo": {"encendidoSeg": int(encendido) if encendido is not None else None, "carga": carga, "memoria": mem, "discos": dsk, "bateria": bat,
                         "procProc": Path("/proc").is_dir()},
         "red": {"wifi": (app or {}).get("red"), "publico": leer(str(e.base / "tunel.txt")).strip() or None, "puertoApp": conf["PUERTO"]},
-        "procesos": procs, "respaldos": {"ultimo": lista_resp[0] if lista_resp else None, "cantidad": len(lista_resp), "hora": conf["HORA_RESPALDO"]},
+        "procesos": procs, "respaldos": {"ultimo": lista_resp[0] if lista_resp else None, "cantidad": len(lista_resp), "hora": conf["HORA_RESPALDO"],
+                      "puntos": puntos_m["puntos"], "ultimoPunto": puntos_m["ultimo"], "ocupanPuntos": puntos_m["ocupado"]},
         "tareaEnCurso": next((t.resumen() for t in e.tareas.values() if t.estado == "en curso"), None),
         "avisos": avisos, "hora": ahora_iso(),
     })
@@ -950,6 +956,93 @@ async def restaurar_respaldo(request: web.Request):
     return json_r(t.resumen(), 202)
 
 
+# ── puntos de restauración (respaldos.py: incrementales, cada foto se guarda una sola vez) ──
+def rutas_puntos(e: Entorno) -> rp.Rutas:
+    return rp.Rutas(datos=os.environ.get("AP_DATOS") or e.base / "datos", base=e.base, respaldos=e.otros_ajustes()["RESPALDOS"])
+
+
+def id_punto(request: web.Request) -> str:
+    ident = request.match_info["id"]
+    if not rp.ID_PUNTO.match(ident):
+        raise web.HTTPBadRequest(reason="Punto de restauración no válido.")
+    return ident
+
+
+async def ver_puntos(request: web.Request):
+    e = request.app[ENTORNO]
+    r = rutas_puntos(e)
+    return json_r({"puntos": await asyncio.to_thread(rp.listar, r), "metricas": await asyncio.to_thread(rp.metricas, r),
+                   "horas": e.otros_ajustes().get("HORAS_RESPALDO", "3-13-20")})
+
+
+async def contenido_punto(request: web.Request):
+    try:
+        return json_r(await asyncio.to_thread(rp.contenido, rutas_puntos(request.app[ENTORNO]), id_punto(request)))
+    except rp.ErrorRespaldo as x:
+        return json_r({"error": str(x)}, 404)
+
+
+@requiere_admin
+async def crear_punto(request: web.Request):
+    e, s = request.app[ENTORNO], request[SESION]
+    try:
+        p = await asyncio.to_thread(rp.crear, rutas_puntos(e), "panel")
+    except rp.ErrorRespaldo as x:
+        return json_r({"error": str(x)}, 409)
+    auditar(e, s.usuario, request.remote or "?", "crear punto de restauración", "ok", p["id"])
+    return json_r(p, 201)
+
+
+@requiere_admin
+async def verificar_punto(request: web.Request):
+    e, s = request.app[ENTORNO], request[SESION]
+    try:
+        v = await asyncio.to_thread(rp.verificar, rutas_puntos(e), id_punto(request))
+    except rp.ErrorRespaldo as x:
+        return json_r({"error": str(x)}, 404)
+    auditar(e, s.usuario, request.remote or "?", "verificar punto de restauración", "ok" if v["ok"] else "con problemas", v["id"])
+    return json_r(v)
+
+
+@requiere_admin
+async def restaurar_punto(request: web.Request):
+    """Con «placa»: solo ese vehículo, al instante y sin apagar nada. Sin placa: TODO (tarea con el comando: guarda lo
+    actual, apaga, aparta los datos de ahora y enciende con los del punto)."""
+    e, s = request.app[ENTORNO], request[SESION]
+    ident, ip = id_punto(request), request.remote or "?"
+    try:
+        cuerpo = (await request.json()) if request.can_read_body else {}
+    except ValueError:
+        cuerpo = None
+    if not isinstance(cuerpo, dict):
+        return json_r({"error": "Pedido no válido."}, 400)
+    placa = str(cuerpo.get("placa") or "").strip().upper()
+    if placa and not rp.PLACA.match(placa):
+        return json_r({"error": "Placa no válida."}, 400)
+    assert e.ocupado
+    if e.ocupado.locked():
+        return json_r({"error": "Hay una tarea en curso; intenta cuando termine."}, 409)
+    try:
+        await asyncio.to_thread(rp.leer_punto, rutas_puntos(e), ident)
+    except rp.ErrorRespaldo as x:
+        return json_r({"error": str(x)}, 404)
+    if placa:
+        async with e.ocupado:
+            try:
+                inf = await asyncio.to_thread(rp.restaurar_vehiculo, rutas_puntos(e), ident, placa, f"http://127.0.0.1:{e.config()['PUERTO']}")
+            except rp.ErrorRespaldo as x:
+                auditar(e, s.usuario, ip, "restaurar vehículo", "error", {"punto": ident, "placa": placa, "error": str(x)})
+                return json_r({"error": str(x)}, 409)
+        auditar(e, s.usuario, ip, "restaurar vehículo", "ok", {"punto": ident, "placa": placa, "fotos": inf["fotos"], "previo": inf["puntoPrevio"]})
+        return json_r(inf)
+    args = ["restaurar", ident] + (["--con-ajustes"] if cuerpo.get("conAjustes") is True else [])
+    t = Tarea(id=secrets.token_hex(4), accion="restaurar", titulo=f"Volver todo al punto {ident} (antes se guarda lo actual)", usuario=s.usuario)
+    e.tareas[t.id] = t
+    auditar(e, s.usuario, ip, "restaurar punto completo", "iniciada", {"id": t.id, "punto": ident, "conAjustes": len(args) == 3})
+    asyncio.create_task(correr_tarea(request.app, t, args, 900))
+    return json_r(t.resumen(), 202)
+
+
 # ── llaves SSH (acceso de consola por Tailscale; sshd solo acepta llaves) ──
 LLAVE_SSH = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) "
                        r"([A-Za-z0-9+/]{40,}={0,3})(?: ([\x20-\x7e]{0,100}))?$")
@@ -1100,6 +1193,11 @@ def crear_app(base: Path | None = None, comando: list[str] | None = None, espera
     r.add_delete("/api/ssh-llaves/{id}", quitar_llave)
     r.add_get("/api/respaldos/{nombre}", descargar_respaldo)
     r.add_post("/api/respaldos/{nombre}/restaurar", restaurar_respaldo)
+    r.add_get("/api/puntos", ver_puntos)
+    r.add_post("/api/puntos", crear_punto)
+    r.add_get("/api/puntos/{id}/contenido", contenido_punto)
+    r.add_post("/api/puntos/{id}/verificar", verificar_punto)
+    r.add_post("/api/puntos/{id}/restaurar", restaurar_punto)
     return app
 
 

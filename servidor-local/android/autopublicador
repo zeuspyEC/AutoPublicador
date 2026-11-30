@@ -14,7 +14,10 @@ umask 077  # archivos nuevos: solo los lee el usuario de Termux (otras apps no)
 #   autopublicador registro [-f]   registro de AutoPublicador (en vivo con -f) · admin-registro: el del panel
 #   autopublicador actualizar      última versión del servidor, del panel y de la app; si falla, vuelve a la anterior sola
 #   autopublicador revertir        vuelve a la versión anterior a la última actualización
-#   autopublicador respaldo        respaldo ahora (catálogo, fotos, clave, ajustes y usuarios del panel)
+#   autopublicador respaldo        copia completa ahora (catálogo, fotos, clave, ajustes y usuarios del panel), para descargar o migrar
+#   autopublicador punto           punto de restauración ahora (solos: 03, 13 y 20 h; cada uno ocupa solo lo que cambió)
+#   autopublicador puntos          puntos de restauración, cuánto ocupan y espacio libre · puntos ID: vehículos de ese punto
+#   autopublicador restaurar ID    vuelve TODO a ese punto (antes guarda lo actual) · restaurar ID --placa ABC0123: solo ese vehículo
 #   autopublicador importar X      restaura un respaldo o trae los datos de otro servidor (.tar.gz, .zip o carpeta)
 #   autopublicador publico         abre la app a internet por la dirección fija del negocio (https, IP oculta) · publico-cerrar
 #   autopublicador puerta          estado de la dirección fija · puerta configurar https://… (pide el secreto) · puerta quitar
@@ -50,6 +53,7 @@ ESCRITORIO=0
 SSH=0
 GUARDAR_RESPALDOS=14
 HORA_RESPALDO=3
+HORAS_RESPALDO=3-13-20  # puntos de restauración (horas separadas por guion)
 ADMIN_SOLO_TAILSCALE=0
 APP_SOLO_TAILSCALE=0
 ADMIN_PUERTO=8799
@@ -65,7 +69,7 @@ if [ -f "$PUERTA_CONF" ] && ! grep -vqE '^(PUERTA_URL=https://[A-Za-z0-9.-]+|PUE
 
 YO="$(command -v autopublicador 2>/dev/null || echo "$0")"
 export AP_PUERTO="$PUERTO" AP_DATOS="$DATOS" AP_APP="$APP" AP_CONSULTAS_CON_CLAVE=1 AP_SOLO_TAILSCALE="$APP_SOLO_TAILSCALE" AP_PUERTA_SECRETO="$PUERTA_SECRETO"
-export AP_BASE="$BASE" AP_ADMIN_PUERTO="$ADMIN_PUERTO" AP_ADMIN_COMANDO="$YO"
+export AP_BASE="$BASE" AP_ADMIN_PUERTO="$ADMIN_PUERTO" AP_ADMIN_COMANDO="$YO" AP_RESPALDOS="$RESPALDOS"
 
 if [ -n "${NO_COLOR:-}" ]; then
   ok() { echo "✔ $*"; }; info() { echo "• $*"; }; aviso() { echo "! $*"; }; falla() { echo "✖ $*" >&2; }
@@ -147,6 +151,49 @@ respaldo_diario() {
   [ "$(date +%H)" -ge "$HORA_RESPALDO" ] || return 0
   respaldo >> "$REG" 2>&1 || true
 }
+# Puntos de restauración a las horas de HORAS_RESPALDO: si el teléfono estaba apagado a esa hora, se hace en cuanto vuelve.
+# Cada punto ocupa solo lo que cambió (cada foto se guarda una sola vez) y la retención (7 días, 4 semanas, 6 meses) ralea sola.
+turno_respaldo() {
+  local h x turno="" ultima=0
+  h=$((10#$(date +%H)))
+  for x in ${HORAS_RESPALDO//-/ }; do
+    [ "$x" -gt "$ultima" ] && ultima=$x
+    [ "$h" -ge "$x" ] && turno="$(date +%Y-%m-%d)-$x"
+  done
+  [ -n "$turno" ] || turno="$(date -d yesterday +%Y-%m-%d)-$ultima"
+  echo "$turno"
+}
+punto_si_toca() {
+  local turno; turno="$(turno_respaldo)"
+  [ "$(cat "$BASE/ultimo-punto" 2>/dev/null)" = "$turno" ] && return 0
+  # Se anota el turno aunque falle: no se reintenta cada minuto (gasta batería); avisa y el próximo turno lo intenta de nuevo
+  echo "$turno" > "$BASE/ultimo-punto"
+  "$VENV/bin/python" "$CODIGO/servidor-local/respaldos.py" crear --motivo programado --podar >> "$REG" 2>&1 \
+    || alerta "No se pudo crear el punto de restauración de las ${turno##*-} h (revisa el registro)."
+}
+respaldos_py() { "$VENV/bin/python" "$CODIGO/servidor-local/respaldos.py" "$@"; }
+punto() { respaldos_py crear --motivo manual --podar; }
+puntos() {
+  if [ -n "${1:-}" ]; then respaldos_py contenido "$1"; return; fi
+  respaldos_py lista && echo && respaldos_py metricas
+}
+restaurar() {
+  local id="${1:-}" opcion="${2:-}" placa="${3:-}"
+  [ -n "$id" ] || { puntos; echo; info "Uso: autopublicador restaurar ID   (todo)   ·   autopublicador restaurar ID --placa ABC0123   (un vehículo)"; return 1; }
+  if [ "$opcion" = "--placa" ]; then
+    salud >/dev/null || { falla "Primero enciende AutoPublicador: autopublicador iniciar"; return 1; }
+    respaldos_py restaurar-vehiculo "$id" "$placa" && anotar "Vehículo $placa restaurado desde el punto $id."
+    return
+  fi
+  respaldos_py verificar "$id" || { falla "Ese punto no está íntegro: no se restaura."; return 1; }
+  respaldos_py crear --motivo antes-de-restaurar >/dev/null 2>> "$REG" || aviso "No se pudo guardar un punto de lo actual (igual se hace la copia completa)."
+  local tmp r; tmp="$(mktemp -d)"
+  respaldos_py extraer "$id" "$tmp/datos" >/dev/null || { falla "No se pudo preparar ese punto."; rm -rf "$tmp"; return 1; }
+  importar "$tmp/datos" "$opcion"; r=$?
+  rm -rf "$tmp"
+  [ "$r" -eq 0 ] && anotar "Restaurado todo al punto $id."
+  return "$r"
+}
 
 # ───────────────────────── vigilantes (en segundo plano) ─────────────────────────
 _vigilar() {
@@ -164,7 +211,7 @@ _vigilar() {
     while kill -0 "$hijo" 2>/dev/null; do
       sleep 5 & wait $!
       vuelta=$((vuelta + 1)); [ $((vuelta % 12)) -eq 0 ] || continue
-      respaldo_diario
+      respaldo_diario; punto_si_toca
       if s="$(salud)"; then
         sin_respuesta=0
         red="$(echo "$s" | dato red)"
@@ -314,6 +361,10 @@ revisar() {
   local ultimo; ultimo="$(cat "$BASE/ultimo-respaldo" 2>/dev/null)"
   if [ -n "$ultimo" ] && [ $(( ($(date +%s) - $(date -d "$ultimo" +%s 2>/dev/null || echo 0)) / 86400 )) -le 1 ]; then ok "Último respaldo: $ultimo."
   else pendientes+=("No hay respaldo reciente: «autopublicador respaldo».")
+  fi
+  local punto_reciente; punto_reciente="$(ls -1t "$RESPALDOS/incremental/puntos"/*.json 2>/dev/null | head -1)"
+  if [ -n "$punto_reciente" ] && [ $(( $(date +%s) - $(stat -c %Y "$punto_reciente") )) -le 43200 ]; then ok "Último punto de restauración: $(basename "$punto_reciente" .json) (solos a las ${HORAS_RESPALDO//-/, } h)."
+  else pendientes+=("No hay punto de restauración de las últimas 12 horas: «autopublicador punto».")
   fi
   echo
   if [ ${#pendientes[@]} -eq 0 ]; then ok "Todo en orden."; else aviso "Queda por hacer:"; for x in "${pendientes[@]}"; do echo "   - $x"; done; fi
@@ -497,7 +548,7 @@ estado() {
   else
     aviso "El panel de administración está apagado (autopublicador iniciar)."
   fi
-  echo "  Datos y fotos:         $DATOS · último respaldo: $(cat "$BASE/ultimo-respaldo" 2>/dev/null || echo 'ninguno') (diario a las $HORA_RESPALDO:00)"
+  echo "  Datos y fotos:         $DATOS · copia completa: $(cat "$BASE/ultimo-respaldo" 2>/dev/null || echo 'ninguna') (diaria, $HORA_RESPALDO:00) · puntos de restauración: ${HORAS_RESPALDO//-/, } h"
   echo
 }
 
@@ -716,6 +767,9 @@ case "${1:-estado}" in
   revertir) revertir ;;
   dependencias) instalar_python && ok "Dependencias reinstaladas (se usan al reiniciar)." ;;
   respaldo) respaldo ;;
+  punto) punto ;;
+  puntos) shift; puntos "${1:-}" ;;
+  restaurar) shift; restaurar "${1:-}" "${2:-}" "${3:-}" ;;
   importar) shift; importar "${1:-}" "${2:-}" ;;
   publico|internet) publico ;;
   publico-cerrar) publico_cerrar ;;

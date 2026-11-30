@@ -89,9 +89,9 @@ async function pasar(p) {
     inf = await pasar(app)
     exigir(inf.fotos.subidas === 0 && inf.fotos.parecidas === 1, `la misma foto recomprimida NO se duplica (${JSON.stringify(inf.fotos)})`)
     cat = await api('/catalogo')
-    const hba = cat.unidades.find((u) => u.placa === 'TST4567')
-    exigir(hba.precioAnterior === 5000 && hba.kilometraje === '150000', 'el precio anterior y el kilometraje llegan (antes se perdían)')
-    exigir(hba.precio === 5000 && inf.vehiculos.conflictos.some((c) => c.placa === 'TST4567' && c.campo === 'precio'), 'precio distinto: se conserva el del servidor y se informa')
+    const tst = cat.unidades.find((u) => u.placa === 'TST4567')
+    exigir(tst.precioAnterior === 5000 && tst.kilometraje === '150000', 'el precio anterior y el kilometraje llegan (antes se perdían)')
+    exigir(tst.precio === 5000 && inf.vehiculos.conflictos.some((c) => c.placa === 'TST4567' && c.campo === 'precio'), 'precio distinto: se conserva el del servidor y se informa')
     exigir(inf.vehiculos.revisar.some((r) => r.placa === 'PRB0123' && r.parecidaA === 'PRB123'), 'PRB0123 ≈ PRB123 queda para revisar (no se une solo)')
     exigir(cat.unidades.length === 4, 'servidor: 4 registros (uno es el posible duplicado)')
 

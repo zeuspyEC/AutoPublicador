@@ -4,7 +4,7 @@
 //    servidor y se informa como conflicto). Nunca se sobrescribe ni se borra nada.
 //  · Cada foto se compara por contenido (sha256) y a la vista (huella): si ya está, no se sube otra vez. Se sube tal
 //    cual está guardada (sin volver a comprimirla) y el servidor comprueba que llegó completa.
-//  · Placas escritas de otra forma (PRB123 / PRB0123) no se unen solas: quedan en «revisar».
+//  · Placas escritas de otra forma (ABC123 / ABC0123) no se unen solas: quedan en «revisar».
 //  · Repetirlo no crea duplicados (idempotente) y se puede retomar si se corta. Lo local NO se borra.
 import { idDispositivo, type ConfigServidor } from '../servicios/servidorPropio'
 import { distanciaHuellas, huellaImagen, placaCanonica, sha256Hex, UMBRAL_PARECIDA } from './huellas'
