@@ -68,8 +68,12 @@ RESPALDOS="$HOME/autopublicador/respaldos"
 PUERTA_CONF="$BASE/puerta.conf"
 PUERTA_URL="" PUERTA_SECRETO=""
 if [ -f "$PUERTA_CONF" ] && ! grep -vqE '^(PUERTA_URL=https://[A-Za-z0-9.-]+|PUERTA_SECRETO=[A-Za-z0-9_-]{32,})$' "$PUERTA_CONF"; then . "$PUERTA_CONF"; fi
+# Prueba real aislada (servidor-local/prueba_real.sh, AP_PRUEBA=1): otra carpeta (HOME temporal) y otros puertos. Nada de
+# lo que es del teléfono entero: sin notificación, resucitador, túnel, puerta, SSH, bloqueo de suspensión, «pkill» ni
+# tareas programadas (las copias y puntos se piden a mano en la prueba). Producción sigue igual.
+if [ -n "${AP_PRUEBA:-}" ]; then PUBLICO=0 SSH=0 ESCRITORIO=0 PUERTA_URL="" PUERTA_SECRETO=""; fi
 
-YO="$(command -v autopublicador 2>/dev/null || echo "$0")"
+YO="${AP_COMANDO:-$(command -v autopublicador 2>/dev/null || echo "$0")}"
 export AP_PUERTO="$PUERTO" AP_DATOS="$DATOS" AP_APP="$APP" AP_CONSULTAS_CON_CLAVE=1 AP_SOLO_TAILSCALE="$APP_SOLO_TAILSCALE" AP_PUERTA_SECRETO="$PUERTA_SECRETO"
 export AP_BASE="$BASE" AP_ADMIN_PUERTO="$ADMIN_PUERTO" AP_ADMIN_COMANDO="$YO" AP_RESPALDOS="$RESPALDOS"
 
@@ -96,7 +100,10 @@ clave()  { cat "$DATOS/clave.txt" 2>/dev/null; }
 en_terminal() { [ -t 1 ] && [ -z "${AP_DESDE_PANEL:-}" ]; }
 clave_visible() { if en_terminal; then clave; else echo "••••"; fi; }
 dato()   { "$VENV/bin/python" -c "import json,sys; d=json.load(sys.stdin); print(d.get('$1', ''))" 2>/dev/null; }
-hay()    { command -v "$1" >/dev/null 2>&1; }
+hay()    {
+  if [ -n "${AP_PRUEBA:-}" ]; then case "$1" in termux-*|sshd|cloudflared|pkill) return 1 ;; esac; fi
+  command -v "$1" >/dev/null 2>&1
+}
 # IP de Tailscale (si la app Tailscale está conectada): la ruta hacia su DNS sale por la interfaz de la VPN
 ip_tailscale() {
   "$VENV/bin/python" -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('100.100.100.100', 53)); ip=s.getsockname()[0]; print(ip if ip.startswith('100.') else '')" 2>/dev/null
@@ -233,7 +240,7 @@ _vigilar() {
   local hijo=0 fallos=0 inicio codigo red_antes="" red
   trap '[ "$hijo" -gt 0 ] && kill "$hijo" 2>/dev/null; rm -f "$SPIDF"; exit 0' TERM INT
   while true; do
-    respaldo_diario
+    [ -n "${AP_PRUEBA:-}" ] || respaldo_diario
     anotar "Encendiendo AutoPublicador (puerto $PUERTO)…"
     ( cd "$CODIGO/servidor-local" && exec "$VENV/bin/python" -u servidor.py ) >> "$REG" 2>&1 &
     hijo=$!; echo "$hijo" > "$SPIDF"
@@ -243,7 +250,7 @@ _vigilar() {
     while kill -0 "$hijo" 2>/dev/null; do
       sleep 5 & wait $!
       vuelta=$((vuelta + 1)); [ $((vuelta % 12)) -eq 0 ] || continue
-      respaldo_diario; punto_si_toca; ensayo_si_toca
+      [ -n "${AP_PRUEBA:-}" ] || { respaldo_diario; punto_si_toca; ensayo_si_toca; }
       if s="$(salud)"; then
         sin_respuesta=0
         red="$(echo "$s" | dato red)"
