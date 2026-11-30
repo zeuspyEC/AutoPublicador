@@ -344,6 +344,90 @@ class HuellaFaltante(Integridad):
         self.assertEqual((await self.client.put(f"/fotos/ABC1234/{f['id']}/huella", json={"huella": "no"}, headers=self.h())).status, 400)
 
 
+class SinConexion(Integridad):
+    """v0.23: la cola de los teléfonos sin conexión. Versión por vehículo (nunca gana «el último»), operaciones idempotentes
+    y sincronización incremental. Sin las cabeceras nuevas todo sigue como antes (apps viejas)."""
+    test_precio_anterior_y_correcciones_ya_no_se_pierden = test_completar_no_sobrescribe_y_reporta_conflictos = None
+    test_la_misma_foto_no_se_guarda_dos_veces = test_foto_incompleta_se_rechaza = test_foto_parecida_se_omite_solo_al_pasar_datos = None
+    test_revision_y_union_de_placa_escrita_de_dos_formas = test_historial_de_precio = None
+
+    async def poner(self, u, **cab):
+        r = await self.client.put(f"/catalogo/{u['placa']}", json=u, headers=self.h(**cab))
+        return r.status, await r.json()
+
+    async def test_edicion_y_conflicto_en_vez_de_pisar(self):
+        _, u1 = await self.poner(self.unidad("ABC1234"))
+        self.assertEqual(u1["edicion"], 1)
+        _, u2 = await self.poner(self.unidad("ABC1234", precio=2900), **{"X-Edicion-Base": "1"})
+        self.assertEqual((u2["edicion"], u2["precio"]), (2, 2900))
+        # Otro teléfono, que todavía tenía la edición 1, cambia el color: conflicto con lo del servidor, nada se pisa
+        estado, r = await self.poner(self.unidad("ABC1234", color="Rojo"), **{"X-Edicion-Base": "1"})
+        self.assertEqual(estado, 409)
+        self.assertTrue(r["conflicto"])
+        self.assertEqual((r["actual"]["edicion"], r["actual"]["precio"]), (2, 2900))
+        self.assertIn("color", r["campos"])
+        self.assertEqual(self.alm.unidad("ABC1234")["color"], "")
+        tipos = [c["tipo"] for c in self.alm.cambios("ABC1234")]
+        self.assertEqual(tipos[0], "conflicto")
+        # Reintento de lo que ya llegó (la respuesta se perdió): mismo contenido con la base vieja → sin conflicto ni edición nueva
+        estado, r = await self.poner(self.unidad("ABC1234", precio=2900), **{"X-Edicion-Base": "1"})
+        self.assertEqual((estado, r["edicion"]), (200, 2))
+        # Sin cabecera (una app anterior): como siempre
+        estado, r = await self.poner(self.unidad("ABC1234", precio=2800))
+        self.assertEqual((estado, r["edicion"]), (200, 3))
+
+    async def test_misma_placa_registrada_en_dos_telefonos(self):
+        await self.poner(self.unidad("ABC1234", kilometraje="120000"))
+        estado, r = await self.poner(self.unidad("ABC1234", color="Azul", kilometraje="99000"), **{"X-Edicion-Base": "0"})
+        self.assertEqual(estado, 200)
+        self.assertEqual((r["color"], r["kilometraje"]), ("Azul", "120000"))  # lo vacío se completa; lo distinto no se pisa
+        self.assertEqual([c["campo"] for c in r["_conflictos"]], ["kilometraje"])
+        self.assertEqual(len(self.alm.unidades()), 1)
+
+    async def test_quitado_en_otro_telefono(self):
+        estado, r = await self.poner(self.unidad("ABC1234"), **{"X-Edicion-Base": "4"})
+        self.assertEqual((estado, r["actual"]), (409, None))
+
+    async def test_operacion_repetida_no_duplica(self):
+        cab = self.h(**{"X-Operacion": "op-foto-0001"})
+        r1 = await self.client.post("/fotos/ABC1234", data=JPEG, headers=cab)
+        r2 = await self.client.post("/fotos/ABC1234", data=JPEG + b"\x09", headers=cab)  # el mismo cambio reintentado
+        self.assertEqual((r1.status, r2.status), (201, 201))
+        self.assertEqual(r2.headers.get("X-Repetida"), "1")
+        self.assertEqual((await r1.json())["id"], (await r2.json())["id"])
+        self.assertEqual(len(self.alm.fotos("ABC1234")), 1)
+        cab = {"X-Operacion": "op-precio-0001"}
+        await self.poner(self.unidad("ABC1234", precio=2500), **cab)
+        await self.poner(self.unidad("ABC1234", precio=2500), **cab)
+        self.assertEqual(self.alm.unidad("ABC1234")["edicion"], 1)
+        borrar = self.h(**{"X-Operacion": "op-borrar-0001"})
+        self.assertEqual((await self.client.delete("/catalogo/ABC1234", headers=borrar)).status, 200)
+        self.assertEqual((await self.client.delete("/catalogo/ABC1234", headers=borrar)).status, 200)
+
+    async def test_sincronizacion_incremental(self):
+        for p in ("ABC1234", "PRB0123", "TST4567"):
+            await self.poner(self.unidad(p))
+        hasta = (await (await self.client.get("/catalogo", headers=self.h())).json())["hasta"]
+        await self.poner(self.unidad("ABC1234", precio=2700))
+        await self.client.post("/fotos/PRB0123", data=JPEG, headers=self.h())
+        await self.client.delete("/catalogo/TST4567", headers=self.h())
+        d = await (await self.client.get(f"/catalogo/cambios?desde={hasta}", headers=self.h())).json()
+        self.assertEqual(sorted(u["placa"] for u in d["unidades"]), ["ABC1234", "PRB0123"])
+        self.assertEqual(d["borradas"], ["TST4567"])
+        self.assertEqual(len(d["fotos"]["PRB0123"]), 1)
+        self.assertGreater(d["hasta"], hasta)
+        nada = await (await self.client.get(f"/catalogo/cambios?desde={d['hasta']}", headers=self.h())).json()
+        self.assertEqual((nada["unidades"], nada["borradas"]), ([], []))
+        self.assertTrue((await (await self.client.get(f"/catalogo/cambios?desde={d['hasta'] + 50}", headers=self.h())).json())["completo"])
+        self.assertEqual((await self.client.get("/catalogo/cambios?desde=0")).status, 401)
+
+    async def test_orden_de_fotos_queda_en_el_historial(self):
+        f1 = await (await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h())).json()
+        f2 = await (await self.client.post("/fotos/ABC1234", data=JPEG + b"\x01", headers=self.h())).json()
+        await self.client.put("/fotos/ABC1234/orden", json={"ids": [f2["id"], f1["id"]]}, headers=self.h())
+        self.assertEqual(self.alm.cambios("ABC1234")[0]["tipo"], "fotos-ordenadas")
+
+
 class EsquemaAnterior(unittest.TestCase):
     def test_base_de_v0_21_se_actualiza_sin_perder_nada(self):
         with tempfile.TemporaryDirectory() as t:

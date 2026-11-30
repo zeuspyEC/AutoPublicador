@@ -168,6 +168,69 @@ class Respaldos(AioHTTPTestCase):
         self.assertEqual(rp.crear(self.r)["fotos"], 3)
         self.assertFalse(self.r.cerrojo.exists())
 
+    async def test_extraer_sin_clave_conserva_la_actual(self):
+        """Restaurar un punto viejo no revierte una clave del negocio cambiada después: la clave queda fuera."""
+        await self.sembrar()
+        p = rp.crear(self.r)
+        sin = Path(self.tmp.name) / "sin-clave"
+        x = rp.extraer(self.r, p["id"], sin, con_clave=False)
+        self.assertFalse((sin / "clave.txt").exists())
+        self.assertFalse(x["conClave"])
+        self.assertTrue((sin / "autopublicador.db").exists())
+        con = Path(self.tmp.name) / "con-clave"  # «con» a secas es un nombre reservado de Windows
+        self.assertTrue(rp.extraer(self.r, p["id"], con)["conClave"])
+        self.assertEqual((con / "clave.txt").read_text().strip(), self.clave)
+
+    async def test_ensayo_de_restauracion_real(self):
+        """El punto se restaura de verdad en un servidor aparte (otro puerto, carpeta temporal) sin tocar el actual."""
+        await self.sembrar()
+        p = rp.crear(self.r)
+        e = await asyncio.to_thread(rp.ensayo, self.r)
+        self.assertTrue(e["ok"], e["problemas"])
+        self.assertEqual((e["id"], e["unidades"], e["fotos"], e["fotosVerificadas"]), (p["id"], 2, 3, 3))
+        self.assertEqual(rp.ultimo_ensayo(self.r)["id"], p["id"])          # el panel y «revisar» lo leen
+        self.assertEqual(list(self.r.raiz.glob("ensayo-*")), [])           # no deja la carpeta temporal
+        cat = await (await self.client.get("/catalogo", headers=self.h())).json()
+        self.assertEqual(len(cat["unidades"]), 2)                          # producción intacta
+        self.assertEqual(rp.metricas(self.r)["ultimoEnsayo"]["ok"], True)
+
+    async def test_ensayo_detecta_un_objeto_danado(self):
+        await self.sembrar()
+        p = rp.crear(self.r)
+        m = rp.leer_punto(self.r, p["id"])
+        foto = next(a for a in m["archivos"] if a["ruta"].startswith("fotos/"))
+        self.r.objeto(foto["sha256"], False).write_bytes(b"danada")
+        e = await asyncio.to_thread(rp.ensayo, self.r, p["id"])
+        self.assertFalse(e["ok"])
+        self.assertTrue(e["problemas"])
+        self.assertEqual(list(self.r.raiz.glob("ensayo-*")), [])
+
+    async def test_la_poda_no_borra_si_el_ultimo_punto_esta_danado(self):
+        """Nunca se borra un punto viejo si el más reciente no se podría restaurar (podría ser la única copia buena)."""
+        await self.sembrar()
+        ahora = datetime.now()
+        viejo = rp.crear(self.r, ahora=ahora - timedelta(days=100))
+        nuevo = rp.crear(self.r, ahora=ahora)
+        m = rp.leer_punto(self.r, nuevo["id"])
+        foto = next(a for a in m["archivos"] if a["ruta"].startswith("fotos/"))
+        self.r.objeto(foto["sha256"], False).write_bytes(b"danada")
+        with mock.patch.dict(os.environ, {"AP_RET_DIAS": "7", "AP_RET_SEMANAS": "0", "AP_RET_MESES": "0"}):
+            self.assertEqual(rp.metricas(self.r, ahora)["vencidos"], 1)
+            x = rp.podar(self.r, ahora)
+        self.assertEqual(x["puntosBorrados"], [])
+        self.assertIn("no está íntegro", x["aviso"])
+        self.assertTrue((self.r.puntos / f"{viejo['id']}.json").exists())
+
+    async def test_metricas_con_tamanos_reales(self):
+        await self.sembrar()
+        rp.crear(self.r)
+        x = rp.metricas(self.r)
+        self.assertEqual(x["fotosOriginales"]["cantidad"], 3)
+        self.assertEqual(x["fotosOriginales"]["bytes"], sum(len(b) for lista in self.fotos.values() for b in lista))
+        self.assertGreater(x["baseDatos"], 0)
+        self.assertGreater(x["crecimientoDiario"], 0)
+        self.assertIsNone(x["ultimoEnsayo"])
+
 
 class Retencion(unittest.TestCase):
     def test_7_dias_4_semanas_6_meses(self):

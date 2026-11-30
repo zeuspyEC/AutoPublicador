@@ -2,9 +2,9 @@
 // si se menciona; marcada, aparece en la línea del precio como motivo de «negociable».
 //   node pruebas/e2e/deuda.cjs [--url ...] [--placa MBE4172]
 const path = require('path')
-const { abrirApp, navegador, clic, guardar, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, guardar, placa, SALIDA } = require('./comun.cjs')
 const i = process.argv.indexOf('--placa')
-const PLACA = i > 0 ? process.argv[i + 1] : 'MBE4172'
+const PLACA = i > 0 ? process.argv[i + 1] : placa('MBE4172')
 
 ;(async () => {
   const app = await abrirApp()

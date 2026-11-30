@@ -25,6 +25,7 @@ import { entregarPdf, generarPdf, HOJA, puedeEntregar } from './pdf'
 import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type EstadoConexion, type Foto, type Repositorio } from './repositorio'
 import { migrarAlServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
+import { LogoMarca } from '../componentes/LogoMarca'
 
 const CLAVE_SELECCION = 'ap.catalogo.seleccion'
 const leerSeleccion = (): string[] => { try { return JSON.parse(localStorage.getItem(CLAVE_SELECCION) ?? '[]') } catch { return [] } }
@@ -120,6 +121,7 @@ export function Catalogo() {
   return (
     <div className="pagina-catalogo">
       <header className="cabecera-catalogo">
+        <LogoMarca />
         <div>
           <h1>Catálogo para clientes</h1>
           <p className="ayuda">Placas con su precio → datos oficiales → fotos → eliges por precio, marca o año → PDF con tu marca listo para enviar.</p>

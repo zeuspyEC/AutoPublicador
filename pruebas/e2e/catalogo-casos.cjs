@@ -3,9 +3,9 @@
 // quitar todas las fotos y el PDF real.   node pruebas/e2e/catalogo-casos.cjs [--url ...]
 const fs = require('fs')
 const path = require('path')
-const { abrirApp, navegador, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, fotosDistintas, placa, SALIDA } = require('./comun.cjs')
+const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // en vivo: reales de referencias/privado/placas.json
 
-const FOTOS = (n) => Array.from({ length: n }, (_, i) => path.resolve(__dirname, `fotos/prueba-${(i % 7) + 1}.jpg`))
 
 ;(async () => {
   const app = await abrirApp()
@@ -20,7 +20,7 @@ const FOTOS = (n) => Array.from({ length: n }, (_, i) => path.resolve(__dirname,
   const subir = async (placa, n) => {
     await abrir(placa)
     const input = await p.waitForSelector('.item-inventario.abierta .gestor-fotos input[type=file]')
-    await input.uploadFile(...FOTOS(n))
+    await input.uploadFile(...(await fotosDistintas(p, n))) // distintas: el servidor no guarda dos veces la misma
     const ok = await esperar((m) => document.querySelectorAll('.item-inventario.abierta .miniaturas li').length === m, n, 60000)
     await abrir(placa) // cerrar
     return ok
@@ -32,7 +32,7 @@ const FOTOS = (n) => Array.from({ length: n }, (_, i) => path.resolve(__dirname,
 
   try {
     await p.reload({ waitUntil: 'networkidle0' })
-    await p.type('#lista-placas', 'MCW0516 -> 3.990\nPJT512 -> 2.800\nJQ051K -> 1.250\nGSD5678 -> 6.500\nAAA0001 -> 999\nXXX0000 -> 500')
+    await p.type('#lista-placas', `${AUTO} -> 3.990\n${DOS} -> 2.800\n${MOTO} -> 1.250\nGSD5678 -> 6.500\nAAA0001 -> 999\nXXX0000 -> 500`)
     await p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.startsWith('Agregar 6')).click())
     exigir(await esperar(() => /agregados|consultadas/.test(document.body.textContent), null, 240000), '6 placas agregadas (una solo en la ATM, otra en ninguna fuente)')
 
@@ -47,13 +47,13 @@ const FOTOS = (n) => Array.from({ length: n }, (_, i) => path.resolve(__dirname,
     exigir((await p.evaluate(() => document.querySelector('.h-indice').textContent)).includes('Placa XXX0000'), 'placa sin datos: en el índice aparece con su placa')
 
     // 1 foto (solo principal), 2 fotos (1 en su hoja), 14 fotos (12 en su hoja + aviso de la que falta)
-    exigir(await subir('PJT512', 1), 'PJT512: 1 foto subida')
-    exigir(await subir('JQ051K', 2), 'JQ051K: 2 fotos subidas')
+    exigir(await subir(DOS, 1), `${DOS}: 1 foto subida`)
+    exigir(await subir(MOTO, 2), `${MOTO}: 2 fotos subidas`)
     exigir(await subir('GSD5678', 14), 'GSD5678: 14 fotos subidas')
-    exigir(await esperar(() => document.querySelectorAll('.h-galeria').length === 2), 'hojas de fotos solo para los que tienen más de una (JQ051K y GSD5678)')
+    exigir(await esperar(() => document.querySelectorAll('.h-galeria').length === 2), `hojas de fotos solo para los que tienen más de una (${MOTO} y GSD5678)`)
     exigir((await hojas()) === 9, 'portada + 6 fichas + 2 hojas de fotos')
-    exigir(!(await hojaDe('PJT512')).includes('en la hoja siguiente'), '1 foto: la ficha no promete otra hoja')
-    exigir((await hojaDe('JQ051K')).includes('+1 foto en la hoja siguiente'), '2 fotos: «+1 foto en la hoja siguiente» (singular)')
+    exigir(!(await hojaDe(DOS)).includes('en la hoja siguiente'), '1 foto: la ficha no promete otra hoja')
+    exigir((await hojaDe(MOTO)).includes('+1 foto en la hoja siguiente'), '2 fotos: «+1 foto en la hoja siguiente» (singular)')
     const galeria = await p.evaluate(() => { const g = [...document.querySelectorAll('.h-galeria')].find((h) => h.textContent.includes('GSD5678')); return { fotos: g.querySelectorAll('figure').length, texto: g.textContent } })
     exigir(galeria.fotos === 12, '14 fotos: la hoja muestra 12 (la principal está en la ficha)')
     exigir(galeria.texto.includes('pide la otra foto'), '14 fotos: avisa la que no cupo («la otra foto»)')
@@ -68,14 +68,14 @@ const FOTOS = (n) => Array.from({ length: n }, (_, i) => path.resolve(__dirname,
     exigir(!(await p.evaluate(() => document.querySelector('.vista-hojas').textContent.includes('en la hoja siguiente'))), 'sin hoja de fotos, ninguna ficha la menciona')
     await opcionGaleria()
 
-    // Quitar todas las fotos de JQ051K: vuelve al recuadro y desaparece su hoja de fotos
-    await abrir('JQ051K')
+    // Quitar todas las fotos de la moto: vuelve al recuadro y desaparece su hoja de fotos
+    await abrir(MOTO)
     for (let i = 0; i < 2; i++) {
       await p.evaluate(() => document.querySelector('.item-inventario.abierta .miniaturas li button[aria-label="Quitar foto"]').click())
       await esperar((n) => document.querySelectorAll('.item-inventario.abierta .miniaturas li').length === n, 1 - i)
     }
-    exigir(await esperar(() => document.querySelectorAll('.h-galeria').length === 1), 'sin fotos otra vez: JQ051K pierde su hoja de fotos')
-    exigir(await p.evaluate(() => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes('JQ051K')).querySelector('.h-foto').classList.contains('sin-foto')), 'sin fotos otra vez: vuelve el recuadro de marca y año')
+    exigir(await esperar(() => document.querySelectorAll('.h-galeria').length === 1), `sin fotos otra vez: ${MOTO} pierde su hoja de fotos`)
+    exigir(await p.evaluate((m) => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes(m)).querySelector('.h-foto').classList.contains('sin-foto'), MOTO), 'sin fotos otra vez: vuelve el recuadro de marca y año')
 
     // PDF real con la mezcla (portada + 6 fichas + 1 hoja de fotos), pedido con «Compartir» en un celular sin menú de compartir
     const cdp = await p.createCDPSession()

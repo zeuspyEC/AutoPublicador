@@ -1,16 +1,16 @@
-// App principal con el SERVIDOR PROPIO encendido (servidor-local, puerto 8790): con la placa llega también la revisión
+// App principal con el SERVIDOR PROPIO (el de prueba de comun.cjs; con --url, el de servidor-local en el puerto 8790): con la placa llega también la revisión
 // técnica de la AMT de Quito. El kilometraje se llena solo (si el texto no lo trae) marcado «revisión técnica (AMT)»,
 // sale en la publicación, y el panel muestra RTV, uso promedio y tipo. Si el texto ya trae kilometraje, se respeta.
-//   node pruebas/e2e/amt-app.cjs [--url ...]      (necesita servidor-local encendido: iniciar.bat)
+//   node pruebas/e2e/amt-app.cjs [--url ...]      (con --url necesita servidor-local encendido: iniciar.bat)
 const fs = require('fs')
 const path = require('path')
 const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
 
-const SERVIDOR = 'http://localhost:8790'
-const CLAVE = fs.readFileSync(path.resolve(__dirname, '../../servidor-local/datos/clave.txt'), 'utf8').trim()
 
 ;(async () => {
   const app = await abrirApp()
+  const SERVIDOR = app.servidor?.base ?? 'http://localhost:8790'
+  const CLAVE = app.servidor?.clave ?? fs.readFileSync(path.resolve(__dirname, '../../servidor-local/datos/clave.txt'), 'utf8').trim()
   const { b, p, errores } = await navegador(app.url)
   const fallos = []
   const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }

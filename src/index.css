@@ -1,75 +1,97 @@
-/* AutoPublicador — estilos. Diseñado primero para el celular (se usa junto a Facebook Marketplace). */
+/* AutoPublicador — estilos. Diseñado primero para el celular (se usa junto a Facebook Marketplace).
+   Identidad de Tu Primer Carro, la misma de las hojas del PDF (catalogo.css → .hoja): azul marino, amarillo, Barlow y
+   Barlow Condensed en cursiva gruesa. Las reglas usan colores por su función (--primario, --titulo…): el tema oscuro
+   solo cambia los valores. Lo llamativo (amarillo con sombra marino) se reserva para el precio y la acción principal. */
 :root {
-  --fondo: #f4f6fb;
+  /* Marca: no cambia con el tema */
+  --marino: #0c1a57;
+  --amarillo: #ffe600;
+  --amarillo-suave: #fff7b8;
+  --azul-marca: #0b4aa2;
+  --naranja: #f39200;
+  --letra: 'Barlow', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Color Emoji', sans-serif;
+  --letra-titulo: 'Barlow Condensed', 'Roboto Condensed', 'Arial Narrow', 'Barlow', system-ui, sans-serif;
+  --cabecera: #0c1a57; /* cabeceras: marino con línea amarilla, en los dos temas */
+
+  /* Tema claro: fondos claros como las fichas del PDF */
+  --fondo: #f3f6fc;
   --superficie: #ffffff;
-  --superficie-2: #eef2f9;
-  --borde: #d6dce8;
-  --texto: #111827;
-  --texto-2: #4b5563;
-  --primario: #1e3a8a;
-  --primario-claro: #dbe5ff;
-  --acento: #f59e0b;
-  --exito: #15803d;
-  --exito-claro: #dcfce7;
-  --alerta: #b45309;
-  --alerta-claro: #fef3c7;
+  --superficie-2: #eef2fa;
+  --borde: #d9deea;
+  --texto: #0f172a;
+  --texto-2: #4b5568;
+  --titulo: #0c1a57;
+  --primario: #0c1a57;
+  --primario-claro: #e3e9f8;
+  --sobre-primario: #ffffff; /* texto sobre botones y fondos de color */
+  --acento: #ffe600;
+  --exito: #11743b;
+  --exito-claro: #dcf3e5;
+  --alerta: #9a5200;
+  --alerta-claro: #fff1d6;
   --peligro: #b91c1c;
-  --radio: 14px;
-  --sombra: 0 1px 2px rgb(16 24 40 / 6%), 0 2px 8px rgb(16 24 40 / 6%);
+  --foco: #0b4aa2;
+  --placa: #ffffff; /* chapa blanca con borde negro, como en el PDF */
+  --radio: 16px;
+  --sombra: 0 1px 2px rgb(12 26 87 / 6%), 0 4px 14px rgb(12 26 87 / 7%);
+  --sombra-flotante: 0 8px 24px rgb(12 26 87 / 18%);
+  --sombra-dura: 4px 4px 0 #0c1a57; /* la del precio del PDF */
   color-scheme: light;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Color Emoji', sans-serif;
+  font-family: var(--letra);
   font-size: 16px;
   line-height: 1.45;
   color: var(--texto);
   background: var(--fondo);
   -webkit-text-size-adjust: 100%;
-  --sobre-primario: #ffffff; /* texto sobre botones y fondos de color */
-  --sombra-flotante: 0 6px 20px rgb(16 24 40 / 16%);
-  --placa: #fde047;
 }
-/* Modo oscuro: el del teléfono (Tema «Automático») o elegido en Ajustes. Mismos tonos en los dos casos. */
+/* Modo oscuro: marino profundo y el amarillo como color de acción. El del teléfono (Tema «Automático») o elegido en
+   Ajustes; mismos valores en los dos casos. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-tema='claro']) {
-    --fondo: #0b1020;
-    --superficie: #131a2e;
-    --superficie-2: #1b2440;
-    --borde: #2f3b5c;
-    --texto: #e7ebf3;
-    --texto-2: #a9b4ca;
-    --primario: #8fb0ff;
-    --primario-claro: #1f2d55;
-    --acento: #fbbf24;
+    --fondo: #060b24;
+    --superficie: #0d1640;
+    --superficie-2: #142052;
+    --borde: #283670;
+    --texto: #eef2ff;
+    --texto-2: #b3bee6;
+    --titulo: #ffffff;
+    --primario: #ffe600;
+    --primario-claro: #1c2862;
+    --sobre-primario: #0c1a57;
+    --acento: #ffe600;
     --exito: #4ade80;
-    --exito-claro: #12321f;
+    --exito-claro: #0f3321;
     --alerta: #fbbf24;
     --alerta-claro: #3a2c0a;
     --peligro: #f87171;
-    --sobre-primario: #0b1020;
+    --foco: #ffe600;
     --sombra: 0 1px 2px rgb(0 0 0 / 40%), 0 2px 8px rgb(0 0 0 / 30%);
     --sombra-flotante: 0 8px 24px rgb(0 0 0 / 55%);
-    --placa: #facc15;
+    --sombra-dura: 4px 4px 0 rgb(0 0 0 / 65%);
     color-scheme: dark;
   }
 }
 :root[data-tema='oscuro'] {
-  --fondo: #0b1020;
-  --superficie: #131a2e;
-  --superficie-2: #1b2440;
-  --borde: #2f3b5c;
-  --texto: #e7ebf3;
-  --texto-2: #a9b4ca;
-  --primario: #8fb0ff;
-  --primario-claro: #1f2d55;
-  --acento: #fbbf24;
+  --fondo: #060b24;
+  --superficie: #0d1640;
+  --superficie-2: #142052;
+  --borde: #283670;
+  --texto: #eef2ff;
+  --texto-2: #b3bee6;
+  --titulo: #ffffff;
+  --primario: #ffe600;
+  --primario-claro: #1c2862;
+  --sobre-primario: #0c1a57;
+  --acento: #ffe600;
   --exito: #4ade80;
-  --exito-claro: #12321f;
+  --exito-claro: #0f3321;
   --alerta: #fbbf24;
   --alerta-claro: #3a2c0a;
   --peligro: #f87171;
-  --sobre-primario: #0b1020;
+  --foco: #ffe600;
   --sombra: 0 1px 2px rgb(0 0 0 / 40%), 0 2px 8px rgb(0 0 0 / 30%);
   --sombra-flotante: 0 8px 24px rgb(0 0 0 / 55%);
-  --placa: #facc15;
+  --sombra-dura: 4px 4px 0 rgb(0 0 0 / 65%);
   color-scheme: dark;
 }
 /* Letra grande (Ajustes): todo está en rem, así que crece entero y en proporción */
@@ -82,16 +104,34 @@ h1 { font-size: 1.6rem; }
 h2 { font-size: 1.15rem; display: flex; align-items: center; gap: .5rem; }
 h3 { font-size: 1.02rem; margin-top: 1.2rem; }
 h3 small { color: var(--texto-2); font-weight: 400; }
+/* Títulos de la app con la letra de las fichas del PDF (condensada, gruesa y en cursiva). Las hojas del PDF (.hoja) tienen
+   su propia tipografía y no se tocan: el PDF sale idéntico. */
+:is(h1, h2, h3, h4):not(.hoja *) { line-height: 1.15; color: var(--titulo); }
+h1:not(.hoja *) { font-family: var(--letra-titulo); font-weight: 800; font-style: italic; font-size: 1.85rem; text-transform: uppercase; letter-spacing: .01em; }
+h2:not(.hoja *) { font-family: var(--letra-titulo); font-weight: 800; font-style: italic; font-size: 1.32rem; letter-spacing: .005em; gap: .55rem; }
+h3:not(.hoja *) { font-weight: 700; }
+h2:not(.hoja *) small { font-family: var(--letra); font-style: normal; font-weight: 500; }
+/* Título de cada tarjeta como los bloques del PDF: barrita amarilla inclinada delante (los pasos llevan su número) */
+.tarjeta > h2:not(:has(.numero))::before, .titulo-seccion > h2::before {
+  content: ''; flex: none; width: 20px; height: 6px; border-radius: 2px; background: var(--amarillo); transform: skewX(-20deg);
+  box-shadow: 0 0 0 1px rgb(12 26 87 / 20%);
+}
 a { color: var(--primario); }
 input, select, textarea, button { font: inherit; color: inherit; }
 
 /* ---------- estructura ---------- */
+/* Cabecera como la de las fichas del PDF: marino, logo sobre panel amarillo inclinado y línea amarilla abajo */
 .barra {
   position: sticky; top: 0; z-index: 10;
-  display: flex; align-items: center; justify-content: space-between; gap: .75rem;
-  padding: .6rem 1rem; padding-top: max(.6rem, env(safe-area-inset-top));
-  background: var(--superficie); border-bottom: 1px solid var(--borde);
+  display: flex; align-items: stretch; justify-content: space-between; gap: .75rem;
+  padding: env(safe-area-inset-top) 1rem 0 0; min-height: 60px;
+  background: var(--cabecera); color: #fff; border-bottom: 4px solid var(--amarillo);
 }
+.logo-marca {
+  display: flex; align-items: center; flex: none; align-self: stretch; padding: 6px 30px 6px 14px; background: var(--amarillo);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 20px) 100%, 0 100%);
+}
+.logo-marca img { height: 40px; width: auto; display: block; }
 .accesos { display: flex; gap: .5rem; overflow-x: auto; padding: .5rem 16px 0; max-width: 920px; margin: 0 auto; scrollbar-width: none; }
 .accesos a { flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 0 .8rem; border-radius: 999px; border: 1px solid var(--borde); background: var(--superficie); color: var(--primario); font-weight: 600; font-size: .88rem; text-decoration: none; }
 .accesos .campana { flex: none; display: inline-flex; align-items: center; gap: .35rem; min-height: 36px; padding: 0 .8rem; border-radius: 999px; border: 1px solid var(--borde); background: var(--superficie); color: var(--texto); font-weight: 600; font-size: .88rem; cursor: pointer; }
@@ -113,22 +153,28 @@ input, select, textarea, button { font: inherit; color: inherit; }
 .campo-rapido input, .campo-rapido select { min-height: 40px; width: 100%; min-width: 0; }
 .campo-rapido .boton { min-height: 40px; padding: .4rem .7rem; }
 .campo-rapido.fotos { align-items: center; justify-content: space-between; font-size: .82rem; color: var(--texto-2); font-weight: 600; }
-.marca-app { display: flex; flex-direction: column; min-width: 0; }
-.marca-app strong { color: var(--primario); font-size: 1.05rem; }
-.marca-app small { color: var(--texto-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.barra nav { display: flex; gap: .25rem; }
+.marca-app { display: flex; align-items: center; gap: .7rem; min-width: 0; }
+.marca-app > div { display: flex; flex-direction: column; min-width: 0; }
+.marca-app strong { color: #fff; font-family: var(--letra-titulo); font-weight: 800; font-style: italic; font-size: 1.3rem; line-height: 1.05; text-transform: uppercase; letter-spacing: .02em; }
+.marca-app small { color: var(--amarillo); font-weight: 600; font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.barra nav { display: flex; align-items: center; gap: .25rem; }
 .barra nav button {
-  border: 0; background: transparent; padding: .45rem .7rem; border-radius: 999px; cursor: pointer; color: var(--texto-2); white-space: nowrap;
+  border: 0; background: transparent; padding: .45rem .75rem; min-height: 40px; border-radius: 999px; cursor: pointer; color: rgb(255 255 255 / 88%);
+  font-weight: 600; white-space: nowrap;
 }
-.barra nav button.activa { background: var(--primario-claro); color: var(--primario); font-weight: 600; }
+.barra nav button:hover { background: rgb(255 255 255 / 10%); color: #fff; }
+.barra nav button.activa { background: var(--amarillo); color: var(--marino); font-weight: 700; }
+.barra :focus-visible { outline-color: var(--amarillo); }
 .contenido { max-width: 860px; margin: 0 auto; padding: 1rem; display: flex; flex-direction: column; gap: 1rem; }
 .pie { text-align: center; color: var(--texto-2); font-size: .8rem; padding: 1.5rem 1rem 2rem; }
 
 .tarjeta { background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--radio); padding: 1rem; box-shadow: var(--sombra); }
 .paso { scroll-margin-top: 4.5rem; }
+/* Número de paso: tecla amarilla inclinada (el paso a paso sí es una secuencia) */
 .numero {
-  display: inline-grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 50%;
-  background: var(--primario); color: var(--sobre-primario); font-size: .9rem; flex: none;
+  display: inline-grid; place-items: center; width: 1.85rem; height: 1.85rem; border-radius: 7px; flex: none;
+  background: var(--amarillo); color: var(--marino); font-family: var(--letra-titulo); font-weight: 800; font-style: italic; font-size: 1.1rem;
+  transform: skewX(-8deg); box-shadow: 2px 2px 0 var(--marino);
 }
 .bienvenida { min-height: 100dvh; display: grid; place-items: center; padding: 1rem; }
 .bienvenida .tarjeta { width: 100%; max-width: 520px; }
@@ -141,10 +187,10 @@ input, select, textarea {
   width: 100%; border: 1px solid var(--borde); border-radius: 10px; padding: .6rem .7rem; background: var(--superficie);
   min-height: 44px; /* área táctil */
 }
-input:focus, select:focus, textarea:focus { outline: 2px solid var(--primario); outline-offset: 1px; border-color: transparent; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--foco); outline-offset: 1px; border-color: transparent; }
 textarea { resize: vertical; line-height: 1.45; }
 textarea.entrada { font-size: 1.05rem; }
-.faltante input, .faltante select { border-color: var(--acento); background: var(--alerta-claro); }
+.faltante input, .faltante select { border-color: var(--naranja); background: var(--alerta-claro); }
 .rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 .75rem; }
 .casillas { display: flex; flex-wrap: wrap; gap: .5rem; }
 .casilla {
@@ -173,11 +219,23 @@ textarea.entrada { font-size: 1.05rem; }
 /* ---------- botones ---------- */
 .boton {
   display: inline-flex; align-items: center; justify-content: center; gap: .35rem; min-height: 44px; padding: .55rem 1rem;
-  border-radius: 10px; border: 1px solid var(--borde); cursor: pointer; text-decoration: none; font-weight: 600; white-space: nowrap;
+  border-radius: 10px; border: 1px solid var(--borde); cursor: pointer; text-decoration: none; font-weight: 700; white-space: nowrap;
 }
 .boton.principal { background: var(--primario); border-color: var(--primario); color: var(--sobre-primario); }
+.boton.principal:hover:not(:disabled) { filter: brightness(1.15); }
 .boton.secundario { background: var(--superficie-2); color: var(--texto); }
+.boton.secundario:hover:not(:disabled) { border-color: var(--primario); }
 .boton.grande { font-size: 1.05rem; padding: .7rem 1.3rem; }
+/* La acción principal de cada pantalla (una sola: Generar publicación, Consultar, Compartir PDF, Guardar perfil): caja
+   amarilla con sombra marino, como el precio de las fichas. Al tocarla se «hunde» sobre su sombra. */
+.boton.principal.grande {
+  background: var(--amarillo); border: 2px solid var(--marino); color: var(--marino); box-shadow: var(--sombra-dura);
+  font-family: var(--letra-titulo); font-weight: 800; font-style: italic; font-size: 1.25rem; letter-spacing: .01em; padding: .55rem 1.4rem;
+  transition: transform .08s ease, box-shadow .08s ease;
+}
+.boton.principal.grande:hover:not(:disabled) { filter: none; background: #fff04d; }
+.boton.principal.grande:active:not(:disabled) { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--marino); }
+.boton.principal.grande:disabled { box-shadow: none; }
 /* Copiar: misma forma y tamaño siempre; el verde se rellena de izquierda a derecha y la leyenda se desliza en su lugar */
 .boton.copiar { position: relative; overflow: hidden; isolation: isolate; transition: color .25s ease, border-color .25s ease, transform .12s ease; }
 .boton.copiar::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--exito); transform: scaleX(0); transform-origin: left; transition: transform .35s cubic-bezier(.2, .7, .2, 1); }
@@ -238,19 +296,21 @@ textarea.entrada { font-size: 1.05rem; }
 .hallazgos { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: .6rem; }
 .hallazgos li { border: 1px solid var(--borde); border-radius: 10px; padding: .6rem .75rem; }
 .fuente { display: inline-block; margin-top: .3rem; font-size: .78rem; color: var(--texto-2); }
-.aviso { background: var(--alerta-claro); color: var(--alerta); border-radius: 10px; padding: .5rem .75rem; font-size: .9rem; margin: .4rem 0; }
-.aviso.error { background: transparent; border: 1px solid var(--peligro); color: var(--peligro); }
-.aviso.ok { background: var(--exito-claro); color: var(--exito); }
+.aviso { background: var(--alerta-claro); color: var(--alerta); border-radius: 10px; border-left: 4px solid var(--naranja); padding: .5rem .75rem; font-size: .9rem; margin: .4rem 0; }
+.aviso.error { background: transparent; border: 1px solid var(--peligro); border-left-width: 4px; color: var(--peligro); }
+.aviso.ok { background: var(--exito-claro); color: var(--exito); border-left-color: var(--exito); }
 .cargando { color: var(--texto-2); }
 .cargando::before { content: '⏳ '; }
 .acciones-google { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .8rem; }
 
 /* ---------- resultados ---------- */
+/* Precio: la caja amarilla con sombra marino de las fichas del PDF (en los dos temas) */
 .precio {
-  display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; background: var(--primario-claro); border-radius: 12px; padding: .7rem .9rem;
+  display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; background: var(--amarillo); color: var(--marino);
+  border: 2px solid var(--marino); border-radius: 14px; padding: .7rem 1rem; box-shadow: var(--sombra-dura);
 }
-.precio span { color: var(--texto-2); font-size: .85rem; }
-.precio strong { font-size: 1.5rem; color: var(--primario); flex: 1; }
+.precio span { color: var(--marino); font-size: .9rem; font-weight: 700; }
+.precio strong { font-family: var(--letra-titulo); font-weight: 800; font-style: italic; font-size: 2.1rem; line-height: 1; color: var(--marino); flex: 1; }
 .lista-titulos { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: .6rem; }
 .lista-titulos li { border: 2px solid var(--borde); border-radius: 12px; padding: .5rem .6rem; cursor: pointer; }
 .lista-titulos li.elegido { border-color: var(--primario); background: var(--primario-claro); }
@@ -261,7 +321,8 @@ textarea.entrada { font-size: 1.05rem; }
 .tipo-titulo { font-size: .72rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--texto-2); }
 .grupos-titulo { margin-bottom: .6rem; }
 .grupos-titulo .pestana small { opacity: .8; margin-left: .2rem; }
-.precio .antes { font-size: .95rem; color: var(--texto-2); text-decoration: line-through; flex: none; }
+.precio .antes { font-size: 1rem; font-weight: 600; color: var(--marino); text-decoration: line-through; flex: none; }
+.precio .boton { background: #fff; border-color: var(--marino); color: var(--marino); }
 .largo { font-size: .78rem; color: var(--texto-2); }
 .largo.excede { color: var(--peligro); font-weight: 700; }
 .pestanas { display: flex; gap: .4rem; overflow-x: auto; padding-bottom: .3rem; scrollbar-width: thin; }
@@ -284,10 +345,13 @@ textarea.entrada { font-size: 1.05rem; }
 .vacio { text-align: center; color: var(--texto-2); padding: 2rem 1rem; }
 
 @media (max-width: 480px) {
-  .barra { flex-direction: column; align-items: stretch; gap: .4rem; }
-  .barra nav { justify-content: space-between; }
-  .barra nav { gap: 0; overflow-x: auto; scrollbar-width: none; }
-  .barra nav button { flex: 1 0 auto; padding: .45rem .35rem; font-size: .9rem; }
+  /* Cabecera en dos pisos: logo y nombre arriba, secciones abajo */
+  .barra { flex-direction: column; align-items: stretch; gap: 0; padding-right: 0; }
+  .marca-app { min-height: 52px; }
+  .logo-marca img { height: 34px; }
+  .barra nav { justify-content: space-between; gap: 0; overflow-x: auto; scrollbar-width: none; padding: .3rem .4rem .4rem; }
+  .barra nav button { flex: 1 0 auto; padding: .45rem .4rem; font-size: .92rem; }
+  .paso { scroll-margin-top: 7rem; }
   .contenido { padding: .75rem; }
   .tarjeta { padding: .85rem; }
   .rejilla { grid-template-columns: 1fr 1fr; }
@@ -305,7 +369,8 @@ textarea.entrada { font-size: 1.05rem; }
 .diagnostico { list-style: none; padding: 0; margin: .5rem 0; display: flex; flex-direction: column; gap: .3rem; font-size: .9rem; }
 .diagnostico li { padding: .35rem .6rem; border-radius: 8px; background: var(--superficie-2); }
 .tarjeta-interna { background: var(--superficie-2); border-radius: 12px; padding: .7rem .8rem; margin-top: .6rem; }
-.chapa { display: inline-block; background: var(--placa); color: #111827; border: 2px solid #111827; border-radius: 6px; padding: 0 .4rem; font-family: ui-monospace, Consolas, monospace; letter-spacing: .05em; margin-right: .3rem; }
+/* Chapa como las placas del PDF: blanca, borde negro y letra condensada */
+.chapa { display: inline-block; background: var(--placa); color: #111; border: 2px solid #111; border-radius: 6px; padding: 0 .45rem; font-family: var(--letra-titulo); font-weight: 700; font-style: normal; letter-spacing: .08em; margin-right: .3rem; }
 
 /* Varias placas: avance de la consulta por lotes */
 .lote { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 6px; font-size: .95rem; }
@@ -329,7 +394,7 @@ textarea.entrada { font-size: 1.05rem; }
 @media (max-width: 480px) { .sugerencias small { display: none; } }
 
 /* ---------- accesibilidad ---------- */
-:focus-visible { outline: 3px solid var(--primario); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
 button:focus:not(:focus-visible) { outline: none; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
 .solo-lectores { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

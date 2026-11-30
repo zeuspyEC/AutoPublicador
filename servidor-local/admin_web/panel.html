@@ -9,6 +9,7 @@
 </head>
 <body>
   <header class="barra">
+    <span class="logo-texto" aria-hidden="true">Tu Primer Carro</span>
     <div class="marca"><strong>AutoPublicador</strong><small>Administración del servidor</small></div>
     <span id="conexion" class="conexion" role="status">…</span>
     <div class="quien"><span id="quien"></span><button type="button" id="salir" class="boton chico" hidden>Salir</button></div>
@@ -88,7 +89,10 @@
           apagado, en cuanto vuelve). Cada punto ocupa solo lo que cambió: las fotos se guardan una sola vez. Se puede volver todo a un
           punto o solo un vehículo, y antes siempre se guarda lo actual. Se conservan 7 días completos, 4 semanas y 6 meses.</p>
         <div id="metricas-puntos" class="cifras"></div>
-        <div class="fila solo-admin"><button type="button" id="crear-punto" class="boton">Crear punto ahora</button></div>
+        <div class="fila solo-admin"><button type="button" id="crear-punto" class="boton">Crear punto ahora</button>
+          <button type="button" id="ensayar-punto" class="boton">Ensayar restauración</button></div>
+        <p class="explica">El ensayo restaura de verdad el último punto en un servidor aparte (carpeta temporal, sin tocar nada) y
+          comprueba vehículos y fotos; se repite solo cada semana. Al restaurar, la clave del negocio no cambia: los teléfonos siguen conectados.</p>
         <div id="puntos"></div>
         <div id="restaurar-vehiculo" hidden></div>
         <h3>Copias completas (para descargar o migrar)</h3>

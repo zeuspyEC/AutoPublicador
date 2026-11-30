@@ -6,7 +6,8 @@ const { spawn } = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { abrirApp, navegador, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, placa, SALIDA } = require('./comun.cjs')
+const AUTO = placa('MCW0516') // en vivo: la real de referencias/privado/placas.json
 
 const CARPETA = path.resolve(__dirname, '../../servidor-local')
 const PYTHON = path.join(CARPETA, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
@@ -48,7 +49,7 @@ const URL_SERVIDOR = `http://localhost:${PUERTO}`
     exigir(await esperar(p, () => document.querySelector('.estado-conexion.conectado')), 'conectado al servidor propio (WebSocket)')
 
     // 2) Placas reales: PCQ5678 tiene revisiones en la AMT de Quito (kilometraje)
-    await p.type('#lista-placas', 'PCQ5678 -> 12.900\nMCW0516 -> 3.990')
+    await p.type('#lista-placas', `PCQ5678 -> 12.900\n${AUTO} -> 3.990`)
     await p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.startsWith('Agregar 2')).click())
     exigir(await esperar(p, () => /agregados|consultadas/.test(document.body.textContent), null, 240000), 'dos placas consultadas desde el servidor propio')
     const ficha = await p.evaluate(() => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes('PCQ5678'))?.textContent ?? '')
@@ -81,9 +82,9 @@ const URL_SERVIDOR = `http://localhost:${PUERTO}`
     // 5) Precio cambiado en A → B al instante; vehículo quitado en B → A al instante
     const precio = (await p.$$('.editor-unidad input.entrada'))[0]
     await precio.click({ clickCount: 3 }); await precio.type('12500')
-    exigir(await esperar(q, () => [...document.querySelectorAll('.item-precio')].some((e) => e.textContent === '$12.500')), 'precio nuevo en el otro teléfono al instante')
+    exigir(await esperar(q, () => [...document.querySelectorAll('.item-precio')].some((e) => e.textContent.endsWith('$12.500'))), 'precio nuevo en el otro teléfono al instante')
     await q.bringToFront()
-    await q.evaluate(() => { window.confirm = () => true; [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes('MCW0516')).click() })
+    await q.evaluate((a) => { window.confirm = () => true; [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes(a)).click() }, AUTO)
     await q.evaluate(() => [...document.querySelectorAll('.editor-unidad button')].find((x) => x.textContent.startsWith('Quitar del catálogo')).click())
     exigir(await esperar(p, () => document.querySelectorAll('.item-inventario').length === 1), 'quitado en un teléfono → desaparece en el otro')
 

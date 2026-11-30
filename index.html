@@ -6,7 +6,7 @@
     <link rel="apple-touch-icon" href="./icono-180.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#1e3a8a" />
+    <meta name="theme-color" content="#0c1a57" />
     <meta name="description" content="Escribe los datos de un carro y obtén títulos y descripciones listos para Facebook Marketplace." />
     <title>AutoPublicador</title>
     <script>
@@ -16,7 +16,7 @@
         if (a.tema === 'claro' || a.tema === 'oscuro') r.dataset.tema = a.tema
         if (a.letra === 'grande') r.dataset.letra = 'grande'
         var oscuro = a.tema === 'oscuro' || (a.tema !== 'claro' && matchMedia('(prefers-color-scheme: dark)').matches)
-        document.querySelector('meta[name="theme-color"]').setAttribute('content', oscuro ? '#0b1020' : '#1e3a8a')
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0c1a57') // marino de la cabecera en los dos temas
       } catch (e) {}
     </script>
   </head>

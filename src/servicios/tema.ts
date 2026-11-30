@@ -2,7 +2,8 @@
 // la app (sin parpadeo); aquí se aplica cada cambio al instante.
 import type { Ajustes, Tema } from '../dominio/tipos'
 
-const COLOR_BARRA = { claro: '#1e3a8a', oscuro: '#0b1020' }
+// Barra del navegador y del teléfono: el marino de la cabecera de Tu Primer Carro, que es igual en los dos temas
+const COLOR_BARRA = { claro: '#0c1a57', oscuro: '#0c1a57' }
 
 /** Tema que se ve de verdad: «sistema» sigue al teléfono. */
 export function temaEfectivo(tema: Tema): 'claro' | 'oscuro' {

@@ -1,34 +1,48 @@
+/* Panel del servidor con la identidad de Tu Primer Carro (la de las hojas del PDF y de la app): marino, amarillo y
+   títulos condensados en cursiva. Sin archivos de letra: usa la condensada del sistema si no tiene Barlow. */
 :root {
-  --fondo: #f3f5f9; --superficie: #ffffff; --superficie-2: #eef1f6; --texto: #172033; --texto-2: #536079; --borde: #d6dce6;
-  --primario: #1d3f8f; --sobre-primario: #ffffff; --exito: #11734a; --exito-claro: #dcf3e8; --alerta: #8a5200; --alerta-claro: #fff1d6;
-  --peligro: #b42318; --peligro-claro: #fde4e1; --consola: #0f172a; --consola-texto: #e2e8f0;
+  --marino: #0c1a57; --amarillo: #ffe600;
+  --letra-titulo: 'Barlow Condensed', 'Roboto Condensed', 'Arial Narrow', sans-serif-condensed, system-ui, sans-serif;
+  --fondo: #f3f6fc; --superficie: #ffffff; --superficie-2: #eef2fa; --texto: #0f172a; --texto-2: #4b5568; --borde: #d9deea;
+  --titulo: #0c1a57; --primario: #0c1a57; --sobre-primario: #ffffff; --exito: #11743b; --exito-claro: #dcf3e5; --alerta: #9a5200; --alerta-claro: #fff1d6;
+  --peligro: #b42318; --peligro-claro: #fde4e1; --consola: #0c1a57; --consola-texto: #e8edfb; --foco: #0b4aa2;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --fondo: #0d1320; --superficie: #151d2e; --superficie-2: #1d2740; --texto: #e7ecf5; --texto-2: #a5b1c8; --borde: #2d3a55;
-    --primario: #8fb0ff; --sobre-primario: #0d1320; --exito: #5fd39a; --exito-claro: #12352a; --alerta: #ffc46b; --alerta-claro: #3a2a0e;
-    --peligro: #ff8a80; --peligro-claro: #3d1714; --consola: #070b14; --consola-texto: #dbe4f3;
+    --fondo: #060b24; --superficie: #0d1640; --superficie-2: #142052; --texto: #eef2ff; --texto-2: #b3bee6; --borde: #283670;
+    --titulo: #ffffff; --primario: #ffe600; --sobre-primario: #0c1a57; --exito: #5fd39a; --exito-claro: #0f3321; --alerta: #ffc46b; --alerta-claro: #3a2a0e;
+    --peligro: #ff8a80; --peligro-claro: #3d1714; --consola: #030617; --consola-texto: #dbe4f3; --foco: #ffe600;
     color-scheme: dark;
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--fondo); color: var(--texto); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 button, input, select, textarea { font: inherit; color: inherit; }
-.barra { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .6rem 16px;
-  background: var(--superficie); border-bottom: 1px solid var(--borde); }
-.marca { display: grid; margin-right: auto; }
-.marca strong { color: var(--primario); }
-.marca small { color: var(--texto-2); }
-.quien { display: flex; align-items: center; gap: .5rem; color: var(--texto-2); font-size: .9rem; }
-.conexion { font-size: .85rem; font-weight: 600; padding: .2rem .6rem; border-radius: 999px; background: var(--superficie-2); }
-.conexion.ok { background: var(--exito-claro); color: var(--exito); }
-.conexion.mal { background: var(--peligro-claro); color: var(--peligro); }
+:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+/* Cabecera: marino con el nombre del negocio sobre el panel amarillo inclinado y línea amarilla abajo */
+.barra { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: 0 16px 0 0; min-height: 56px;
+  background: var(--marino); color: #fff; border-bottom: 4px solid var(--amarillo); }
+.barra :focus-visible { outline-color: var(--amarillo); }
+.logo-texto { align-self: stretch; display: flex; align-items: center; padding: .3rem 30px .3rem 16px; background: var(--amarillo); color: var(--marino);
+  font-family: var(--letra-titulo); font-weight: 800; font-style: italic; font-size: 1.15rem; line-height: 1; text-transform: uppercase; letter-spacing: .02em;
+  white-space: nowrap; clip-path: polygon(0 0, 100% 0, calc(100% - 18px) 100%, 0 100%); }
+.marca { display: grid; margin-right: auto; padding: .35rem 0; }
+.marca strong { color: #fff; font-family: var(--letra-titulo); font-weight: 800; font-style: italic; text-transform: uppercase; font-size: 1.1rem; line-height: 1.1; }
+.marca small { color: var(--amarillo); font-weight: 600; }
+.quien { display: flex; align-items: center; gap: .5rem; color: rgb(255 255 255 / 85%); font-size: .9rem; padding: .35rem 0; }
+.barra .boton { background: rgb(255 255 255 / 10%); border-color: rgb(255 255 255 / 30%); color: #fff; }
+.conexion { font-size: .85rem; font-weight: 700; padding: .2rem .6rem; border-radius: 999px; background: rgb(255 255 255 / 12%); color: #fff; }
+.conexion.ok { background: #dcf3e5; color: #11743b; }
+.conexion.mal { background: #fde4e1; color: #b42318; }
 main { max-width: 1000px; margin: 0 auto; padding: 12px 16px 48px; display: grid; gap: 12px; }
 #panel { display: grid; gap: 12px; }
 #panel[hidden], .entrar[hidden] { display: none; }
 .tarjeta { background: var(--superficie); border: 1px solid var(--borde); border-radius: 14px; padding: 14px 16px; min-width: 0; }
-.tarjeta h1, .tarjeta h2 { margin: 0 0 .6rem; font-size: 1.1rem; }
+.tarjeta h1, .tarjeta h2 { margin: 0 0 .6rem; font-size: 1.3rem; line-height: 1.15; color: var(--titulo); font-family: var(--letra-titulo); font-weight: 800; font-style: italic; }
+/* Títulos de bloque como en el PDF: barrita amarilla inclinada delante */
+.tarjeta h2 { display: flex; align-items: center; gap: .55rem; }
+.tarjeta h2::before { content: ''; flex: none; width: 20px; height: 6px; border-radius: 2px; background: var(--amarillo); transform: skewX(-20deg); box-shadow: 0 0 0 1px rgb(12 26 87 / 20%); }
 .entrar { max-width: 420px; margin: 8vh auto 0; width: 100%; }
 .ayuda { color: var(--texto-2); font-size: .9rem; margin: .2rem 0 .7rem; }
 label { display: grid; gap: .2rem; font-size: .88rem; color: var(--texto-2); font-weight: 600; }
@@ -70,7 +84,11 @@ form { display: grid; gap: .7rem; }
 .solo-admin[hidden] { display: none; }
 @media (max-width: 560px) {
   .tabla .ocultable { display: none; }
+  /* En el celular la cabecera ocupa dos o tres pisos: se va con la página en vez de quedarse tapando el contenido */
+  .barra { position: static; }
+  .logo-texto { font-size: 1rem; }
 }
+.tarjeta h3 { color: var(--titulo); }
 textarea { font-family: ui-monospace, Consolas, monospace; font-size: .85rem; word-break: break-all; resize: vertical; }
 .tabla .boton.chico { white-space: nowrap; }
 [role=status] { overflow-wrap: anywhere; }

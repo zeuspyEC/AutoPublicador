@@ -1,7 +1,9 @@
-// Utilidades de las pruebas de punta a punta REALES: Chrome (puppeteer-core) contra la app compilada, el servidor de
-// placas publicado (SRI real) y Wikipedia en vivo. No se intercepta ni se simula nada.
+// Utilidades de las pruebas de punta a punta REALES: Chrome (puppeteer-core) contra la app compilada, un servidor del
+// negocio de prueba (servidor.py con datos temporales: SRI, ATM y AMT reales desde esta PC) y Wikipedia en vivo.
+// No se intercepta ni se simula nada.
 const { spawn } = require('child_process')
 const fs = require('fs')
+const os = require('os')
 const path = require('path')
 const puppeteer = require('puppeteer-core')
 
@@ -9,10 +11,46 @@ const RAIZ = path.resolve(__dirname, '../..')
 const SALIDA = path.join(__dirname, 'salida')
 fs.mkdirSync(SALIDA, { recursive: true })
 
+// Placas de las pruebas EN VIVO. En el repositorio solo hay placas inventadas; para consultar de verdad el SRI y la ATM,
+// cada inventada se cambia por una real desde un archivo local que NO se sube (referencias/privado/placas.json, por
+// ejemplo {"MCW0516": "<placa real de un Chevrolet Corsa 2002>"}), igual que los nombres de apariencia.cjs.
+// Sin ese archivo se usa la inventada: las comprobaciones de datos oficiales de esas placas fallan (no existen).
+const PLACAS_REALES = (() => { try { return JSON.parse(fs.readFileSync(path.join(RAIZ, 'referencias/privado/placas.json'), 'utf8')) } catch { return {} } })()
+const placa = (inventada) => PLACAS_REALES[inventada] ?? inventada
+const conPlacasReales = Object.keys(PLACAS_REALES).length > 0
+if (!conPlacasReales) console.log('aviso: sin referencias/privado/placas.json, las pruebas en vivo usan placas inventadas (no existen en el SRI)')
+
 const CHROME = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((c) => c && fs.existsSync(c))
 
-/** URL a probar: argumento --url, o la app compilada servida aquí mismo con «vite preview». */
+/**
+ * Servidor del negocio de prueba: servidor.py con datos temporales en un puerto local, con su propia clave (la de
+ * producción nunca se usa). Sirve la app compilada (dist) y hace las consultas reales al SRI, la ATM y la AMT.
+ */
+async function servidorLocal(puerto = 8797, entorno = {}) {
+  const datos = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-e2e-'))
+  const python = path.join(RAIZ, 'servidor-local', process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+  const srv = spawn(python, ['servidor.py'], { cwd: path.join(RAIZ, 'servidor-local'), env: { ...process.env, AP_PUERTO: String(puerto), AP_DATOS: datos, AP_APP: path.join(RAIZ, 'dist'), ...entorno }, stdio: 'ignore' })
+  const base = `http://127.0.0.1:${puerto}`
+  for (let n = 0; n < 40; n++) {
+    try { if ((await fetch(`${base}/salud`)).ok) break } catch { /* aún arrancando */ }
+    await new Promise((r) => setTimeout(r, 500))
+  }
+  const clave = fs.readFileSync(path.join(datos, 'clave.txt'), 'utf8').trim()
+  const cerrar = async () => {
+    srv.kill(); await new Promise((r) => setTimeout(r, 800))
+    try { fs.rmSync(datos, { recursive: true, force: true }) } catch { /* Windows suelta la base después */ }
+  }
+  return { base, clave, datos, cerrar }
+}
+
+// Servidor del negocio al que navegador() deja conectada la app (lo levanta abrirApp; con --url no hay).
+let SERVIDOR_PRUEBA = null
+
+/**
+ * URL a probar: argumento --url (sin servidor de prueba: las consultas necesitan la clave del negocio de esa dirección),
+ * o la app compilada servida aquí mismo con «vite preview» + un servidor del negocio de prueba para las consultas.
+ */
 async function abrirApp() {
   const i = process.argv.indexOf('--url')
   if (i > 0) return { url: process.argv[i + 1], cerrar: () => {} }
@@ -22,7 +60,9 @@ async function abrirApp() {
     try { if ((await fetch(url)).ok) break } catch { /* aún arrancando */ }
     await new Promise((r) => setTimeout(r, 500))
   }
-  return { url, cerrar: () => vite.kill() }
+  const servidor = await servidorLocal()
+  SERVIDOR_PRUEBA = { url: servidor.base, clave: servidor.clave }
+  return { url, servidor, cerrar: () => { vite.kill(); void servidor.cerrar() } }
 }
 
 async function navegador(url) {
@@ -33,9 +73,34 @@ async function navegador(url) {
   const errores = []
   p.on('pageerror', (e) => errores.push(e.message))
   await p.goto(url, { waitUntil: 'networkidle0' })
-  await p.evaluate(() => { localStorage.clear(); localStorage.setItem('ap.perfil', JSON.stringify({ nombre: 'Vendedor de Prueba', telefono: '0987654321', estiloTelefono: 'puntos', horario: '' })) })
+  await p.evaluate((servidor) => {
+    localStorage.clear()
+    localStorage.setItem('ap.perfil', JSON.stringify({ nombre: 'Vendedor de Prueba', telefono: '0987654321', estiloTelefono: 'puntos', horario: '' }))
+    if (servidor) localStorage.setItem('ap.servidor', JSON.stringify(servidor)) // como un teléfono del equipo con la clave del negocio
+  }, SERVIDOR_PRUEBA)
   await p.reload({ waitUntil: 'networkidle0' })
   return { b, p, errores }
+}
+
+// Semilla de las fotos generadas: cada llamada da fotos nuevas (distintas de las anteriores)
+let semillaFotos = 1
+/**
+ * n fotos JPEG distintas entre sí (1200×900, formas y colores al azar con semilla, como en migracion.cjs) en una carpeta
+ * temporal. El servidor no guarda dos veces la misma foto (v0.22), así que subir muchas exige fotos de verdad distintas.
+ */
+async function fotosDistintas(p, n) {
+  const carpeta = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-fotos-'))
+  const desde = semillaFotos
+  semillaFotos += n
+  const datos = await p.evaluate((n, desde) => Array.from({ length: n }, (_, i) => {
+    let s = (desde + i) * 9973
+    const azar = () => { s = (s * 16807) % 2147483647; return s / 2147483647 }
+    const g = document.createElement('canvas'); g.width = 1200; g.height = 900
+    const cg = g.getContext('2d')
+    for (let k = 0; k < 140; k++) { cg.fillStyle = `hsl(${Math.floor(azar() * 360)},${30 + Math.floor(azar() * 60)}%,${15 + Math.floor(azar() * 70)}%)`; cg.fillRect(azar() * 1200, azar() * 900, 40 + azar() * 500, 40 + azar() * 400) }
+    return g.toDataURL('image/jpeg', 0.85).split(',')[1]
+  }), n, desde)
+  return datos.map((b64, i) => { const f = path.join(carpeta, `foto-${desde + i}.jpg`); fs.writeFileSync(f, Buffer.from(b64, 'base64')); return f })
 }
 
 const clic = (p, selector, texto) => p.evaluate((s, t) => [...document.querySelectorAll(s)].find((x) => x.textContent.trim().startsWith(t)).click(), selector, texto)
@@ -69,4 +134,4 @@ const medirContraste = () => {
   return malos
 }
 
-module.exports = { abrirApp, navegador, clic, guardar, medirContraste, SALIDA, CHROME }
+module.exports = { abrirApp, servidorLocal, navegador, clic, guardar, medirContraste, fotosDistintas, placa, conPlacasReales, SALIDA, CHROME }

@@ -11,8 +11,12 @@ lo que cambió. Por eso caben muchos (3 al día) sin llenar el teléfono, y cual
 Reglas: un manifiesto se escribe solo cuando todos sus objetos ya están guardados (si se corta la luz, no queda un punto
 roto); nunca se borra un objeto que use algún punto; antes de restaurar se crea un punto de lo actual.
 
-Uso: python respaldos.py crear [--motivo M] [--podar] | lista | verificar ID | contenido ID | extraer ID CARPETA |
-     restaurar-vehiculo ID PLACA | podar | metricas        (--json: salida para programas)
+La clave del negocio es un secreto vigente, no un dato a restaurar: «extraer --sin-clave» la deja fuera y la restauración
+completa conserva la actual (los teléfonos siguen conectados). «ensayo» prueba de verdad que un punto se restaura, sin
+tocar producción: lo arma en una carpeta temporal, enciende ahí un servidor aparte y comprueba vehículos y fotos.
+
+Uso: python respaldos.py crear [--motivo M] [--podar] | lista | verificar ID | contenido ID | extraer ID CARPETA [--sin-clave] |
+     restaurar-vehiculo ID PLACA | ensayo [ID] | podar | metricas        (--json: salida para programas)
 Variables: AP_DATOS, AP_BASE, AP_RESPALDOS, AP_PUERTO, AP_RET_DIAS (7), AP_RET_SEMANAS (4), AP_RET_MESES (6)
 """
 from __future__ import annotations
@@ -23,7 +27,9 @@ import json
 import os
 import re
 import shutil
+import socket
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -347,16 +353,21 @@ def resumen_vehiculo(u: dict) -> str:  # igual que en servidor.py (sin importar 
 
 
 # ───────────────────────── restaurar ─────────────────────────
-def extraer(r: Rutas, ident: str, carpeta: Path) -> dict:
+def extraer(r: Rutas, ident: str, carpeta: Path, con_clave: bool = True) -> dict:
     """Arma en CARPETA los datos completos del punto (verificando cada archivo). La restauración completa la hace después
-    «autopublicador restaurar», que apaga el servidor, aparta los datos actuales y pone estos."""
+    «autopublicador restaurar», que apaga el servidor, aparta los datos actuales y pone estos. Sin la clave (con_clave=False)
+    la restauración conserva la clave del negocio vigente: un punto viejo no revierte una clave cambiada."""
     m = leer_punto(r, ident)
     carpeta = Path(carpeta)
     if carpeta.exists() and any(carpeta.iterdir()):
         raise ErrorRespaldo("La carpeta de destino debe estar vacía.")
+    n = 0
     for a in m["archivos"]:
+        if not con_clave and a["ruta"] == "clave.txt":
+            continue
         copiar_verificando(r, a, carpeta / a["ruta"])
-    return {"id": ident, "archivos": len(m["archivos"]), "carpeta": str(carpeta)}
+        n += 1
+    return {"id": ident, "archivos": n, "carpeta": str(carpeta), "conClave": con_clave and any(a["ruta"] == "clave.txt" for a in m["archivos"])}
 
 
 def _pedir(url: str, metodo: str, ruta: str, cuerpo: bytes | None, cab: dict) -> tuple[int, dict]:
@@ -445,44 +456,172 @@ def a_conservar(puntos: list[dict], ahora: datetime, dias: int = 7, semanas: int
     return quedan
 
 
+def _retencion() -> tuple[int, int, int]:
+    return int(os.environ.get("AP_RET_DIAS", 7)), int(os.environ.get("AP_RET_SEMANAS", 4)), int(os.environ.get("AP_RET_MESES", 6))
+
+
+def _plan_poda(r: Rutas, lista: list[dict], ahora: datetime) -> tuple[set[str], list[str], list[Path]]:
+    """Qué puntos quedan, cuáles vencieron y qué objetos ya no usaría nadie si se borran (sin tocar nada)."""
+    quedan = a_conservar(lista, ahora, *_retencion())
+    vencidos = [m["id"] for m in lista if m["id"] not in quedan]
+    usados = {r.objeto(a["sha256"], bool(a.get("gz"))) for m in lista if m["id"] in quedan for a in m["archivos"]}
+    sobran = [f for f in r.objetos.glob("*/*") if f not in usados and not f.name.endswith(".parcial")] if r.objetos.is_dir() else []
+    return quedan, vencidos, sobran
+
+
 def podar(r: Rutas, ahora: datetime | None = None) -> dict:
-    """Aplica la retención y libera los objetos que ya no usa ningún punto."""
+    """Aplica la retención y libera los objetos que ya no usa ningún punto. Antes comprueba que el punto más reciente se
+    pueda restaurar (todos sus archivos íntegros): si no, no borra ningún punto viejo (podrían ser la única copia buena)."""
     if not r.puntos.is_dir():
         return {"puntosBorrados": [], "objetosBorrados": 0, "bytesLiberados": 0}
     ahora = ahora or datetime.now()
     with Cerrojo(r.cerrojo):
         lista = manifiestos(r)
-        quedan = a_conservar(lista, ahora, int(os.environ.get("AP_RET_DIAS", 7)), int(os.environ.get("AP_RET_SEMANAS", 4)),
-                             int(os.environ.get("AP_RET_MESES", 6)))
-        borrados = [m["id"] for m in lista if m["id"] not in quedan]
+        quedan, borrados, sobran = _plan_poda(r, lista, ahora)
+        if borrados and not verificar(r, lista[0]["id"])["ok"]:
+            return {"puntosBorrados": [], "objetosBorrados": 0, "bytesLiberados": 0, "conservados": len(lista),
+                    "aviso": f"El punto más reciente ({lista[0]['id']}) no está íntegro: no se borró ningún punto viejo."}
         for ident in borrados:
             (r.puntos / f"{ident}.json").unlink(missing_ok=True)
-        usados = {r.objeto(a["sha256"], bool(a.get("gz"))) for m in lista if m["id"] in quedan for a in m["archivos"]}
         # Un manifiesto ilegible protege TODOS sus objetos posibles: si hay alguno, no se libera nada (mejor ocupar de más)
         ilegibles = len(list(r.puntos.glob("*.json"))) - len(quedan)
         n = liberados = 0
         if ilegibles <= 0:
-            for f in r.objetos.glob("*/*"):
-                viejo_parcial = f.name.endswith(".parcial") and time.time() - f.stat().st_mtime > 3600
-                if (f not in usados and not f.name.endswith(".parcial")) or viejo_parcial:
-                    liberados += f.stat().st_size
-                    f.unlink(missing_ok=True)
-                    n += 1
+            viejos_parciales = [f for f in r.objetos.glob("*/*.parcial") if time.time() - f.stat().st_mtime > 3600]
+            for f in sobran + viejos_parciales:
+                liberados += f.stat().st_size
+                f.unlink(missing_ok=True)
+                n += 1
     return {"puntosBorrados": borrados, "objetosBorrados": n, "bytesLiberados": liberados, "conservados": len(quedan)}
 
 
-def metricas(r: Rutas) -> dict:
+# ───────────────────────── ensayo de restauración ─────────────────────────
+ENSAYO = "ultimo-ensayo.json"
+
+
+def _puerto_libre() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _bajar(url: str, cab: dict) -> bytes:
+    abrir = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with abrir.open(urllib.request.Request(url, headers=cab), timeout=60) as resp:
+        return resp.read()
+
+
+def ensayo(r: Rutas, ident: str | None = None) -> dict:
+    """Prueba REAL de restauración, sin tocar producción: arma el punto en una carpeta temporal, enciende ahí un servidor
+    aparte (solo en 127.0.0.1, otro puerto, sin la puerta) y comprueba que responde con los mismos vehículos y que cada
+    foto abre con su sha256 (así también se prueba la migración del esquema de una base vieja). Después lo apaga y borra
+    la carpeta. El resultado queda en <respaldos>/incremental/ultimo-ensayo.json para el panel y «revisar»."""
+    m = leer_punto(r, ident) if ident else ultimo(r)
+    if not m:
+        raise ErrorRespaldo("Aún no hay puntos de restauración para ensayar.")
+    inicio = time.monotonic()
+    res: dict = {"id": m["id"], "fecha": datetime.now().isoformat(timespec="seconds"), "ok": False, "problemas": [],
+                 "unidades": 0, "fotos": 0, "fotosVerificadas": 0}
+    r.preparar()
+    carpeta = Path(tempfile.mkdtemp(prefix="ensayo-", dir=r.raiz))  # misma carpeta privada de los respaldos
+    proceso = None
+    try:
+        extraer(r, m["id"], carpeta / "datos")
+        clave = (carpeta / "datos" / "clave.txt").read_text(encoding="utf-8").strip() if (carpeta / "datos" / "clave.txt").is_file() else ""
+        if not clave:  # puntos sin clave: el servidor del ensayo crea la suya
+            clave = None
+        puerto = _puerto_libre()
+        entorno = {k: v for k, v in os.environ.items() if not k.startswith(("AP_PUERTA", "AP_SOLO_TAILSCALE"))}
+        entorno.update({"AP_PUERTO": str(puerto), "AP_DATOS": str(carpeta / "datos"), "AP_HOST": "127.0.0.1", "AP_APP": str(carpeta / "sin-app")})
+        proceso = subprocess.Popen([sys.executable, str(RAIZ / "servidor.py")], cwd=str(RAIZ), env=entorno,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        base = f"http://127.0.0.1:{puerto}"
+        for _ in range(120):
+            try:
+                if _pedir(base, "GET", "/salud", None, {})[0] == 200:
+                    break
+            except ErrorRespaldo:
+                pass
+            if proceso.poll() is not None:
+                raise ErrorRespaldo("El servidor del ensayo no arrancó con esos datos.")
+            time.sleep(0.25)
+        else:
+            raise ErrorRespaldo("El servidor del ensayo no respondió a tiempo.")
+        clave = clave or (carpeta / "datos" / "clave.txt").read_text(encoding="utf-8").strip()
+        cab = {"X-Clave": clave, "X-Dispositivo": "ensayo-de-restauracion"}
+        estado, cat = _pedir(base, "GET", "/catalogo", None, cab)
+        if estado != 200:
+            raise ErrorRespaldo("El servidor del ensayo no entregó el catálogo.")
+        unidades = cat.get("unidades", [])
+        fotos = {p: lista for p, lista in (cat.get("fotos") or {}).items()}
+        res["unidades"], res["fotos"] = len(unidades), sum(len(x) for x in fotos.values())
+        if res["unidades"] != m["resumen"]["unidades"]:
+            res["problemas"].append(f"Vehículos: el punto tiene {m['resumen']['unidades']} y el servidor restaurado muestra {res['unidades']}.")
+        sha_de = {a["ruta"]: a["sha256"] for a in m["archivos"]}
+        for placa, lista in fotos.items():
+            for f in lista:
+                ruta = f"fotos/{placa}/{f['id']}.jpg"
+                try:
+                    datos = _bajar(f"{base}/fotos/{placa}/{f['id']}.jpg", cab)
+                except (urllib.error.URLError, OSError):
+                    res["problemas"].append(f"No abre la foto {placa}/{f['id']}.")
+                    continue
+                if sha_de.get(ruta) and hashlib.sha256(datos).hexdigest() != sha_de[ruta]:
+                    res["problemas"].append(f"La foto {placa}/{f['id']} no coincide con el respaldo.")
+                else:
+                    res["fotosVerificadas"] += 1
+        res["ok"] = not res["problemas"]
+    except ErrorRespaldo as e:
+        res["problemas"].append(str(e))
+    finally:
+        if proceso and proceso.poll() is None:
+            proceso.terminate()
+            try:
+                proceso.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proceso.kill()
+        for _ in range(10):  # Windows suelta la base unos instantes después de cerrar el servidor
+            shutil.rmtree(carpeta, ignore_errors=True)
+            if not carpeta.exists():
+                break
+            time.sleep(0.3)
+        res["segundos"] = round(time.monotonic() - inicio, 1)
+        escribir_atomico(r.raiz / ENSAYO, json.dumps(res, ensure_ascii=False).encode("utf-8"))
+    return res
+
+
+def ultimo_ensayo(r: Rutas) -> dict | None:
+    e = leer_json(r.raiz / ENSAYO, None)
+    return e if isinstance(e, dict) else None
+
+
+def metricas(r: Rutas, ahora: datetime | None = None) -> dict:
+    """Tamaños REALES (nada estimado a ojo): base de datos, fotos originales, puntos, disco, crecimiento medido con los
+    puntos de los últimos 30 días y lo que liberaría la retención con los puntos ya vencidos."""
+    ahora = ahora or datetime.now()
     lista = manifiestos(r)
     ocupado = sum(f.stat().st_size for f in r.objetos.glob("*/*")) if r.objetos.is_dir() else 0
     ocupado += sum(f.stat().st_size for f in r.puntos.glob("*.json")) if r.puntos.is_dir() else 0
     try:
-        libre = shutil.disk_usage(r.raiz if r.raiz.exists() else r.base).free
+        disco = shutil.disk_usage(r.raiz if r.raiz.exists() else r.base)
+        libre, total = disco.free, disco.total
     except OSError:
-        libre = None
+        libre = total = None
+    db = r.datos / "autopublicador.db"
+    fotos = [f for f in (r.datos / "fotos").glob("*/*.jpg")] if (r.datos / "fotos").is_dir() else []
+    _, vencidos, sobran = _plan_poda(r, lista, ahora) if lista else (set(), [], [])
+    recientes = [m for m in lista if datetime.fromisoformat(m["fecha"]) >= ahora - timedelta(days=30)]
+    dias = max(1.0, (ahora - min(datetime.fromisoformat(m["fecha"]) for m in recientes)).total_seconds() / 86400) if recientes else None
+    nuevo = sum(m["resumen"].get("nuevos", 0) for m in recientes)  # bytes que de verdad ocupó cada punto (sin lo repetido)
+    dias_ret, semanas, meses = _retencion()
     return {"puntos": len(lista), "ultimo": resumen(lista[0]) if lista else None, "ocupado": ocupado,
-            "sinDeduplicar": sum(m["resumen"]["bytes"] for m in lista), "libre": libre,
-            "retencion": {"dias": int(os.environ.get("AP_RET_DIAS", 7)), "semanas": int(os.environ.get("AP_RET_SEMANAS", 4)),
-                          "meses": int(os.environ.get("AP_RET_MESES", 6))}}
+            "sinDeduplicar": sum(m["resumen"]["bytes"] for m in lista), "libre": libre, "total": total,
+            "baseDatos": db.stat().st_size if db.is_file() else 0,
+            "fotosOriginales": {"cantidad": len(fotos), "bytes": sum(f.stat().st_size for f in fotos)},
+            "crecimientoDiario": round(nuevo / dias) if dias else None,
+            "vencidos": len(vencidos), "liberable": sum(f.stat().st_size for f in sobran) if vencidos else 0,
+            "ultimoEnsayo": ultimo_ensayo(r),
+            "retencion": {"dias": dias_ret, "semanas": semanas, "meses": meses}}
 
 
 # ───────────────────────── consola ─────────────────────────
@@ -508,8 +647,18 @@ def texto(orden: str, x) -> str:
         return "\n".join(linea(p) for p in x) or "Aún no hay puntos de restauración («autopublicador punto» crea uno)."
     if orden == "metricas":
         ret = x["retencion"]
+        e = x.get("ultimoEnsayo")
+        ensayo_txt = ("aún no hay ensayo de restauración" if not e else
+                      f"último ensayo de restauración {e['fecha'][:16].replace('T', ' ')}: {'correcto' if e['ok'] else 'CON PROBLEMAS'}")
         return (f"{x['puntos']} puntos de restauración · ocupan {tam(x['ocupado'])} (sin deduplicar serían {tam(x['sinDeduplicar'])}) · "
-                f"libre en el teléfono: {tam(x['libre'])} · se conservan {ret['dias']} días completos, {ret['semanas']} semanas y {ret['meses']} meses.")
+                f"libre en el teléfono: {tam(x['libre'])} · se conservan {ret['dias']} días completos, {ret['semanas']} semanas y {ret['meses']} meses.\n"
+                f"  Base de datos {tam(x['baseDatos'])} · {x['fotosOriginales']['cantidad']} fotos originales {tam(x['fotosOriginales']['bytes'])} · "
+                f"crecimiento ≈ {tam(x['crecimientoDiario'])} por día · {ensayo_txt}.")
+    if orden == "ensayo":
+        if x["ok"]:
+            return (f"✔ Ensayo de restauración del punto {x['id']}: {x['unidades']} vehículos y {x['fotosVerificadas']} de {x['fotos']} fotos "
+                    f"verificadas en un servidor aparte ({x['segundos']} s). Producción no se tocó.")
+        return f"✖ El ensayo del punto {x['id']} encontró problemas:\n" + "\n".join(f"   - {p}" for p in x["problemas"])
     if orden == "verificar":
         if x["ok"]:
             return f"✔ Punto {x['id']} verificado: sus {x['archivos']} archivos están íntegros."
@@ -517,7 +666,7 @@ def texto(orden: str, x) -> str:
     if orden == "contenido":
         return "\n".join(f"{v['placa']:<9} {v['vehiculo']:<32} {v['fotos']} fotos" for v in x) or "Ese punto no tiene vehículos."
     if orden == "extraer":
-        return f"✔ {x['archivos']} archivos del punto {x['id']} listos y verificados."
+        return f"✔ {x['archivos']} archivos del punto {x['id']} listos y verificados{'' if x.get('conClave') else ' (sin la clave del negocio: se conserva la actual)'}."
     if orden == "restaurar-vehiculo":
         f = x["fotos"]
         return (f"✔ {x['placa']} restaurado desde el punto {x['punto']}: datos y {f['restauradas']} fotos ({f['yaEstaban']} ya estaban"
@@ -551,8 +700,11 @@ def main(argv: list[str]) -> int:
             salida = verificar(r, argv[1])
         elif orden == "contenido" and len(argv) == 2:
             salida = contenido(r, argv[1])
-        elif orden == "extraer" and len(argv) == 3:
-            salida = extraer(r, argv[1], Path(argv[2]))
+        elif orden == "extraer" and len([a for a in argv if not a.startswith("--")]) == 3:
+            pos = [a for a in argv if not a.startswith("--")]
+            salida = extraer(r, pos[1], Path(pos[2]), con_clave="--sin-clave" not in argv)
+        elif orden == "ensayo" and len(argv) <= 2:
+            salida = ensayo(r, argv[1] if len(argv) == 2 else None)
         elif orden == "restaurar-vehiculo" and len(argv) == 3:
             salida = restaurar_vehiculo(r, argv[1], argv[2])
         elif orden == "podar":
@@ -569,7 +721,7 @@ def main(argv: list[str]) -> int:
         print(f"✖ No se pudo leer o escribir en la carpeta de respaldos ({e.strerror or 'error de disco'}).", file=sys.stderr)
         return 1
     print(json.dumps(salida, ensure_ascii=False, indent=1) if como_json else texto(orden, salida))
-    if orden == "verificar" and not salida["ok"]:
+    if orden in ("verificar", "ensayo") and not salida["ok"]:
         return 1
     return 0
 

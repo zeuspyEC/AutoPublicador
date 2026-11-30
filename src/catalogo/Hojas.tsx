@@ -1,6 +1,6 @@
 // Hojas A4 del catálogo (portada, índice y una ficha por vehículo). Lo que se ve aquí es EXACTAMENTE lo que sale en el
 // PDF: pdf.ts dibuja estas mismas hojas. Medidas fijas de 794 × 1123 px (A4 a 96 ppp).
-import type { ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { dinero, nivelDeVerificacion } from '../placas/informe'
 import { SRI_PAGINA } from '../servicios/placa'
 import { cuentasDe, fichaDe, FILAS_PORTADA, fuentesDe, listaFuentes, precio, razonesDe, type Unidad } from './inventario'
@@ -119,7 +119,25 @@ function Cabecera({ contacto, titulo, subtitulo, placa }: { contacto: Contacto; 
 export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }: { u: Unidad; foto?: string; numero: number; n: number; total: number; comun: Comun; masFotos?: number }) {
   const f = fichaDe(u)
   const c = cuentasDe(u)
-  const razones = razonesDe(u, c).slice(0, 6)
+  // La ficha debe caber entera sobre el pie de la hoja (lo que se ve es lo que sale en el PDF). Con datos de la AMT los
+  // motivos crecen: si algo se sale, se quitan primero los motivos del final (los menos importantes), luego la franja de
+  // ventajas y, como mínimo, quedan 2 motivos. Se mide en la página real, también cuando terminan de cargar las letras.
+  const [recorte, setRecorte] = useState(0)
+  const [, setLetras] = useState(0)
+  const cuerpo = useRef<HTMLDivElement>(null)
+  const todas = razonesDe(u, c)
+  const razones = todas.slice(0, [6, 4, 4, 2][recorte])
+  const ventajas = recorte >= 2 ? [] : comun.ventajas.slice(0, 4)
+  const firma = JSON.stringify([todas, comun.ventajas, u.placa, foto ?? ''])
+  useEffect(() => { setRecorte(0) }, [firma])
+  useEffect(() => { void document.fonts?.ready.then(() => setLetras((x) => x + 1)) }, [])
+  useLayoutEffect(() => {
+    const el = cuerpo.current
+    const pie = el?.parentElement?.querySelector(':scope > .h-pie')
+    if (!el || !pie || recorte >= 3) return
+    const fondo = Math.max(...[...el.children].map((x) => x.getBoundingClientRect().bottom))
+    if (fondo > pie.getBoundingClientRect().top + 1) setRecorte((x) => Math.min(3, x + 1))
+  })
   // Hasta 12 datos (3 filas): la lista ya viene ordenada por importancia, así la ficha nunca se pasa de la hoja
   const datos = f.datos.filter(([k]) => k !== 'Marca' && k !== 'Placa').slice(0, 12)
   const chip = (k: string) => datos.find(([x]) => x === k)?.[1].replace(/\s*\(.*\)$/, '')
@@ -129,7 +147,7 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
   return (
     <Hoja clase="h-ficha" n={n} total={total} contacto={comun.contacto} fecha={comun.fecha}>
       <Cabecera contacto={comun.contacto} titulo="Ficha del vehículo" subtitulo={`Vehículo ${String(numero).padStart(2, '0')} del catálogo`} placa={u.placa} />
-      <div className="h-cuerpo">
+      <div className="h-cuerpo" ref={cuerpo}>
         <div className="h-heroe">
           <div className={`h-foto${foto ? '' : ' sin-foto'}`}>
             {foto ? <img src={foto} crossOrigin="anonymous" alt={`${f.marca} ${f.modelo}`} /> : (
@@ -202,7 +220,7 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
           </section>
         )}
 
-        {comun.ventajas.length > 0 && <ul className="h-ventajas fila">{comun.ventajas.slice(0, 4).map((v) => <li key={v}>{Icono.check}{v}</li>)}</ul>}
+        {ventajas.length > 0 && <ul className="h-ventajas fila">{ventajas.map((v) => <li key={v}>{Icono.check}{v}</li>)}</ul>}
       </div>
     </Hoja>
   )

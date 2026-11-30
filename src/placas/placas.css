@@ -1,12 +1,22 @@
 /* Consulta de placas: usa los mismos colores y temas que AutoPublicador (variables de index.css). */
 /* minmax(0, 1fr): sin él, la columna crece hasta el ancho de la tabla más ancha y la página se sale del celular */
 .consulta-placas { max-width: 880px; margin: 0 auto; padding: 1rem 16px 2rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; color: var(--texto); }
-.cabecera-placas { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; }
-.cabecera-placas > div { min-width: 0; }
-.cabecera-placas h1 { color: var(--primario); }
-.cabecera-placas .ayuda { margin: 0; }
+/* Cabecera de marca, la de las fichas del PDF: marino, logo sobre el panel amarillo inclinado y línea amarilla */
+.cabecera-placas {
+  display: flex; align-items: stretch; background: var(--cabecera); color: #fff; border-radius: var(--radio); border-bottom: 4px solid var(--amarillo);
+  overflow: hidden; box-shadow: var(--sombra);
+}
+.cabecera-placas > div { flex: 1; min-width: 0; display: grid; align-content: center; padding: .65rem .5rem .65rem .2rem; }
+.cabecera-placas h1 { color: #fff; margin: 0; font-size: 1.6rem; line-height: 1; }
+.cabecera-placas .ayuda { margin: .3rem 0 0; color: rgb(255 255 255 / 82%); font-size: .85rem; }
+.cabecera-placas .boton.tema { align-self: center; margin-right: .6rem; background: rgb(255 255 255 / 10%); border-color: rgb(255 255 255 / 30%); color: #fff; }
+.cabecera-placas :focus-visible { outline-color: var(--amarillo); }
 .boton.tema { white-space: nowrap; }
-@media (max-width: 420px) { .boton.tema span { display: none; } }
+@media (max-width: 420px) {
+  .boton.tema span { display: none; }
+  .cabecera-placas h1 { font-size: 1.35rem; }
+  .cabecera-placas .ayuda { font-size: .8rem; }
+}
 
 .buscador-placa label { font-weight: 600; }
 .buscador-placa .fila { margin-top: .4rem; }

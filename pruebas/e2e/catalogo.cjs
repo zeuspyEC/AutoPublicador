@@ -4,9 +4,10 @@
 //   node pruebas/e2e/catalogo.cjs [--url https://zeuspyec.github.io/AutoPublicador/]
 const fs = require('fs')
 const path = require('path')
-const { abrirApp, navegador, medirContraste, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, medirContraste, placa, SALIDA } = require('./comun.cjs')
 
-const LISTA = 'MCW0516 -> 3.990\nPJT-512: $2,800\nJQ051K 1.250\nGSD5678 -> 6.500\nesto no es una placa'
+const AUTO = placa('MCW0516') // en vivo: un Chevrolet Corsa 2002 real (referencias/privado/placas.json)
+const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-$2')}: $2,800\n${placa('JQ051K')} 1.250\nGSD5678 -> 6.500\nesto no es una placa`
 
 ;(async () => {
   const app = await abrirApp()
@@ -47,7 +48,7 @@ const LISTA = 'MCW0516 -> 3.990\nPJT-512: $2,800\nJQ051K 1.250\nGSD5678 -> 6.500
     await hasta.click({ clickCount: 3 }); await hasta.press('Backspace')
 
     // 3) Editar un vehículo: km, puntos a favor, deudas incluidas, foto
-    await p.evaluate(() => [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes('MCW0516')).click())
+    await p.evaluate((a) => [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes(a)).click(), AUTO)
     const editor = await p.$('.editor-unidad')
     const campos = await editor.$$('input.entrada') // [0] = precio
     await (await editor.$$('label.campo')).reduce(async (hecho, l) => (await hecho) || ((await l.evaluate((x) => x.textContent.startsWith('Kilometraje'))) && (await (await l.$('input')).type('185000'), true)), Promise.resolve(false))
@@ -63,7 +64,7 @@ const LISTA = 'MCW0516 -> 3.990\nPJT-512: $2,800\nJQ051K 1.250\nGSD5678 -> 6.500
       .then(() => exigir(true, '«Hacer principal» cambia la foto de la ficha'), () => exigir(false, '«Hacer principal» cambia la foto de la ficha'))
     await p.waitForFunction(() => document.querySelector('.h-foto:not(.sin-foto) img') && document.querySelector('.h-galeria'), { timeout: 15000 })
     exigir((await p.$$('.h-galeria .h-fotos figure')).length === 3, 'hoja de fotos con las otras 3 (detrás de su ficha)')
-    exigir((await p.evaluate(() => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes('MCW0516')).textContent)).includes('+3 fotos en la hoja siguiente'), 'la ficha avisa que hay más fotos')
+    exigir((await p.evaluate((a) => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes(a)).textContent, AUTO)).includes('+3 fotos en la hoja siguiente'), 'la ficha avisa que hay más fotos')
     exigir((await hojas()) === 6, 'vista previa: portada + 4 fichas + 1 hoja de fotos')
     // Otra pestaña del mismo teléfono ve los cambios al instante (sin recargar)
     const p2 = await b.newPage()
@@ -77,12 +78,12 @@ const LISTA = 'MCW0516 -> 3.990\nPJT-512: $2,800\nJQ051K 1.250\nGSD5678 -> 6.500
     await p2.close()
     await campos[0].click({ clickCount: 3 }); await campos[0].type('3990')
     await new Promise((r) => setTimeout(r, 700))
-    const ficha = await p.evaluate(() => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes('MCW0516')).textContent)
+    const ficha = await p.evaluate((a) => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes(a)).textContent, AUTO)
     exigir(ficha.includes('185.000 km'), 'la ficha muestra el kilometraje escrito')
     exigir(ficha.includes('Llantas nuevas') && ficha.includes('Recién afinado'), 'los puntos a favor salen en «Resumen del precio»')
     exigir(ficha.includes('Incluye los valores pendientes del SRI') && ficha.includes('Incluidos'), 'deudas incluidas en el precio')
     exigir(/Precio de venta\$3\.990,00.*Total con todo al día\$3\.990,00/.test(ficha), 'con deudas incluidas el total es el precio')
-    exigir(ficha.includes('Verificado en el SRI y la ATM'), 'sello de verificación con las fuentes que respondieron')
+    exigir(/Verificado en el SRI(, la ATM y la AMT| y la ATM)/.test(ficha), 'sello de verificación con las fuentes que respondieron (SRI y ATM; también la AMT si la consulta llegó desde Ecuador)')
     await foto('editor')
 
     // 4) Cliente y marca en la portada

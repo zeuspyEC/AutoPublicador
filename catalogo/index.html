@@ -5,7 +5,7 @@
     <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
     <link rel="apple-touch-icon" href="../icono-180.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#1e3a8a" />
+    <meta name="theme-color" content="#0c1a57" />
     <meta name="description" content="Catálogo de vehículos para clientes: placas con precio, datos oficiales del SRI y la ATM, y PDF con la marca del negocio." />
     <title>Catálogo para clientes</title>
     <script>
@@ -15,7 +15,7 @@
         if (t === 'claro' || t === 'oscuro') r.dataset.tema = t
         if (a.letra === 'grande') r.dataset.letra = 'grande'
         var oscuro = t === 'oscuro' || (t !== 'claro' && matchMedia('(prefers-color-scheme: dark)').matches)
-        document.querySelector('meta[name="theme-color"]').setAttribute('content', oscuro ? '#0b1020' : '#1e3a8a')
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0c1a57') // marino de la cabecera en los dos temas
       } catch (e) {}
     </script>
   </head>

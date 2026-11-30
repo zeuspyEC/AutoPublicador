@@ -1,7 +1,8 @@
 // Sugerencias de placa: se consultan placas reales (y una inexistente) y luego se digita carácter a carácter.
 //   node pruebas/e2e/sugerencias.cjs [--url ...]
 const path = require('path')
-const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, placa, SALIDA } = require('./comun.cjs')
+const PCH = placa('PCH7215') // en vivo: la real de referencias/privado/placas.json (comparte «PCH» con PCH0001, que no existe)
 ;(async () => {
   const app = await abrirApp()
   const { b, p, errores } = await navegador(app.url)
@@ -11,14 +12,14 @@ const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
   const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
   try {
     await clic(p, 'nav button', 'Historial')
-    await p.type('textarea[aria-label=Placas]', 'PCH7215 PVR052 PCH0001')
+    await p.type('textarea[aria-label=Placas]', `${PCH} ${placa('PVR052')} PCH0001`)
     await clic(p, 'button', 'Consultar y guardar')
     await p.waitForFunction(() => document.querySelectorAll('.lote li').length === 3, { timeout: 240000 })
     console.log(await p.evaluate(() => document.querySelector('.lote').innerText))
     await clic(p, 'nav button', 'Crear')
     const campo = '.campo.placa input'
     let previo = 99
-    for (const ch of 'PCH72') {
+    for (const ch of PCH.slice(0, 5)) {
       await p.type(campo, ch); await espera(150)
       const o = await op(); console.log(await p.$eval(campo, (x) => x.value), o)
       exigir(o.length > 0 && o.length <= previo, 'se delimita'); previo = o.length

@@ -2,9 +2,9 @@
 // el historial. Informe de campos completados (con su fuente) en salida/lote.md y los datos en salida/lote.json.
 //   node pruebas/e2e/lote.cjs [--url https://zeuspyec.github.io/AutoPublicador/] [--placas "PBA1234 PCH7215"]
 const path = require('path')
-const { abrirApp, navegador, clic, guardar, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, guardar, placa, SALIDA } = require('./comun.cjs')
 
-const PLACAS_PRUEBA = 'PVR052 MCW0516 HAW0518 PUF0729 MBE4172 PCH7215 PJR418 YAK0315 PJT512 JQ051K TBV0284 PCQ5678 GSB1234 HBA1234 IA123B'
+const PLACAS_PRUEBA = 'PVR052 MCW0516 HAW0518 PUF0729 MBE4172 PCH7215 PJR418 YAK0315 PJT512 JQ051K TBV0284 PCQ5678 GSB1234 HBA1234 IA123B'.split(' ').map(placa).join(' ')
 const i = process.argv.indexOf('--placas')
 const PLACAS = i > 0 ? process.argv[i + 1] : PLACAS_PRUEBA
 const CAMPOS = ['marca', 'modelo', 'version', 'anio', 'motor', 'transmision', 'combustible', 'carroceria', 'traccion', 'puertas', 'procedencia', 'matricula']

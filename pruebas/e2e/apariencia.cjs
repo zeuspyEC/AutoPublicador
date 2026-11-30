@@ -61,7 +61,7 @@ const { abrirApp, navegador, clic, medirContraste, SALIDA } = require('./comun.c
       await ir('Ajustes'); await clic(p, '.segmentado label', tema === 'Claro' ? '☀️' : '🌙'); await espera(300)
       exigir(await p.evaluate(() => document.documentElement.dataset.tema) === tema.toLowerCase(), `tema ${tema} aplicado al instante`)
       const color = await p.$eval('meta[name="theme-color"]', (m) => m.content)
-      exigir(color === (tema === 'Claro' ? '#1e3a8a' : '#0b1020'), `barra del navegador en tono ${tema.toLowerCase()} (${color})`)
+      exigir(color === '#0c1a57', `barra del navegador con el marino de la cabecera en tema ${tema.toLowerCase()} (${color})`)
       for (const v of ['Crear', 'Historial', 'Ajustes', 'Respuestas']) {
         await ir(v); await revisar(`${v} (${tema.toLowerCase()})`); await foto(`${tema.toLowerCase()}-${v.toLowerCase()}`)
       }
@@ -70,14 +70,14 @@ const { abrirApp, navegador, clic, medirContraste, SALIDA } = require('./comun.c
     await p.reload({ waitUntil: 'domcontentloaded' })
     exigir(await p.evaluate(() => document.documentElement.dataset.tema) === 'oscuro', 'el tema elegido se recuerda al recargar (antes de cargar la app)')
     await p.waitForSelector('nav button'); await espera(300)
-    exigir(await p.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(11, 16, 32)', 'fondo oscuro aunque el teléfono esté en claro')
+    exigir(await p.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(6, 11, 36)', 'fondo oscuro aunque el teléfono esté en claro')
     exigir(await p.evaluate(() => [...document.querySelectorAll('nav button')].find((x) => x.classList.contains('activa')).textContent) === 'Respuestas', 'se recuerda la última pestaña abierta')
     // automático sigue al teléfono
     await ir('Ajustes'); await clic(p, '.segmentado label', '📱'); await espera(200)
     await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]); await espera(300)
-    exigir(await p.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(11, 16, 32)' && await p.$eval('meta[name="theme-color"]', (m) => m.content) === '#0b1020', '«Automático» sigue al teléfono en oscuro')
+    exigir(await p.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(6, 11, 36)' && await p.$eval('meta[name="theme-color"]', (m) => m.content) === '#0c1a57', '«Automático» sigue al teléfono en oscuro')
     await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]); await espera(300)
-    exigir(await p.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(244, 246, 251)', '«Automático» vuelve a claro con el teléfono')
+    exigir(await p.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(243, 246, 252)', '«Automático» vuelve a claro con el teléfono')
 
     // letra grande
     await clic(p, '.segmentado label', 'AaGrande'); await espera(200)

@@ -4,7 +4,8 @@
 // También: títulos por tipo (todos con precio y número), equipamiento y etiquetas separados por comas, y el bloque de
 // etiquetas separado del precio y de los pagos.      node pruebas/e2e/sincronia.cjs [--url ...]
 const path = require('path')
-const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, placa, SALIDA } = require('./comun.cjs')
+const AUTO = placa('MCW0516') // en vivo: la real de referencias/privado/placas.json
 
 ;(async () => {
   const app = await abrirApp()
@@ -23,7 +24,7 @@ const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
     await q.goto(app.url.replace(/\/?$/, '/') + 'catalogo/', { waitUntil: 'networkidle0' })
 
     // 1) Catálogo: placa real, corrección del cilindraje y rebaja de precio
-    await q.type('#lista-placas', 'MCW0516 -> 3.990')
+    await q.type('#lista-placas', `${AUTO} -> 3.990`)
     await q.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.startsWith('Agregar 1')).click())
     exigir(await esperar(q, () => /agregado|consultadas/.test(document.body.textContent), null, 120000), 'catálogo: placa agregada con sus datos oficiales')
     await q.evaluate(() => document.querySelector('.item-resumen').click())
@@ -39,7 +40,7 @@ const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
     // 2) AutoPublicador con la misma placa: trae el precio, la rebaja y el cilindraje del catálogo
     await p.bringToFront()
     await p.type('textarea.entrada', 'excelente estado, llantas nuevas')
-    await p.type('.campo.placa input', 'MCW0516')
+    await p.type('.campo.placa input', AUTO)
     await clic(p, 'button', 'Generar publicación')
     exigir(await esperar(p, () => /SRI · placa/.test(document.body.innerText), null, 90000), 'AutoPublicador: consulta de la placa lista')
     await espera(1500)

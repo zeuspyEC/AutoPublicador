@@ -3,7 +3,8 @@
 // contraste medido, sin desbordamiento en celular e impresión. Con --servidor http://127.0.0.1:8787 (wrangler dev desde
 // Ecuador) también prueba la AMT de Quito: kilometraje, revisiones y defectos.   node pruebas/e2e/placas.cjs [--url ...] [--servidor ...]
 const path = require('path')
-const { abrirApp, navegador, medirContraste, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, medirContraste, placa, SALIDA } = require('./comun.cjs')
+const MOTO = placa('JQ051K') // moto con valores pendientes (en vivo: la real de referencias/privado/placas.json)
 
 ;(async () => {
   const app = await abrirApp()
@@ -68,7 +69,13 @@ const { abrirApp, navegador, medirContraste, SALIDA } = require('./comun.cjs')
     // 3a) Agregar al catálogo para clientes con su precio
     await p.type('#precio-catalogo', '4.500')
     await p.click('.al-catalogo button[type=submit]')
-    const enCatalogo = await p.evaluate(() => JSON.parse(localStorage.getItem('ap.catalogo') ?? '[]').find((u) => u.placa === 'GSD5678'))
+    // Queda en el catálogo del negocio (la app está conectada al servidor de prueba) o, sin servidor, en este teléfono
+    let enCatalogo
+    for (let i = 0; i < 20 && !enCatalogo; i++, await new Promise((r) => setTimeout(r, 300))) {
+      enCatalogo = app.servidor
+        ? (await (await fetch(`${app.servidor.base}/catalogo`, { headers: { 'X-Clave': app.servidor.clave } })).json()).unidades.find((u) => u.placa === 'GSD5678')
+        : await p.evaluate(() => JSON.parse(localStorage.getItem('ap.catalogo') ?? '[]').find((u) => u.placa === 'GSD5678'))
+    }
     exigir(enCatalogo?.precio === 4500 && enCatalogo?.consulta?.sri?.encontrada && !enCatalogo.consulta.sri.pagos, 'agrega la placa al catálogo con su precio y sus datos (sin los pagos)')
     exigir((await p.$eval('.al-catalogo a', (a) => a.getAttribute('href'))) === '../catalogo/?placa=GSD5678', 'enlace a su ficha PDF en el catálogo')
 
@@ -110,7 +117,7 @@ const { abrirApp, navegador, medirContraste, SALIDA } = require('./comun.cjs')
     await tema('oscuro')
     await p.waitForSelector('.resultado-placa', { timeout: 90000 })
     exigir(await p.evaluate(() => document.documentElement.dataset.tema === 'oscuro'), 'tema oscuro aplicado y recordado')
-    exigir((await p.$eval('meta[name="theme-color"]', (m) => m.content)) === '#0b1020', 'barra del navegador oscura')
+    exigir((await p.$eval('meta[name="theme-color"]', (m) => m.content)) === '#0c1a57', 'barra del navegador con el marino de la cabecera')
     await contraste('resultado (oscuro)')
     await foto('resultado-oscuro')
     await p.click('.boton.tema')
@@ -119,8 +126,8 @@ const { abrirApp, navegador, medirContraste, SALIDA } = require('./comun.cjs')
     // 6) Moto con valores pendientes
     await tema('claro')
     await p.waitForSelector('.resultado-placa', { timeout: 90000 })
-    await consultar('JQ051K')
-    exigir((await texto('#t-valores ~ .cifras, #t-valores ~ .estado-ok')).length > 0, 'JQ051K: sección de valores pendientes')
+    await consultar(MOTO)
+    exigir((await texto('#t-valores ~ .cifras, #t-valores ~ .estado-ok')).length > 0, `${MOTO}: sección de valores pendientes`)
     exigir(await sinDesborde(), 'moto sin desbordamiento')
     await contraste('moto (claro)')
     await foto('moto-claro')
@@ -128,10 +135,10 @@ const { abrirApp, navegador, medirContraste, SALIDA } = require('./comun.cjs')
     // 7) Recientes después de recargar
     await p.goto(pagina, { waitUntil: 'networkidle0' })
     const recientes = await p.$$eval('.recientes .chip', (x) => x.map((e) => e.textContent))
-    exigir(recientes[0] === 'JQ051K' && recientes.includes('GSD5678'), `recientes guardados (${recientes.join(', ')})`)
+    exigir(recientes[0] === MOTO && recientes.includes('GSD5678'), `recientes guardados (${recientes.join(', ')})`)
     await p.evaluate(() => document.querySelector('.recientes .chip').click())
     await p.waitForSelector('.resultado-placa', { timeout: 90000 })
-    exigir((await texto('.titulo-placa .chapa')) === 'JQ051K', 'tocar un reciente lo vuelve a consultar')
+    exigir((await texto('.titulo-placa .chapa')) === MOTO, 'tocar un reciente lo vuelve a consultar')
 
     // 8) Impresión: sin buscador ni botones
     await p.emulateMediaType('print')

@@ -266,6 +266,7 @@ ACCIONES: dict[str, tuple[list[str], int, str]] = {
     "limpiar": (["limpiar"], 60, "Cerrar procesos duplicados o huérfanos"),
     "verificar-base": (["verificar"], 300, "Revisar la integridad de la base de datos"),
     "rotar-registros": (["rotar"], 60, "Archivar los registros"),
+    "ensayo-restauracion": (["ensayo"], 900, "Ensayo de restauración del último punto (en un servidor aparte: no toca nada)"),
     "panel-reiniciar": ([], 5, "Reiniciar este panel"),
 }
 

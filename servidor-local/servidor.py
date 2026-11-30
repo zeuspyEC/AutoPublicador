@@ -30,7 +30,7 @@ import sqlite3
 import time
 import uuid
 from urllib.parse import quote
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -359,6 +359,15 @@ def vacio(v: Any) -> bool:
     return v is None or v == "" or v == [] or v == {}
 
 
+# Lo que el servidor pone solo: no cuenta para saber si un vehículo cambió de verdad
+IGNORAR_AL_COMPARAR = ("actualizado", "edicion")
+
+
+def mismo_contenido(a: dict, b: dict) -> bool:
+    quitar = lambda d: {k: v for k, v in d.items() if k not in IGNORAR_AL_COMPARAR}  # noqa: E731
+    return quitar(a) == quitar(b)
+
+
 def completar_unidad(actual: dict | None, nueva: dict) -> tuple[dict, list[str], list[dict]]:
     """Une lo que llega de un teléfono con lo que ya tiene el servidor SIN perder nada: lo vacío se completa, los puntos
     a favor se suman, la consulta oficial más reciente gana y, si un dato distinto ya existe, se conserva el del servidor y
@@ -418,6 +427,9 @@ class Almacen:
             CREATE TABLE IF NOT EXISTS cambios (id INTEGER PRIMARY KEY AUTOINCREMENT, momento TEXT NOT NULL, placa TEXT, tipo TEXT NOT NULL,
                                                 detalle TEXT, origen TEXT);
             CREATE INDEX IF NOT EXISTS cambios_placa ON cambios (placa, id);
+            -- Operaciones ya hechas (X-Operacion): un reintento de la cola sin conexión recibe la misma respuesta y no repite nada
+            CREATE TABLE IF NOT EXISTS operaciones (id TEXT PRIMARY KEY, momento TEXT NOT NULL, estado INTEGER NOT NULL, cuerpo TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS operaciones_momento ON operaciones (momento);
         """)
         self._migrar_esquema()
         self.db.commit()
@@ -489,8 +501,13 @@ class Almacen:
         f = self.db.execute("SELECT datos FROM unidades WHERE placa=?", (placa,)).fetchone()
         return json.loads(f[0]) if f else None
 
-    def guardar_unidad(self, u: dict, origen: str | None = None):
+    def guardar_unidad(self, u: dict, origen: str | None = None) -> dict:
+        """Guarda y devuelve el vehículo. «edicion» la pone el servidor (sube con cada cambio real): los teléfonos la mandan
+        de vuelta para saber si alguien más lo cambió mientras tanto. Si nada cambió, no se crea otra edición."""
         antes = self.unidad(u["placa"])
+        if antes is not None and mismo_contenido(antes, u):
+            return antes
+        u = {**u, "edicion": int((antes or {}).get("edicion") or 0) + 1}
         self.db.execute("INSERT OR REPLACE INTO unidades VALUES (?, ?, ?)", (u["placa"], json.dumps(u, ensure_ascii=False), ahora_iso()))
         if antes is None:
             self.anotar_cambio(u["placa"], "alta", {"precio": u.get("precio")}, origen)
@@ -498,8 +515,40 @@ class Almacen:
             difs = {k: [antes.get(k), u.get(k)] for k in CAMPOS_HISTORIAL if antes.get(k) != u.get(k)}
             if (antes.get("consulta") or {}).get("consultado") != (u.get("consulta") or {}).get("consultado"):
                 difs["consulta"] = "actualizada"
-            if difs:
-                self.anotar_cambio(u["placa"], "cambio", difs, origen)
+            # Todo cambio real queda en el historial (la sincronización incremental de los teléfonos se guía por él)
+            otros = sorted(k for k in set(antes) | set(u) if k not in IGNORAR_AL_COMPARAR and k not in difs and antes.get(k) != u.get(k))
+            if difs or otros:
+                self.anotar_cambio(u["placa"], "cambio", {**difs, **({"otros": otros} if otros else {})}, origen)
+        self.db.commit()
+        return u
+
+    # Sincronización incremental: el número del último cambio es el «hasta» que guarda cada teléfono
+    def ultimo_cambio(self) -> int:
+        return int(self.db.execute("SELECT COALESCE(MAX(id), 0) FROM cambios").fetchone()[0])
+
+    def cambios_desde(self, desde: int) -> dict:
+        """Lo que cambió desde el cambio «desde»: el estado actual de cada vehículo tocado (o que se quitó) y sus fotos.
+        Si el historial ya no llega tan atrás (se conservan 20 000), se pide cargar todo."""
+        hasta = self.ultimo_cambio()
+        primero = int(self.db.execute("SELECT COALESCE(MIN(id), 0) FROM cambios").fetchone()[0])
+        if desde < 0 or (desde and primero and desde < primero - 1) or desde > hasta:
+            return {"completo": True, "hasta": hasta}
+        placas = [p for (p,) in self.db.execute("SELECT DISTINCT placa FROM cambios WHERE id > ? AND placa IS NOT NULL", (desde,))]
+        unidades, borradas = [], []
+        for p in placas:
+            u = self.unidad(p)
+            (unidades.append(u) if u else borradas.append(p))
+        return {"hasta": hasta, "unidades": unidades, "borradas": borradas, "fotos": {u["placa"]: self.fotos(u["placa"]) for u in unidades}}
+
+    # Operaciones idempotentes (X-Operacion): se recuerdan 30 días
+    def operacion(self, ident: str) -> tuple[int, str] | None:
+        f = self.db.execute("SELECT estado, cuerpo FROM operaciones WHERE id=?", (ident,)).fetchone()
+        return (int(f[0]), f[1]) if f else None
+
+    def guardar_operacion(self, ident: str, estado: int, cuerpo: str):
+        self.db.execute("INSERT OR IGNORE INTO operaciones VALUES (?, ?, ?, ?)", (ident, ahora_iso(), estado, cuerpo))
+        limite = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        self.db.execute("DELETE FROM operaciones WHERE momento < ?", (limite,))
         self.db.commit()
 
     def borrar_unidad(self, placa: str, origen: str | None = None):
@@ -619,9 +668,12 @@ class Almacen:
             pass
         return informe
 
-    def ordenar_fotos(self, placa: str, ids: list[str]):
+    def ordenar_fotos(self, placa: str, ids: list[str], origen: str | None = None):
+        antes = [f["id"] for f in self.fotos(placa)]
         for i, ident in enumerate(ids):
             self.db.execute("UPDATE fotos SET orden=? WHERE id=? AND placa=?", (i, ident, placa))
+        if [f["id"] for f in self.fotos(placa)] != antes:
+            self.anotar_cambio(placa, "fotos-ordenadas", {"principal": ids[0] if ids else None}, origen)
         self.db.commit()
 
 
@@ -728,7 +780,7 @@ async def cors(request: web.Request, handler):
             resp = web.Response(status=e.status, text=e.text, content_type=e.content_type)
     if origen_permitido(origen):
         resp.headers.update({"Access-Control-Allow-Origin": origen, "Access-Control-Allow-Methods": "GET, PUT, POST, DELETE, OPTIONS",
-                             "Access-Control-Allow-Headers": "Content-Type, X-Clave, X-Cliente, X-Dispositivo, X-Sha256, X-Huella, X-Omitir-Parecidas", "Access-Control-Max-Age": "86400", "Vary": "Origin"})
+                             "Access-Control-Allow-Headers": "Content-Type, X-Clave, X-Cliente, X-Dispositivo, X-Sha256, X-Huella, X-Omitir-Parecidas, X-Edicion-Base, X-Operacion", "Access-Control-Max-Age": "86400", "Vary": "Origin"})
         # Una página publicada en internet pidiendo a este equipo (red local): Chrome pide este permiso explícito
         if request.headers.get("Access-Control-Request-Private-Network") == "true":
             resp.headers["Access-Control-Allow-Private-Network"] = "true"
@@ -867,10 +919,40 @@ CAMPOS_UNIDAD = {"placa", "precio", "agregado", "consulta", "amt", "error", "ver
 @con_clave
 async def catalogo(request: web.Request):
     alm = request.app[CLAVE_APP]
-    return json_r({"unidades": alm.unidades(), "fotos": {u["placa"]: alm.fotos(u["placa"]) for u in alm.unidades()}, "revision": alm.revision()})
+    return json_r({"unidades": alm.unidades(), "fotos": {u["placa"]: alm.fotos(u["placa"]) for u in alm.unidades()}, "revision": alm.revision(),
+                   "hasta": alm.ultimo_cambio()})
 
 
 @con_clave
+async def catalogo_cambios(request: web.Request):
+    """Sincronización incremental: solo lo que cambió desde «desde» (el «hasta» que el teléfono recibió la última vez)."""
+    try:
+        desde = int(request.query.get("desde", "-1"))
+    except ValueError:
+        return json_r({"error": "Pedido no válido."}, 400)
+    return json_r(request.app[CLAVE_APP].cambios_desde(desde))
+
+
+def idempotente(handler):
+    """Con «X-Operacion» (un identificador único por cambio, el de la cola del teléfono): si esa operación ya se hizo, se
+    responde lo mismo sin repetirla. Así un reintento tras un corte nunca duplica fotos ni cambios."""
+    async def envuelto(request: web.Request):
+        ident = request.headers.get("X-Operacion") or ""
+        if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", ident):
+            return await handler(request)
+        alm = request.app[CLAVE_APP]
+        hecha = alm.operacion(ident)
+        if hecha:
+            return web.Response(status=hecha[0], text=hecha[1], content_type="application/json", headers={"X-Repetida": "1"})
+        resp = await handler(request)
+        if resp.status < 500 and resp.text is not None:
+            alm.guardar_operacion(ident, resp.status, resp.text)
+        return resp
+    return envuelto
+
+
+@con_clave
+@idempotente
 async def guardar_unidad(request: web.Request):
     placa = placa_de(request)
     u = await request.json()
@@ -878,24 +960,50 @@ async def guardar_unidad(request: web.Request):
         return json_r({"error": "Datos del vehículo no válidos"}, 400)
     u = {k: v for k, v in u.items() if k in CAMPOS_UNIDAD}
     alm, origen = request.app[CLAVE_APP], dispositivo(request)
+    base = request.headers.get("X-Edicion-Base")
+    if base is not None and request.query.get("modo") != "completar":
+        # Control de versión (cola sin conexión y apps al día): nunca gana «el último que sincronizó»
+        if not re.fullmatch(r"\d{1,9}", base):
+            return json_r({"error": "Pedido no válido."}, 400)
+        actual = alm.unidad(placa)
+        if actual is None and int(base) > 0:
+            alm.anotar_cambio(placa, "conflicto", {"motivo": "quitado en otro teléfono", "base": int(base)}, origen)
+            alm.db.commit()
+            return json_r({"error": "Este vehículo se quitó del catálogo en otro teléfono.", "conflicto": True, "actual": None}, 409)
+        if actual is not None and int(base) == 0:
+            # Dos teléfonos registraron la misma placa: se completa lo vacío y lo distinto queda para revisar (como el pase)
+            unida, completados, conflictos = completar_unidad(actual, u)
+            guardada = alm.guardar_unidad({**unida, "actualizado": ahora_iso()}, origen)
+            if conflictos:
+                alm.anotar_cambio(placa, "conflicto", conflictos, origen)
+                alm.db.commit()
+            await avisar(request.app, {"tipo": "unidad", "unidad": guardada}, request.headers.get("X-Cliente"))
+            return json_r({**guardada, "_completados": completados, "_conflictos": conflictos})
+        if actual is not None and int(base) != int(actual.get("edicion") or 0) and not mismo_contenido(actual, {**u, "actualizado": None}):
+            campos = sorted(k for k in set(actual) | set(u) if k not in IGNORAR_AL_COMPARAR and actual.get(k) != u.get(k))
+            alm.anotar_cambio(placa, "conflicto", {"campos": campos, "base": int(base), "actual": int(actual.get("edicion") or 0)}, origen)
+            alm.db.commit()
+            return json_r({"error": "Otro teléfono cambió este vehículo mientras tanto: elige qué datos quedan.", "conflicto": True,
+                           "actual": actual, "campos": campos}, 409)
     if request.query.get("modo") == "completar":
         # Pasar datos de un teléfono: completa lo que falte y reporta conflictos en vez de sobrescribir
         actual = alm.unidad(placa)
         unida, completados, conflictos = completar_unidad(actual, u)
         unida["actualizado"] = ahora_iso()
-        alm.guardar_unidad(unida, origen)
+        unida = alm.guardar_unidad(unida, origen)
         if conflictos:
             alm.anotar_cambio(placa, "conflicto", conflictos, origen)
             alm.db.commit()
         await avisar(request.app, {"tipo": "unidad", "unidad": unida}, request.headers.get("X-Cliente"))
         return json_r({"unidad": unida, "creada": actual is None, "completados": completados, "conflictos": conflictos})
     u["actualizado"] = ahora_iso()
-    alm.guardar_unidad(u, origen)
-    await avisar(request.app, {"tipo": "unidad", "unidad": u}, request.headers.get("X-Cliente"))
-    return json_r(u)
+    guardada = alm.guardar_unidad(u, origen)
+    await avisar(request.app, {"tipo": "unidad", "unidad": guardada}, request.headers.get("X-Cliente"))
+    return json_r(guardada)
 
 
 @con_clave
+@idempotente
 async def borrar_unidad(request: web.Request):
     placa = placa_de(request)
     request.app[CLAVE_APP].borrar_unidad(placa, dispositivo(request))
@@ -909,6 +1017,7 @@ async def listar_fotos(request: web.Request):
 
 
 @con_clave
+@idempotente
 async def subir_foto(request: web.Request):
     placa, alm = placa_de(request), request.app[CLAVE_APP]
     datos = await request.read()
@@ -945,6 +1054,7 @@ async def ver_foto(request: web.Request):
 
 
 @con_clave
+@idempotente
 async def borrar_foto(request: web.Request):
     placa, alm = placa_de(request), request.app[CLAVE_APP]
     if not alm.borrar_foto(placa, request.match_info["id"], dispositivo(request)):
@@ -954,10 +1064,11 @@ async def borrar_foto(request: web.Request):
 
 
 @con_clave
+@idempotente
 async def ordenar_fotos(request: web.Request):
     placa, alm = placa_de(request), request.app[CLAVE_APP]
     ids = (await request.json()).get("ids") or []
-    alm.ordenar_fotos(placa, [str(i) for i in ids])
+    alm.ordenar_fotos(placa, [str(i) for i in ids], dispositivo(request))
     await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)}, request.headers.get("X-Cliente"))
     return json_r(alm.fotos(placa))
 
@@ -1055,6 +1166,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None) -> web
     r.add_get("/placa/{placa}", protegida(placa_sri))
     r.add_get("/catalogo", catalogo)
     r.add_get("/catalogo/revision", revision_catalogo)
+    r.add_get("/catalogo/cambios", catalogo_cambios)
     r.add_post("/catalogo/unir", unir_unidades)
     r.add_get("/cambios", historial_cambios)
     r.add_put("/catalogo/{placa}", guardar_unidad)
@@ -1110,4 +1222,5 @@ if __name__ == "__main__":
   Datos y fotos:    {DATOS}
   En la app: Catálogo → «Clave del negocio» (o abre el enlace del equipo: autopublicador estado).
 """)
-    web.run_app(app, host="0.0.0.0", port=PUERTO, print=None)
+    # AP_HOST=127.0.0.1: solo dentro del equipo (el servidor aparte del ensayo de restauración de respaldos.py)
+    web.run_app(app, host=os.environ.get("AP_HOST", "0.0.0.0"), port=PUERTO, print=None)

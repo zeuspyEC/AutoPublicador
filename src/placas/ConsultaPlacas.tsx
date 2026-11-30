@@ -8,6 +8,7 @@ import { guardaConsultas, ponerGuardaConsultas, registrarConsulta, sumarAmt } fr
 import { precio as precioTexto, precioDeTexto, recortar, recortarAmt, UNIDAD_VACIA, type Unidad } from '../catalogo/inventario'
 import { crearRepositorio } from '../catalogo/repositorio'
 import { contacto as contactoNegocio, LOGO } from '../catalogo/marca'
+import { LogoMarca } from '../componentes/LogoMarca'
 import {
   avisosDe, centroRtv, compararFuentes, estadoRtv, resumenRtv, tipoAmt, dinero, fecha, FUENTES_MANUALES, informeTexto, interpretacion, km, kilometraje, NOMBRE_FUENTE, nivelDeVerificacion,
   textoNivel, valoresPendientes, type AmtConsulta, type Fuente, type MedicionAmt, type RespuestaConsulta, type SriConsulta,
@@ -32,8 +33,7 @@ function aplicarTema(t: Tema) {
   const r = document.documentElement
   if (t === 'sistema') delete r.dataset.tema
   else r.dataset.tema = t
-  const oscuro = t === 'oscuro' || (t === 'sistema' && matchMedia('(prefers-color-scheme: dark)').matches)
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', oscuro ? '#0b1020' : '#1e3a8a')
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#0c1a57') // marino de la cabecera en los dos temas
 }
 
 export function ConsultaPlacas() {
@@ -116,6 +116,7 @@ export function ConsultaPlacas() {
     <div className="consulta-placas">
       <MarcaImpresion />
       <header className="cabecera-placas">
+        <LogoMarca />
         <div>
           <h1>Consulta de placas</h1>
           <p className="ayuda">Datos oficiales del vehículo en Ecuador: SRI, ATM y AMT, verificados entre sí.</p>

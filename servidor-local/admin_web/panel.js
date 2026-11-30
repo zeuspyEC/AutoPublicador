@@ -237,8 +237,13 @@ async function cargarPuntos() {
   const { puntos, metricas: m, horas } = await api('/api/puntos')
   const admin = sesion.rol === 'admin'
   $('horas-puntos').textContent = horas.split('-').map((h) => h.padStart(2, '0')).join(', ')
+  const e = m.ultimoEnsayo
   vaciar($('metricas-puntos'), cifra('Puntos', String(m.puntos)), cifra('Ocupan', bytes(m.ocupado)), cifra('Sin deduplicar serían', bytes(m.sinDeduplicar)),
-    cifra('Libre en el teléfono', bytes(m.libre)))
+    cifra('Libre en el teléfono', bytes(m.libre)), cifra('Base de datos', bytes(m.baseDatos)),
+    cifra('Fotos originales', `${m.fotosOriginales?.cantidad ?? 0} · ${bytes(m.fotosOriginales?.bytes ?? 0)}`),
+    cifra('Crecimiento', m.crecimientoDiario == null ? '—' : `${bytes(m.crecimientoDiario)} por día`),
+    cifra('Se liberaría', m.vencidos ? `${bytes(m.liberable)} (${m.vencidos} vencidos)` : 'nada vencido'),
+    cifra('Último ensayo', !e ? 'aún no hay' : `${e.ok ? '✔ correcto' : '✖ con problemas'} · ${hora(e.fecha)}`))
   vaciar($('puntos'), puntos.length ? tabla(['Punto', 'Motivo', 'Vehículos', 'Fotos', 'Tamaño', 'Nuevo', ''], puntos.map((p) => [hora(p.fecha), motivoLegible(p.motivo),
     p.unidades, p.fotos, bytes(p.bytes), p.sinCambios ? 'sin cambios' : bytes(p.nuevos),
     admin ? el('span', {}, el('button', { type: 'button', clase: 'boton chico', onclick: () => verificarPunto(p.id) }, 'Verificar'), ' ',
@@ -262,8 +267,8 @@ async function verificarPunto(id) {
 }
 
 async function restaurarPunto(p) {
-  if (!confirm(`¿Volver TODO al punto del ${hora(p.fecha)}?\n\n${p.unidades} vehículos y ${p.fotos} fotos. Antes se guarda lo actual (punto y copia completa) y el servidor se reinicia: unos segundos sin servicio.`)) return
-  const conAjustes = confirm('¿Restaurar también los ajustes y los usuarios del panel de ese momento?\n\nAceptar: sí · Cancelar: solo catálogo, fotos y clave')
+  if (!confirm(`¿Volver TODO al punto del ${hora(p.fecha)}?\n\n${p.unidades} vehículos y ${p.fotos} fotos. Lo que cambió después deja de estar activo (antes se guarda lo actual: punto y copia completa, se puede deshacer) y el servidor se reinicia: unos segundos sin servicio. La clave del negocio no cambia.`)) return
+  const conAjustes = confirm('¿Restaurar también los ajustes y los usuarios del panel de ese momento?\n\nAceptar: sí · Cancelar: solo catálogo y fotos')
   try { vigilarTarea((await api(`/api/puntos/${encodeURIComponent(p.id)}/restaurar`, { method: 'POST', body: JSON.stringify({ conAjustes }) })).id) } catch (e) { alert(e.message) }
 }
 
@@ -342,6 +347,10 @@ $('recargar-registro').addEventListener('click', () => cargarRegistro().catch(()
 $('guardar-config').addEventListener('click', guardarConfig)
 $('revertir-config').addEventListener('click', revertirConfig)
 $('crear-punto').addEventListener('click', crearPunto)
+$('ensayar-punto').addEventListener('click', async () => {
+  if (!confirm('¿Ensayar la restauración del último punto?\n\nSe restaura en un servidor aparte (carpeta temporal) y se comprueban vehículos y fotos. No toca nada de lo actual.')) return
+  try { vigilarTarea((await api('/api/acciones/ensayo-restauracion', { method: 'POST' })).id) } catch (e) { alert(e.message) }
+})
 
 // El estado se refresca cada 10 s: así se nota enseguida si el teléfono o el servidor dejan de responder
 setInterval(() => { if (sesion) cargarEstado().catch(() => {}) }, 10000)

@@ -1,7 +1,7 @@
 // Etiquetas en tiempo real con una placa real: marcar/quitar, etiqueta propia, volver a generar y sección Respuestas.
 //   node pruebas/e2e/etiquetas.cjs [--url ...]
 const path = require('path')
-const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, placa, SALIDA } = require('./comun.cjs')
 ;(async () => {
   const app = await abrirApp()
   const { b, p, errores } = await navegador(app.url)
@@ -23,7 +23,7 @@ const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
   }
   try {
     p.on('dialog', (d) => d.accept())
-    await p.type('.campo.placa input', 'MCW0516'); await clic(p, 'button', 'Generar publicación')
+    await p.type('.campo.placa input', placa('MCW0516')); await clic(p, 'button', 'Generar publicación')
     await p.waitForFunction(() => /SRI · placa/.test(document.body.innerText) && [...document.querySelectorAll('.form-vehiculo label.campo')].find((l) => l.textContent.startsWith('Modelo'))?.querySelector('input').value, { timeout: 90000 })
     await espera(3000)
     let t = await textos(); console.log('textos', t.length)

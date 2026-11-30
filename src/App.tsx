@@ -28,6 +28,7 @@ import { completarPublicacion, precioPublicado, unidadAlHistorial, unidadesCatal
 import type { Unidad } from './catalogo/inventario'
 import { CAMPOS_PENDIENTE, completarUnidad, completarVehiculo, listaCampos, pendientes, urgentes, type CampoPendiente, type Pendiente } from './dominio/pendientes'
 import { Pendientes } from './componentes/Pendientes'
+import { LogoMarca } from './componentes/LogoMarca'
 
 type Vista = 'crear' | 'historial' | 'ajustes' | 'respuestas'
 const VISTAS: Vista[] = ['crear', 'historial', 'ajustes', 'respuestas']
@@ -476,8 +477,11 @@ export default function App() {
     <>
       <header className="barra">
         <div className="marca-app">
-          <strong>AutoPublicador</strong>
-          <small>{perfil.nombre}</small>
+          <LogoMarca />
+          <div>
+            <strong>AutoPublicador</strong>
+            <small>{perfil.nombre}</small>
+          </div>
         </div>
         <nav>
           {(['crear', 'historial', 'ajustes', 'respuestas'] as Vista[]).map((x) => (

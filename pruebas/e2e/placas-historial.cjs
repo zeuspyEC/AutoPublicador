@@ -7,12 +7,12 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { spawn } = require('child_process')
-const { navegador } = require('./comun.cjs')
+const { navegador, placa } = require('./comun.cjs')
 
 const PUERTO = 8795
 const BASE = `http://127.0.0.1:${PUERTO}`
 const RAIZ = path.resolve(__dirname, '../..')
-const PLACA = 'MCW0516' // placa real verificada (Chevrolet Corsa 2002)
+const PLACA = placa('MCW0516') // en vivo: la real de referencias/privado/placas.json (un Chevrolet Corsa 2002)
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
 
 ;(async () => {
@@ -27,6 +27,9 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
     const clave = fs.readFileSync(path.join(datos, 'clave.txt'), 'utf8').trim()
     const n = await navegador(`${BASE}/AutoPublicador/placas/`) // celular de 390 px
     b = n.b; const p = n.p
+    // Teléfono del equipo: conectado a este servidor con su clave (desde la v0.21 las consultas también la piden)
+    await p.evaluate((s) => localStorage.setItem('ap.servidor', JSON.stringify(s)), { url: BASE, clave })
+    await p.reload({ waitUntil: 'networkidle0' })
 
     // 1) Consultar solo por consultar → queda en el historial
     exigir(await p.$eval('.casilla-historial input', (e) => e.checked), 'la casilla «Guardar cada placa consultada» viene marcada')
@@ -35,7 +38,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
     await p.waitForFunction(() => /Guardada en «Placas consultadas»|No se pudo guardar/.test(document.querySelector('.estado-guardado')?.textContent ?? ''), { timeout: 120000 })
     exigir(/Guardada/.test(await p.$eval('.estado-guardado', (e) => e.textContent)), 'la página confirma «Guardada en Placas consultadas»')
     const guardadas = await p.evaluate(() => JSON.parse(localStorage.getItem('ap.placas') ?? '[]'))
-    exigir(guardadas.some((x) => x.placa === 'MCW0516' && x.resumen), `MCW0516 está en ap.placas con resumen (${guardadas[0]?.resumen ?? '—'})`)
+    exigir(guardadas.some((x) => x.placa === PLACA && x.resumen), `${PLACA} está en ap.placas con resumen (${guardadas[0]?.resumen ?? '—'})`)
     exigir(Math.max(...await p.evaluate(() => [document.documentElement.scrollWidth, innerWidth])) <= 391, 'sin desborde a 390 px')
 
     // 2) En AutoPublicador → Historial aparece, con la casilla
