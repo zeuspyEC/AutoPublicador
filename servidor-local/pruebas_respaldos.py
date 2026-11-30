@@ -221,6 +221,37 @@ class Respaldos(AioHTTPTestCase):
         self.assertIn("no está íntegro", x["aviso"])
         self.assertTrue((self.r.puntos / f"{viejo['id']}.json").exists())
 
+    async def test_copia_visible_en_el_telefono(self):
+        """La copia que la persona ve en el administrador de archivos: fotos por vehículo en el orden del catálogo, copias
+        completas restaurables y lista; lo quitado del catálogo pasa a «quitados» (nunca se borra solo)."""
+        await self.sembrar()
+        destino = Path(self.tmp.name) / "visible"
+        resp = Path(self.tmp.name) / "respaldos"
+        resp.mkdir(exist_ok=True)
+        for dia in ("26", "27", "28", "29"):
+            (resp / f"autopublicador-2026-11-{dia}_030000.tar.gz").write_bytes(b"copia " + dia.encode())
+        x = rp.copia_visible(self.r, destino)
+        self.assertEqual((x["vehiculos"], x["fotos"], x["copiadas"]), (2, 3, 3))
+        carpetas = sorted(d.name.split(" ")[0] for d in (destino / "fotos").iterdir() if d.name != "quitados")
+        self.assertEqual(carpetas, ["PRB0123", "TST4567"])
+        prb = next((destino / "fotos").glob("PRB0123*"))
+        self.assertEqual([f.name[:3] for f in sorted(prb.glob("*.jpg"))], ["01-", "02-"])
+        self.assertEqual(sorted(a.name for a in (destino / "respaldos").glob("*.tar.gz")),
+                         [f"autopublicador-2026-11-{d}_030000.tar.gz" for d in ("27", "28", "29")])
+        self.assertEqual((destino / "vehiculos.csv").read_text(encoding="utf-8-sig").count("\n"), 3)
+        self.assertTrue((destino / "LEEME.txt").exists())
+        # Otro orden en el catálogo: se renombran, no se copian de nuevo
+        ids = [f["id"] for f in await (await self.client.get("/fotos/PRB0123", headers=self.h())).json()]
+        await self.client.put("/fotos/PRB0123/orden", json={"ids": list(reversed(ids))}, headers=self.h())
+        x = rp.copia_visible(self.r, destino)
+        self.assertEqual((x["copiadas"], x["renombradas"] >= 2), (0, True))
+        self.assertTrue(sorted(prb.glob("*.jpg"))[0].name.endswith(f"{ids[1][:8]}.jpg"))
+        # Vehículo quitado del catálogo: su carpeta pasa a «quitados» con sus fotos
+        await self.client.delete("/catalogo/TST4567", headers=self.h())
+        rp.copia_visible(self.r, destino)
+        self.assertFalse(any(d.name.startswith("TST4567") for d in (destino / "fotos").iterdir()))
+        self.assertEqual(len(list((destino / "fotos" / "quitados").glob("TST4567*/*.jpg"))), 1)
+
     async def test_metricas_con_tamanos_reales(self):
         await self.sembrar()
         rp.crear(self.r)

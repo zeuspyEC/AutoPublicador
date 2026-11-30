@@ -19,6 +19,7 @@ umask 077  # archivos nuevos: solo los lee el usuario de Termux (otras apps no)
 #   autopublicador puntos          puntos de restauración, cuánto ocupan y espacio libre · puntos ID: vehículos de ese punto
 #   autopublicador restaurar ID    vuelve TODO a ese punto (antes guarda lo actual; la clave del negocio no cambia, --con-clave para volver también a la de ese punto) · restaurar ID --placa ABC0123: solo ese vehículo
 #   autopublicador ensayo [ID]     prueba de verdad que el último punto (o ID) se restaura, en un servidor aparte (no toca nada; solo, cada semana)
+#   autopublicador copia-visible   pone al día la carpeta «AutoPublicador» del teléfono: fotos por vehículo, copias completas y lista (sola tras cada punto)
 #   autopublicador importar X      restaura un respaldo o trae los datos de otro servidor (.tar.gz, .zip o carpeta)
 #   autopublicador publico         abre la app a internet por la dirección fija del negocio (https, IP oculta) · publico-cerrar
 #   autopublicador puerta          estado de la dirección fija · puerta configurar https://… (pide el secreto) · puerta quitar
@@ -171,6 +172,14 @@ punto_si_toca() {
   echo "$turno" > "$BASE/ultimo-punto"
   "$VENV/bin/python" "$CODIGO/servidor-local/respaldos.py" crear --motivo programado --podar >> "$REG" 2>&1 \
     || alerta "No se pudo crear el punto de restauración de las ${turno##*-} h (revisa el registro)."
+  copia_visible >> "$REG" 2>&1 || true  # sin permiso de almacenamiento, «revisar» lo dice
+}
+# Copia que la persona VE en el administrador de archivos (Almacenamiento interno → AutoPublicador): fotos por vehículo,
+# las copias completas más recientes y la lista de vehículos. Fuera de la carpeta privada de Termux: sobrevive a desinstalarlo.
+COPIA_VISIBLE="$HOME/storage/shared/AutoPublicador"
+copia_visible() {
+  if [ ! -d "$HOME/storage/shared" ]; then aviso "Falta el permiso de almacenamiento: ejecuta «termux-setup-storage» y acepta."; return 1; fi
+  "$VENV/bin/python" "$CODIGO/servidor-local/respaldos.py" copia-visible "$COPIA_VISIBLE"
 }
 respaldos_py() { "$VENV/bin/python" "$CODIGO/servidor-local/respaldos.py" "$@"; }
 # Ensayo de restauración semanal: el último punto se restaura de verdad en un servidor aparte (carpeta temporal, otro
@@ -389,6 +398,10 @@ revisar() {
   if [ -f "$ensayo_json" ] && grep -q '"ok": true' "$ensayo_json"; then ok "Último ensayo de restauración: correcto ($(date -r "$ensayo_json" +%Y-%m-%d)); se repite solo cada semana."
   elif [ -f "$ensayo_json" ]; then pendientes+=("El último ensayo de restauración encontró problemas: «autopublicador ensayo» muestra el detalle.")
   else info "Aún no hay ensayo de restauración (se hace solo cada semana, de madrugada; o ya: «autopublicador ensayo»)."
+  fi
+  if [ ! -d "$HOME/storage/shared" ]; then pendientes+=("Sin permiso de almacenamiento: la copia visible (carpeta «AutoPublicador» del teléfono) no se puede poner al día. Ejecuta «termux-setup-storage» y acepta.")
+  elif [ -f "$COPIA_VISIBLE/vehiculos.csv" ]; then ok "Copia visible en el teléfono (Almacenamiento interno → AutoPublicador): al día el $(date -r "$COPIA_VISIBLE/vehiculos.csv" '+%Y-%m-%d %H:%M')."
+  else info "La copia visible (Almacenamiento interno → AutoPublicador) se crea con el próximo punto o ya: «autopublicador copia-visible»."
   fi
   echo
   if [ ${#pendientes[@]} -eq 0 ]; then ok "Todo en orden."; else aviso "Queda por hacer:"; for x in "${pendientes[@]}"; do echo "   - $x"; done; fi
@@ -799,6 +812,7 @@ case "${1:-estado}" in
   puntos) shift; puntos "${1:-}" ;;
   restaurar) shift; restaurar "$@" ;;
   ensayo) shift; ensayo "${1:-}" ;;
+  copia-visible) copia_visible ;;
   importar) shift; importar "${1:-}" "${2:-}" ;;
   publico|internet) publico ;;
   publico-cerrar) publico_cerrar ;;

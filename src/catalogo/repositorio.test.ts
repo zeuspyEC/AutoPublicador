@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest'
+import { UNIDAD_VACIA, type Unidad } from './inventario'
+import { camposDistintos, combinar } from './repositorio'
+
+const u = (cambios: Partial<Unidad> = {}): Unidad => ({ ...UNIDAD_VACIA, placa: 'TST4567', precio: 5000, agregado: '2026-11-29T00:00:00Z', ...cambios })
+
+describe('sin conexión: combinar lo de dos teléfonos (nunca gana solo el último)', () => {
+  it('lo que pone el servidor (edición, fecha) no cuenta como cambio', () => {
+    expect(camposDistintos(u({ edicion: 3, actualizado: 'x' }), u({ edicion: 1, actualizado: 'y' }))).toEqual([])
+    expect(camposDistintos(u({ precio: 4800 }), u())).toEqual(['precio'])
+    expect(camposDistintos(u(), null)).toContain('placa')
+  })
+
+  it('datos distintos en cada teléfono: se juntan los dos cambios, sin conflicto', () => {
+    const original = u({ edicion: 1 })
+    const mia = u({ edicion: 1, precio: 4800 })                       // sin señal: este teléfono bajó el precio
+    const servidor = u({ edicion: 2, color: 'Rojo' })                 // mientras tanto otro cambió el color
+    const { unida, choques } = combinar(mia, original, servidor)
+    expect(choques).toEqual([])
+    expect([unida.precio, unida.color, unida.edicion]).toEqual([4800, 'Rojo', 2])
+  })
+
+  it('el mismo dato con valores distintos: conflicto para elegir; el resto se combina', () => {
+    const original = u({ edicion: 1, kilometraje: '100000' })
+    const mia = u({ edicion: 1, kilometraje: '100000', precio: 4700, color: 'Azul' })
+    const servidor = u({ edicion: 2, kilometraje: '120000', precio: 4900 })
+    const { unida, choques } = combinar(mia, original, servidor)
+    expect(choques).toEqual(['precio'])
+    expect([unida.precio, unida.color, unida.kilometraje]).toEqual([4900, 'Azul', '120000']) // el precio queda el del servidor hasta elegir
+  })
+
+  it('los dos llegaron al mismo valor: no es conflicto', () => {
+    const { choques } = combinar(u({ precio: 4500 }), u(), u({ precio: 4500, edicion: 2 }))
+    expect(choques).toEqual([])
+  })
+
+  it('compara también datos con estructura (correcciones de la ficha)', () => {
+    const original = u({ manual: { anio: '1995' } })
+    const { choques, unida } = combinar(u({ manual: { anio: '1996' } }), original, u({ manual: { anio: '1995' }, color: 'Gris' }))
+    expect(choques).toEqual([])
+    expect([unida.manual, unida.color]).toEqual([{ anio: '1996' }, 'Gris'])
+  })
+})

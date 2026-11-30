@@ -75,7 +75,9 @@ const URL_SERVIDOR = `http://localhost:${PUERTO}`
     await p.evaluate(() => [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes('PCQ5678')).click())
     const subir = await p.$('.gestor-fotos input[type=file]')
     await subir.uploadFile(...[1, 2, 3, 4, 5].map((i) => path.resolve(__dirname, `fotos/prueba-${i}.jpg`)))
-    exigir(await esperar(p, () => document.querySelectorAll('.miniaturas li').length === 5, null, 30000), '5 fotos subidas al servidor')
+    exigir(await esperar(p, () => document.querySelectorAll('.miniaturas li').length === 5, null, 30000), '5 fotos en pantalla al instante')
+    // Se ven al instante marcadas «Subiendo…/Por subir» y quedan verificadas cuando el servidor las recibe
+    exigir(await esperar(p, () => !document.querySelector('.item-inventario.abierta .estado-foto'), null, 60000), '5 fotos subidas y verificadas por el servidor')
     exigir(fs.readdirSync(path.join(datos, 'fotos', 'PCQ5678')).length === 5, 'las fotos están en la carpeta del servidor')
     exigir(await esperar(q, () => [...document.querySelectorAll('.item-chip')].some((c) => c.textContent.startsWith('5'))), 'el otro teléfono ve las 5 fotos al instante')
 

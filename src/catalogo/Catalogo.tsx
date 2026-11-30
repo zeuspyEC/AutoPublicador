@@ -22,18 +22,20 @@ import { Pendientes } from '../componentes/Pendientes'
 import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
 import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion } from './marca'
 import { entregarPdf, generarPdf, HOJA, puedeEntregar } from './pdf'
-import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type EstadoConexion, type Foto, type Repositorio } from './repositorio'
+import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio } from './repositorio'
 import { migrarAlServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
 import { LogoMarca } from '../componentes/LogoMarca'
 
 const CLAVE_SELECCION = 'ap.catalogo.seleccion'
+const COLA_VACIA: EstadoCola = { pendientes: 0, placas: [], conflictos: [], rechazos: [] }
 const leerSeleccion = (): string[] => { try { return JSON.parse(localStorage.getItem(CLAVE_SELECCION) ?? '[]') } catch { return [] } }
 const conServidor = usaServidorPropio
 
 export function Catalogo() {
   const [repo, setRepo] = useState<Repositorio>(crearRepositorio)
   const [conexion, setConexion] = useState<EstadoConexion>('local')
+  const [cola, setCola] = useState<EstadoCola>(COLA_VACIA)
   const [lista, setLista] = useState<Unidad[]>([])
   const [fotos, setFotos] = useState<Record<string, Foto[]>>({})
   const [cargado, setCargado] = useState(false)
@@ -55,6 +57,7 @@ export function Catalogo() {
   // Carga y tiempo real: cada cambio (de esta pestaña, de otra o de otro teléfono) llega aquí
   useEffect(() => {
     let vivo = true
+    setCola(COLA_VACIA)
     const recargar = () => repo.cargar().then((d) => { if (vivo) { setLista(d.unidades); setFotos(d.fotos); setCargado(true) } })
       .catch((e: Error) => { if (vivo) { setAviso(`No se pudo leer el catálogo: ${e.message}`); setCargado(true) } })
     void recargar()
@@ -62,7 +65,8 @@ export function Catalogo() {
       if (e.tipo === 'todo') void recargar()
       else if (e.tipo === 'unidad') setLista((l) => (l.some((u) => u.placa === e.unidad.placa) ? l.map((u) => (u.placa === e.unidad.placa ? e.unidad : u)) : [...l, e.unidad]))
       else if (e.tipo === 'borrada') { setLista((l) => l.filter((u) => u.placa !== e.placa)); setFotos((f) => { const n = { ...f }; delete n[e.placa]; return n }) }
-      else setFotos((f) => ({ ...f, [e.placa]: e.fotos }))
+      else if (e.tipo === 'fotos') setFotos((f) => ({ ...f, [e.placa]: e.fotos }))
+      else if (e.tipo === 'cola') { setCola(e); if (e.rechazos.length) setAviso(`El servidor no aceptó: ${e.rechazos.join(' · ')}`) }
     }, setConexion)
     return () => { vivo = false; fin() }
   }, [repo])
@@ -132,7 +136,8 @@ export function Catalogo() {
         </nav>
       </header>
 
-      <Conexion repo={repo} conexion={conexion} alCambiar={() => setRepo(crearRepositorio())} setAviso={setAviso} />
+      <Conexion repo={repo} conexion={conexion} cola={cola} alCambiar={() => setRepo(crearRepositorio())} setAviso={setAviso} />
+      {cola.conflictos.length > 0 && <Conflictos conflictos={cola.conflictos} repo={repo} />}
       {repo.tipo === 'servidor' && configServidor() && <RevisionCatalogo c={configServidor()!} alCambiar={() => setRepo(crearRepositorio())} />}
       {/* key: si los datos cambian en AutoPublicador (otra pestaña), los campos se rehacen con lo nuevo al instante */}
       <DatosNegocio key={`${contacto.negocio}|${contacto.telefono}|${contacto.ubicacion}`} contacto={contacto} alCambiar={() => setContacto(leerContacto())} />
@@ -140,7 +145,7 @@ export function Catalogo() {
       {aviso && <p className="aviso" role="status">{aviso} <button type="button" className="enlace" onClick={() => setAviso('')}>Cerrar</button></p>}
 
       {!cargado ? <p className="ayuda cargando-catalogo">Cargando el catálogo…</p> : lista.length > 0 && (
-        <Inventario total={lista.length} todas={completas} visibles={visibles} fotos={fotos} repo={repo} seleccion={seleccion} setSeleccion={setSeleccion} filtro={filtro}
+        <Inventario total={lista.length} todas={completas} visibles={visibles} fotos={fotos} repo={repo} porSubir={cola.placas} seleccion={seleccion} setSeleccion={setSeleccion} filtro={filtro}
           setFiltro={setFiltro} orden={orden} setOrden={setOrden} cambiar={cambiar} quitar={quitar} setFotos={setFotos} setAviso={setAviso} />
       )}
 
@@ -149,7 +154,7 @@ export function Catalogo() {
   )
 }
 
-function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; conexion: EstadoConexion; alCambiar: () => void; setAviso: (s: string) => void }) {
+function Conexion({ repo, conexion, cola, alCambiar, setAviso }: { repo: Repositorio; conexion: EstadoConexion; cola: EstadoCola; alCambiar: () => void; setAviso: (s: string) => void }) {
   const actual = configServidor()
   // Abierta desde el propio servidor sin la clave en el enlace: se sugiere él; si no, la dirección fija del negocio
   const sugerido = actual ? null : servidorDeEstaPagina()
@@ -159,7 +164,7 @@ function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; 
   const [migrando, setMigrando] = useState('')
   const [informe, setInforme] = useState<InformeMigracion | null>(ultimoInforme)
   const locales = leerUnidadesLocales().length
-  const etiqueta = { local: '📱 Solo en este teléfono', conectado: '🟢 Servidor del negocio · tiempo real', conectando: '🟡 Conectando con el servidor del negocio…', 'sin-conexion': '🔴 Sin conexión con el servidor del negocio · reintentando', 'clave-incorrecta': '🔑 La clave del negocio no es correcta' }[conexion]
+  const etiqueta = { local: '📱 Solo en este teléfono', conectado: '🟢 Servidor del negocio · tiempo real', conectando: '🟡 Conectando con el servidor del negocio…', 'sin-conexion': repo.tipo === 'servidor' ? '🔴 Sin conexión · trabajas con la copia de este teléfono' : '🔴 Sin conexión con el servidor del negocio · reintentando', 'clave-incorrecta': '🔑 La clave del negocio no es correcta' }[conexion]
 
   async function conectar() {
     setEstado({ probando: true })
@@ -182,7 +187,11 @@ function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; 
       <summary>
         <span className={`estado-conexion ${conexion === 'sin-conexion' ? 'desconectado' : conexion}`} role="status">{etiqueta}</span>
         <span className="ayuda">Catálogo compartido con tu equipo</span>
+        {cola.pendientes > 0 && <span className="por-subir" role="status">⏳ {cola.pendientes} {cola.pendientes === 1 ? 'cambio' : 'cambios'} por subir</span>}
       </summary>
+      {repo.tipo === 'servidor' && conexion === 'sin-conexion' && (
+        <p className="aviso">Sin señal con el servidor del negocio: ves la última copia guardada en este teléfono y puedes seguir trabajando. Lo que cambies queda guardado aquí (aunque cierres la app) y se envía solo al volver la conexión; tu equipo lo verá entonces.</p>
+      )}
       {sugerido && <p className="aviso">Abriste el catálogo desde el servidor del negocio: escribe su clave para ver y editar el catálogo compartido.</p>}
       <p className="ayuda">
         {actual
@@ -311,8 +320,8 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
   )
 }
 
-function Inventario({ total, todas, visibles, fotos, repo, seleccion, setSeleccion, filtro, setFiltro, orden, setOrden, cambiar, quitar, setFotos, setAviso }: {
-  total: number; todas: Unidad[]; visibles: Unidad[]; fotos: Record<string, Foto[]>; repo: Repositorio; seleccion: string[]; setSeleccion: (f: (s: string[]) => string[]) => void
+function Inventario({ total, todas, visibles, fotos, repo, porSubir, seleccion, setSeleccion, filtro, setFiltro, orden, setOrden, cambiar, quitar, setFotos, setAviso }: {
+  total: number; todas: Unidad[]; visibles: Unidad[]; fotos: Record<string, Foto[]>; repo: Repositorio; porSubir: string[]; seleccion: string[]; setSeleccion: (f: (s: string[]) => string[]) => void
   filtro: Filtro; setFiltro: (f: Filtro) => void; orden: Orden; setOrden: (o: Orden) => void; cambiar: (placa: string, c: Partial<Unidad>, inmediato?: boolean) => void
   quitar: (placa: string) => void; setFotos: (f: (x: Record<string, Foto[]>) => Record<string, Foto[]>) => void; setAviso: (s: string) => void
 }) {
@@ -368,7 +377,7 @@ function Inventario({ total, todas, visibles, fotos, repo, seleccion, setSelecci
       </div>
       <ul className="inventario">
         {visibles.map((u) => (
-          <ItemInventario key={u.placa} u={u} fotos={fotos[u.placa] ?? []} elegido={seleccion.includes(u.placa)} abierta={abierta === u.placa}
+          <ItemInventario key={u.placa} u={u} fotos={fotos[u.placa] ?? []} porSubir={porSubir.includes(u.placa)} elegido={seleccion.includes(u.placa)} abierta={abierta === u.placa}
             alElegir={(v) => setSeleccion((s) => (v ? [...s, u.placa] : s.filter((x) => x !== u.placa)))}
             alAbrir={() => setAbierta(abierta === u.placa ? '' : u.placa)} cambiar={(c, i) => cambiar(u.placa, c, i)} quitar={() => quitar(u.placa)}
             repo={repo} alFotos={(l) => setFotos((x) => ({ ...x, [u.placa]: l }))} setAviso={setAviso} />
@@ -379,8 +388,8 @@ function Inventario({ total, todas, visibles, fotos, repo, seleccion, setSelecci
   )
 }
 
-function ItemInventario({ u, fotos, elegido, abierta, alElegir, alAbrir, cambiar, quitar, repo, alFotos, setAviso }: {
-  u: Unidad; fotos: Foto[]; elegido: boolean; abierta: boolean; alElegir: (v: boolean) => void; alAbrir: () => void; cambiar: (c: Partial<Unidad>, inmediato?: boolean) => void
+function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbrir, cambiar, quitar, repo, alFotos, setAviso }: {
+  u: Unidad; fotos: Foto[]; porSubir: boolean; elegido: boolean; abierta: boolean; alElegir: (v: boolean) => void; alAbrir: () => void; cambiar: (c: Partial<Unidad>, inmediato?: boolean) => void
   quitar: () => void; repo: Repositorio; alFotos: (l: Foto[]) => void; setAviso: (s: string) => void
 }) {
   const c = cuentasDe(u)
@@ -404,6 +413,7 @@ function ItemInventario({ u, fotos, elegido, abierta, alElegir, alAbrir, cambiar
               <span className="chapa">{u.placa}</span>
               {c.consultado && <span className={`item-deuda${c.pendientes > 0 ? ' con' : ''}`}>{c.pendientes > 0 ? `${u.deudas === 'incluidas' ? 'Incluye' : '+'} ${dinero(c.pendientes)}` : 'Sin deudas'}</span>}
               {fotos.length > 0 && <span className="item-chip">{fotos.length} 📷</span>}
+              {porSubir && <span className="item-por-subir" title="Cambios guardados en este teléfono que aún no llegan al servidor">⏳ Por subir</span>}
               {u.estado !== 'disponible' && <span className={`item-estado ${u.estado}`}>{u.estado === 'vendido' ? 'Vendido' : 'Reservado'}</span>}
               {alertas.length > 0 && <span className="item-alerta" title={alertas.join('\n')}>⚠ {alertas.length}</span>}
               {(u.consulta || u.error) && faltan.length > 0 && <span className="item-falta" title={`Falta: ${faltan.join(', ')}`}>Faltan {faltan.length} {faltan.length === 1 ? 'dato' : 'datos'}</span>}
@@ -551,12 +561,20 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
           <input type="file" accept="image/*" multiple disabled={!!subiendo || fotos.length >= MAX_FOTOS} onChange={(e) => { void subir(e.target.files); e.target.value = '' }} />
         </label>
       </div>
+      {fotos.length > 0 && (
+        <p className="ayuda estado-fotos">{fotos.some((f) => f.estado === 'local')
+          ? 'Guardadas solo en este teléfono (conéctate al servidor del negocio para compartirlas).'
+          : fotos.some((f) => f.estado === 'pendiente' || f.estado === 'subiendo')
+            ? 'Las marcadas «Por subir» están guardadas en este teléfono y se envían solas al servidor; las demás ya llegaron y están verificadas.'
+            : 'Todas recibidas por el servidor y verificadas: tu equipo las ve.'}</p>
+      )}
       {fotos.length === 0 ? <p className="ayuda">Elige varias a la vez. La primera es la principal de la ficha; las demás forman la hoja de fotos del PDF.</p> : (
         <ol className="miniaturas">
           {fotos.map((f, i) => (
             <li key={f.id} className={i === 0 ? 'principal' : ''}>
               <img src={f.url} crossOrigin="anonymous" alt={`Foto ${i + 1}`} loading="lazy" />
               {i === 0 && <span className="marca-principal">★ Principal</span>}
+              {(f.estado === 'pendiente' || f.estado === 'subiendo') && <span className={`estado-foto ${f.estado}`}>{f.estado === 'subiendo' ? 'Subiendo…' : 'Por subir'}</span>}
               <div className="acciones-foto">
                 {i > 0 && <button type="button" onClick={() => void mover(i, 0)} title="Hacer principal" aria-label="Hacer principal">★</button>}
                 {i > 0 && <button type="button" onClick={() => void mover(i, i - 1)} title="Antes" aria-label="Mover antes">←</button>}
@@ -568,6 +586,78 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
         </ol>
       )}
     </section>
+  )
+}
+
+const NOMBRES_CAMPO: Record<string, string> = {
+  precio: 'Precio', precioAnterior: 'Precio anterior', kilometraje: 'Kilometraje', color: 'Color', transmision: 'Transmisión', combustible: 'Combustible',
+  version: 'Versión', destacados: 'Puntos a favor', deudas: 'Valores pendientes', negociable: 'Negociable', estado: 'Estado', manual: 'Correcciones de la ficha',
+  consulta: 'Datos oficiales', amt: 'Revisión técnica (AMT)', agregado: 'Fecha de alta', error: 'Consulta fallida',
+}
+const valorLegible = (v: unknown) => (v === undefined || v === null || v === '' ? '—' : typeof v === 'boolean' ? (v ? 'Sí' : 'No')
+  : typeof v === 'number' ? v.toLocaleString('es-EC') : typeof v === 'object' ? 'datos distintos' : String(v))
+
+/** Otro teléfono cambió los mismos datos mientras este no tenía señal: se elige qué queda en cada dato (nada se pisa solo). */
+function Conflictos({ conflictos, repo }: { conflictos: Conflicto[]; repo: Repositorio }) {
+  return (
+    <section className="tarjeta conflictos" aria-labelledby="t-conflictos">
+      <h2 id="t-conflictos">Cambios para revisar <small>({conflictos.length})</small></h2>
+      <p className="ayuda">Mientras este teléfono no tenía señal, otro cambió los mismos datos. Lo que no chocaba ya se combinó solo; aquí eliges solo lo que tocaron los dos.</p>
+      {conflictos.map((c) => <ConflictoVehiculo key={c.id} c={c} repo={repo} />)}
+    </section>
+  )
+}
+
+function ConflictoVehiculo({ c, repo }: { c: Conflicto; repo: Repositorio }) {
+  const [eleccion, setEleccion] = useState<Record<string, 'servidor' | 'mia'>>(() => Object.fromEntries(c.campos.map((k) => [k, 'servidor'])))
+  const [guardando, setGuardando] = useState(false)
+  const s = (c.servidor ?? {}) as unknown as Record<string, unknown>, m = c.mia as unknown as Record<string, unknown>
+  async function resolver(elegida: Unidad | null) {
+    setGuardando(true)
+    try { await repo.resolverConflicto?.(c.id, elegida) } finally { setGuardando(false) }
+  }
+  const aplicar = () => {
+    const base = { ...(c.propuesta ?? c.servidor ?? c.mia) } as unknown as Record<string, unknown>
+    for (const k of c.campos) base[k] = eleccion[k] === 'mia' ? m[k] : s[k]
+    void resolver(base as unknown as Unidad)
+  }
+  if (!c.servidor) {
+    return (
+      <div className="conflicto">
+        <p><span className="chapa">{c.placa}</span> Se quitó del catálogo en otro teléfono, pero aquí tenías cambios sin enviar.</p>
+        <div className="fila">
+          <button type="button" className="boton principal" disabled={guardando} onClick={() => void resolver({ ...c.mia, edicion: 0 })}>Volver a agregarlo con mis datos</button>
+          <button type="button" className="boton secundario" disabled={guardando} onClick={() => void resolver(null)}>Dejarlo quitado</button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="conflicto">
+      <p><span className="chapa">{c.placa}</span> {nombreCorto(c.servidor)}</p>
+      <table className="tabla-conflicto">
+        <thead><tr><th>Dato</th><th>En el servidor</th><th>En este teléfono</th></tr></thead>
+        <tbody>
+          {c.campos.map((k) => (
+            <tr key={k}>
+              <th scope="row">{NOMBRES_CAMPO[k] ?? k}</th>
+              {(['servidor', 'mia'] as const).map((lado) => (
+                <td key={lado}>
+                  <label className="opcion-cat">
+                    <input type="radio" name={`${c.id}-${k}`} checked={eleccion[k] === lado} onChange={() => setEleccion((e) => ({ ...e, [k]: lado }))} />
+                    {valorLegible(lado === 'servidor' ? s[k] : m[k])}
+                  </label>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="fila">
+        <button type="button" className="boton principal" disabled={guardando} onClick={aplicar}>Guardar lo elegido</button>
+        <button type="button" className="boton secundario" disabled={guardando} onClick={() => void resolver(null)}>Quedarme con lo del servidor</button>
+      </div>
+    </div>
   )
 }
 

@@ -1,17 +1,27 @@
 // Dónde viven el catálogo y sus fotos. La página usa SIEMPRE esta interfaz, así que funciona igual:
 //  · «local»: en este teléfono (localStorage + IndexedDB), con las pestañas sincronizadas al instante (BroadcastChannel)
-//  · «servidor»: en el servidor propio (REST + WebSocket), con todos los teléfonos sincronizados al instante
+//  · «servidor»: en el servidor propio (REST + WebSocket), con todos los teléfonos sincronizados al instante. Sin señal se
+//    sigue trabajando: cada cambio entra primero a una COLA guardada en el teléfono (sobrevive a cerrar la app y a reiniciar)
+//    y se envía al volver la conexión, con su identificador (un reintento no repite nada) y la versión del vehículo sobre
+//    la que se hizo: si otro teléfono cambió lo mismo, hay conflicto para elegir; si cambió otra cosa, se combinan solos.
+//    Una COPIA de lectura del catálogo permite consultarlo sin señal.
 // Migrar = cambiar la dirección del servidor; la app no cambia.
 import { configServidor, idDispositivo, type ConfigServidor } from '../servicios/servidorPropio'
 import { huellaImagen, sha256Hex } from './huellas'
 import { normalizarUnidad, type Unidad } from './inventario'
 
-export interface Foto { id: string; placa: string; orden: number; url: string; sha256?: string | null; huella?: string | null }
+/** Dónde está cada foto: solo en el teléfono, en la cola, subiendo, o recibida y verificada (sha256) por el servidor. */
+export type EstadoFoto = 'local' | 'pendiente' | 'subiendo' | 'verificada'
+export interface Foto { id: string; placa: string; orden: number; url: string; sha256?: string | null; huella?: string | null; estado?: EstadoFoto }
+/** Dos teléfonos cambiaron el mismo dato: se elige campo por campo (nunca gana solo el último). */
+export interface Conflicto { id: string; placa: string; mia: Unidad; servidor: Unidad | null; campos: string[]; mensaje: string; propuesta: Unidad | null }
+export interface EstadoCola { pendientes: number; placas: string[]; conflictos: Conflicto[]; rechazos: string[] }
 export type Evento =
   | { tipo: 'unidad'; unidad: Unidad }
   | { tipo: 'borrada'; placa: string }
   | { tipo: 'fotos'; placa: string; fotos: Foto[] }
   | { tipo: 'todo' } // hay que recargar todo (p. ej., al reconectar)
+  | ({ tipo: 'cola' } & EstadoCola) // cambios por enviar, conflictos y rechazos del servidor
 export type EstadoConexion = 'local' | 'conectado' | 'conectando' | 'sin-conexion' | 'clave-incorrecta'
 export interface Datos { unidades: Unidad[]; fotos: Record<string, Foto[]> }
 
@@ -24,6 +34,8 @@ export interface Repositorio {
   borrarFoto(placa: string, id: string): Promise<Foto[]>
   ordenarFotos(placa: string, ids: string[]): Promise<Foto[]>
   escuchar(alCambiar: (e: Evento) => void, alEstado: (e: EstadoConexion) => void): () => void
+  /** Conflicto resuelto: «elegida» es lo que queda (null = quedarse con lo del servidor y descartar lo de este teléfono). */
+  resolverConflicto?(id: string, elegida: Unidad | null): Promise<void>
 }
 
 export const MAX_FOTOS = 15
@@ -42,7 +54,7 @@ export async function prepararFoto(archivo: Blob): Promise<Blob> {
 // ───────────────────────── En este teléfono ─────────────────────────
 
 const CLAVE_UNIDADES = 'ap.catalogo'
-const BASE = 'ap-catalogo', VIEJO = 'fotos', IMAGENES = 'imagenes'
+const BASE = 'ap-catalogo', VIEJO = 'fotos', IMAGENES = 'imagenes', COLA = 'cola', ESPEJO = 'espejo'
 interface Imagen { id: string; placa: string; orden: number; blob: Blob }
 
 export const leerUnidadesLocales = (): Unidad[] => {
@@ -52,10 +64,13 @@ const escribirUnidades = (l: Unidad[]) => { try { localStorage.setItem(CLAVE_UNI
 
 function abrirBase(): Promise<IDBDatabase> {
   return new Promise((ok, mal) => {
-    const r = indexedDB.open(BASE, 2)
+    const r = indexedDB.open(BASE, 3)
     r.onupgradeneeded = (e) => {
       const db = r.result
       if (!db.objectStoreNames.contains(IMAGENES)) db.createObjectStore(IMAGENES, { keyPath: 'id' }).createIndex('placa', 'placa')
+      // v3: cola de cambios sin conexión y copia de lectura del catálogo del servidor (no toca las fotos guardadas)
+      if (!db.objectStoreNames.contains(COLA)) db.createObjectStore(COLA, { keyPath: 'id' })
+      if (!db.objectStoreNames.contains(ESPEJO)) db.createObjectStore(ESPEJO, { keyPath: 'clave' })
       // v1 guardaba UNA foto por placa (clave = placa): se pasa al formato nuevo como foto principal
       if (e.oldVersion === 1 && db.objectStoreNames.contains(VIEJO)) {
         const t = r.transaction!
@@ -73,20 +88,21 @@ function abrirBase(): Promise<IDBDatabase> {
   })
 }
 
-async function enBase<T>(modo: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest | void): Promise<T> {
+async function enAlmacen<T>(almacen: string, modo: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest | void): Promise<T> {
   const db = await abrirBase()
   return new Promise((ok, mal) => {
-    const t = db.transaction(IMAGENES, modo)
-    const r = f(t.objectStore(IMAGENES))
+    const t = db.transaction(almacen, modo)
+    const r = f(t.objectStore(almacen))
     t.oncomplete = () => { ok((r ? r.result : undefined) as T); db.close() }
     t.onerror = () => { mal(t.error); db.close() }
   })
 }
+const enBase = <T,>(modo: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest | void) => enAlmacen<T>(IMAGENES, modo, f)
 
 const urls = new Map<string, string>() // id → object URL (una por imagen, se reutiliza)
 const aFoto = (i: Imagen): Foto => {
   if (!urls.has(i.id)) urls.set(i.id, URL.createObjectURL(i.blob))
-  return { id: i.id, placa: i.placa, orden: i.orden, url: urls.get(i.id)! }
+  return { id: i.id, placa: i.placa, orden: i.orden, url: urls.get(i.id)!, estado: 'local' }
 }
 const imagenesDe = async (placa: string) => (await enBase<Imagen[]>('readonly', (s) => s.index('placa').getAll(placa))).sort((a, b) => a.orden - b.orden)
 /** Fotos guardadas en este teléfono (navegador o app instalada) para un vehículo: las usa «pasar al servidor». */
@@ -153,53 +169,320 @@ export function repositorioLocal(): Repositorio {
   }
 }
 
-// ───────────────────────── En el servidor propio ─────────────────────────
+// ───────────────────────── En el servidor propio (con cola sin conexión) ─────────────────────────
+
+// «enviada»: ya salió al servidor al menos una vez. Su contenido no cambia más: el servidor recuerda cada identificador
+// (un reintento recibe la misma respuesta), así que un cambio nuevo va SIEMPRE en una operación con identificador nuevo.
+interface OpBase { id: string; servidor: string; placa: string; orden: number; intentos: number; enviada?: boolean }
+/** Un cambio guardado en el teléfono hasta que el servidor lo confirma. «original»: la versión del servidor sobre la
+ * que se hizo el cambio (para combinar con lo que otro teléfono cambió mientras tanto). */
+type Operacion =
+  | (OpBase & { tipo: 'guardar'; unidad: Unidad; base: number; original: Unidad | null; conflicto?: { servidor: Unidad | null; campos: string[]; mensaje: string; propuesta: Unidad | null } })
+  | (OpBase & { tipo: 'borrar' })
+  | (OpBase & { tipo: 'foto'; blob: Blob; sha256: string; huella: string | null })
+  | (OpBase & { tipo: 'borrarFoto'; foto: string })
+  | (OpBase & { tipo: 'ordenar'; ids: string[] })
+interface Espejo { clave: string; unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta: number; guardado: string }
+
+/** Sin conexión con el servidor (red caída, sin señal, servidor apagado): el cambio queda en la cola. */
+class ErrorRed extends Error {}
+
+const IGNORAR = new Set(['actualizado', 'edicion'])
+const igual = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+/** Campos en los que «a» y «b» difieren (sin contar lo que pone el servidor). */
+export function camposDistintos(a: Unidad, b: Unidad | null): string[] {
+  const x = a as unknown as Record<string, unknown>, y = (b ?? {}) as Record<string, unknown>
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => !IGNORAR.has(k) && !igual(x[k], y[k])).sort()
+}
+/**
+ * Combina tres versiones: lo que este teléfono cambió (mía frente a original) y lo que cambió otro (servidor frente a
+ * original). Si tocaron campos distintos, se juntan los dos cambios; si tocaron el mismo campo con valores distintos,
+ * ese campo es un conflicto para que la persona elija (nunca gana solo el último).
+ */
+export function combinar(mia: Unidad, original: Unidad, servidor: Unidad): { unida: Unidad; choques: string[] } {
+  const mios = camposDistintos(mia, original), suyos = new Set(camposDistintos(servidor, original))
+  const m = mia as unknown as Record<string, unknown>, s = servidor as unknown as Record<string, unknown>
+  const choques = mios.filter((k) => suyos.has(k) && !igual(m[k], s[k]))
+  const unida = { ...servidor } as unknown as Record<string, unknown>
+  for (const k of mios) if (!choques.includes(k)) unida[k] = m[k]
+  return { unida: unida as unknown as Unidad, choques }
+}
+
+const ordenarSegun = (fotos: Foto[], ids: string[]) =>
+  [...fotos].sort((a, b) => (ids.indexOf(a.id) < 0 ? 999 : ids.indexOf(a.id)) - (ids.indexOf(b.id) < 0 ? 999 : ids.indexOf(b.id)))
+let secuencia = 0
 
 export function repositorioServidor(c: ConfigServidor): Repositorio {
   const base = c.url.replace(/\/+$/, '')
   const cliente = crypto.randomUUID()
   const absoluta = (f: Foto): Foto => ({ ...f, url: /^https?:/.test(f.url) ? f.url : base + f.url })
+  let alCambiarUI: ((e: Evento) => void) | null = null
+  let alEstadoUI: ((e: EstadoConexion) => void) | null = null
+  let espejo: Espejo | null = null
+  let procesando = false, otraVez = false, enVuelo: string | null = null
+  let estado: EstadoConexion = 'conectando'
+  const fijarEstado = (e: EstadoConexion) => { estado = e; alEstadoUI?.(e) }
+  const rechazos: string[] = []
+  const objetos = new Map<string, string>() // foto en cola → object URL para verla antes de subirla
+
+  async function pedirCrudo(ruta: string, init: RequestInit = {}, ms = 30000): Promise<Response> {
+    const corte = new AbortController()
+    const reloj = setTimeout(() => corte.abort(), ms)
+    try {
+      return await fetch(base + ruta, { ...init, signal: corte.signal, headers: { 'X-Clave': c.clave, 'X-Cliente': cliente, 'X-Dispositivo': idDispositivo(), ...(init.headers as Record<string, string>) } })
+    } catch {
+      throw new ErrorRed('Sin conexión con el servidor del negocio.')
+    } finally { clearTimeout(reloj) }
+  }
   async function pedir<T>(ruta: string, init: RequestInit = {}): Promise<T> {
-    const r = await fetch(base + ruta, { ...init, headers: { 'X-Clave': c.clave, 'X-Cliente': cliente, 'X-Dispositivo': idDispositivo(), ...(init.headers as Record<string, string>) } })
+    const r = await pedirCrudo(ruta, init)
     const j = await r.json().catch(() => null)
     if (!r.ok) throw new Error(j?.error ?? `El servidor respondió ${r.status}`)
     return j as T
   }
-  const json = (metodo: string, cuerpo: unknown): RequestInit => ({ method: metodo, body: JSON.stringify(cuerpo), headers: { 'Content-Type': 'application/json' } })
+
+  // ── copia de lectura (lo último que se supo del servidor) ──
+  const leerEspejo = () => enAlmacen<Espejo | undefined>(ESPEJO, 'readonly', (s) => s.get(base)).catch(() => undefined)
+  const escribirEspejo = (e: Espejo) => enAlmacen(ESPEJO, 'readwrite', (s) => s.put({ ...e, guardado: new Date().toISOString() })).catch(() => {})
+  async function espejoActual(): Promise<Espejo> {
+    return (espejo ??= (await leerEspejo()) ?? { clave: base, unidades: [], fotos: {}, hasta: 0, guardado: '' })
+  }
+  async function fijarUnidad(u: Unidad) { const e = await espejoActual(); e.unidades = [...e.unidades.filter((x) => x.placa !== u.placa), u]; await escribirEspejo(e) }
+  async function quitarUnidad(placa: string) { const e = await espejoActual(); e.unidades = e.unidades.filter((x) => x.placa !== placa); delete e.fotos[placa]; await escribirEspejo(e) }
+  async function fijarFotos(placa: string, fotos: Foto[]) { const e = await espejoActual(); e.fotos[placa] = fotos; await escribirEspejo(e) }
+
+  // ── cola ──
+  const opsDe = async () => (await enAlmacen<Operacion[]>(COLA, 'readonly', (s) => s.getAll()).catch(() => [] as Operacion[]))
+    .filter((o) => o.servidor === base).sort((a, b) => a.orden - b.orden)
+  const ponerOp = (o: Operacion) => enAlmacen(COLA, 'readwrite', (s) => s.put(o))
+  const quitarOp = (id: string) => enAlmacen(COLA, 'readwrite', (s) => s.delete(id))
+  const nueva = (placa: string) => ({ id: crypto.randomUUID(), servidor: base, placa, orden: Date.now() * 1000 + (secuencia++ % 1000), intentos: 0 })
+
+  /** El catálogo como lo ve este teléfono: lo del servidor con los cambios aún en la cola encima. */
+  async function superponer(e: Espejo, ops?: Operacion[]): Promise<Datos> {
+    const unidades = new Map(e.unidades.map((u) => [u.placa, u]))
+    const fotos: Record<string, Foto[]> = Object.fromEntries(Object.entries(e.fotos).map(([p, l]) => [p, l.map((f) => ({ ...absoluta(f), estado: 'verificada' as const }))]))
+    for (const o of ops ?? await opsDe()) {
+      if (o.tipo === 'guardar') { if (!o.conflicto) unidades.set(o.placa, o.unidad) }
+      else if (o.tipo === 'borrar') { unidades.delete(o.placa); delete fotos[o.placa] }
+      else if (o.tipo === 'foto') {
+        if (!objetos.has(o.id)) objetos.set(o.id, URL.createObjectURL(o.blob))
+        ;(fotos[o.placa] ??= []).push({ id: o.id, placa: o.placa, orden: 999, url: objetos.get(o.id)!, sha256: o.sha256, huella: o.huella, estado: enVuelo === o.id ? 'subiendo' : 'pendiente' })
+      } else if (o.tipo === 'borrarFoto') fotos[o.placa] = (fotos[o.placa] ?? []).filter((f) => f.id !== o.foto)
+      else fotos[o.placa] = ordenarSegun(fotos[o.placa] ?? [], o.ids)
+    }
+    return { unidades: [...unidades.values()].map(normalizarUnidad), fotos }
+  }
+  const fotosVista = async (placa: string) => (await superponer(await espejoActual())).fotos[placa] ?? []
+
+  async function avisarCola() {
+    const ops = await opsDe()
+    const conflictos: Conflicto[] = ops.flatMap((o) => (o.tipo === 'guardar' && o.conflicto
+      ? [{ id: o.id, placa: o.placa, mia: o.unidad, servidor: o.conflicto.servidor, campos: o.conflicto.campos, mensaje: o.conflicto.mensaje, propuesta: o.conflicto.propuesta }] : []))
+    alCambiarUI?.({ tipo: 'cola', pendientes: ops.length - conflictos.length, placas: [...new Set(ops.map((o) => o.placa))], conflictos, rechazos: rechazos.splice(0) })
+  }
+
+  /** Envía una operación. 'listo': confirmada (o guardada como conflicto); 'otra-vez': se combinó y hay que reenviarla. */
+  async function enviar(o: Operacion): Promise<'listo' | 'otra-vez'> {
+    const cab: Record<string, string> = { 'X-Operacion': o.id }
+    if (o.tipo === 'guardar') {
+      const r = await pedirCrudo(`/catalogo/${o.placa}`, { method: 'PUT', body: JSON.stringify(o.unidad), headers: { ...cab, 'Content-Type': 'application/json', 'X-Edicion-Base': String(o.base) } })
+      const j = await r.json().catch(() => null)
+      if (r.status === 409 && j?.conflicto) {
+        const servidor = (j.actual ?? null) as Unidad | null
+        if (servidor) await fijarUnidad(servidor); else await quitarUnidad(o.placa)
+        if (servidor && o.original && o.intentos < 5) {
+          const { unida, choques } = combinar(o.unidad, o.original, servidor)
+          if (!choques.length) { // otro teléfono cambió otros datos: se juntan los dos cambios y se reenvían como operación NUEVA
+            await quitarOp(o.id)
+            await ponerOp({ ...o, id: crypto.randomUUID(), enviada: false, unidad: unida, base: Number(servidor.edicion ?? 0), original: servidor, intentos: o.intentos + 1 })
+            return 'otra-vez'
+          }
+          // Lo que no choca ya va combinado en la propuesta; la persona elige solo los datos que tocaron los dos
+          await ponerOp({ ...o, conflicto: { servidor, campos: choques, mensaje: String(j.error ?? 'Otro teléfono cambió los mismos datos.'), propuesta: unida } })
+        } else await ponerOp({ ...o, conflicto: { servidor, campos: (j.campos as string[]) ?? [], mensaje: String(j.error ?? 'Conflicto con el servidor.'), propuesta: servidor } })
+        const vista = (await superponer(await espejoActual())).unidades.find((x) => x.placa === o.placa)
+        if (vista) alCambiarUI?.({ tipo: 'unidad', unidad: vista }); else alCambiarUI?.({ tipo: 'borrada', placa: o.placa })
+        return 'listo'
+      }
+      if (!r.ok) throw new Error(j?.error ?? `El servidor respondió ${r.status}`)
+      const guardada = (j && j.placa ? j : o.unidad) as Unidad
+      await fijarUnidad(guardada)
+      await quitarOp(o.id)
+      // Solo si el servidor lo combinó con otros datos se redibuja (así no se pisa lo que la persona sigue escribiendo)
+      if (camposDistintos(guardada, o.unidad).length) alCambiarUI?.({ tipo: 'unidad', unidad: normalizarUnidad(guardada) })
+      return 'listo'
+    }
+    if (o.tipo === 'borrar') {
+      const r = await pedirCrudo(`/catalogo/${o.placa}`, { method: 'DELETE', headers: cab })
+      if (!r.ok && r.status !== 404) throw new Error((await r.json().catch(() => null))?.error ?? `El servidor respondió ${r.status}`)
+      await quitarUnidad(o.placa)
+    } else if (o.tipo === 'foto') {
+      // Con sus huellas: el servidor comprueba que llegó completa y no guarda dos veces la misma foto
+      const r = await pedirCrudo(`/fotos/${o.placa}`, { method: 'POST', body: o.blob, headers: { ...cab, 'Content-Type': 'image/jpeg', ...(o.sha256 ? { 'X-Sha256': o.sha256 } : {}), ...(o.huella ? { 'X-Huella': o.huella } : {}) } }, 180000)
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `El servidor respondió ${r.status}`)
+    } else if (o.tipo === 'borrarFoto') {
+      const r = await pedirCrudo(`/fotos/${o.placa}/${o.foto}`, { method: 'DELETE', headers: cab })
+      if (!r.ok && r.status !== 404) throw new Error((await r.json().catch(() => null))?.error ?? `El servidor respondió ${r.status}`)
+    } else {
+      const r = await pedirCrudo(`/fotos/${o.placa}/orden`, { method: 'PUT', body: JSON.stringify({ ids: o.ids }), headers: { ...cab, 'Content-Type': 'application/json' } })
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `El servidor respondió ${r.status}`)
+    }
+    await quitarOp(o.id)
+    if (o.tipo !== 'borrar') {
+      await fijarFotos(o.placa, await pedir<Foto[]>(`/fotos/${o.placa}`))
+      const u = objetos.get(o.id); if (u) { URL.revokeObjectURL(u); objetos.delete(o.id) }
+      alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
+    }
+    return 'listo'
+  }
+
+  /** Envía la cola en orden (una operación a la vez). Sin red se detiene y queda todo guardado para después. */
+  async function procesar(): Promise<void> {
+    if (procesando) { otraVez = true; return }
+    procesando = true
+    try {
+      for (;;) {
+        const ops = await opsDe()
+        const enConflicto = new Set(ops.filter((o) => o.tipo === 'guardar' && o.conflicto).map((o) => o.placa))
+        const o = ops.find((x) => !enConflicto.has(x.placa))
+        if (!o) break
+        enVuelo = o.id
+        if (!o.enviada) await ponerOp({ ...o, enviada: true }) // desde aquí su contenido ya no cambia
+        if (o.tipo === 'foto') alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
+        try {
+          await enviar(o)
+          if (estado === 'sin-conexion') fijarEstado('conectado') // la red volvió aunque el tiempo real no se haya cortado
+        } catch (e) {
+          if (e instanceof ErrorRed) { fijarEstado('sin-conexion'); break }
+          rechazos.push(`${o.placa}: ${(e as Error).message}`) // el servidor no lo acepta (p. ej., más de 15 fotos): se avisa y sale de la cola
+          await quitarOp(o.id)
+          if (o.tipo === 'foto') alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
+        } finally { enVuelo = null }
+      }
+    } finally {
+      procesando = false
+      await avisarCola()
+      if (otraVez) { otraVez = false; void procesar() }
+    }
+  }
+
+  /** Al reconectar: primero se envía lo pendiente y luego se trae SOLO lo que cambió (sincronización incremental). */
+  async function sincronizar() {
+    await procesar()
+    const e = await espejoActual()
+    if (!e.hasta) { alCambiarUI?.({ tipo: 'todo' }); return }
+    try {
+      const d = await pedir<{ completo?: boolean; hasta: number; unidades?: Unidad[]; borradas?: string[]; fotos?: Record<string, Foto[]> }>(`/catalogo/cambios?desde=${e.hasta}`)
+      if (d.completo) { alCambiarUI?.({ tipo: 'todo' }); return }
+      for (const u of d.unidades ?? []) await fijarUnidad(u)
+      for (const p of d.borradas ?? []) await quitarUnidad(p)
+      for (const [p, l] of Object.entries(d.fotos ?? {})) await fijarFotos(p, l)
+      e.hasta = d.hasta
+      await escribirEspejo(e)
+      const vista = await superponer(e)
+      for (const u of d.unidades ?? []) { const v = vista.unidades.find((x) => x.placa === u.placa); if (v) alCambiarUI?.({ tipo: 'unidad', unidad: v }) }
+      for (const p of d.borradas ?? []) alCambiarUI?.({ tipo: 'borrada', placa: p })
+      for (const p of Object.keys(d.fotos ?? {})) alCambiarUI?.({ tipo: 'fotos', placa: p, fotos: vista.fotos[p] ?? [] })
+    } catch {
+      alCambiarUI?.({ tipo: 'todo' })
+    }
+  }
+
   return {
     tipo: 'servidor',
     async cargar() {
-      const d = await pedir<{ unidades: Unidad[]; fotos: Record<string, Foto[]> }>('/catalogo')
-      return { unidades: d.unidades.map(normalizarUnidad), fotos: Object.fromEntries(Object.entries(d.fotos).map(([p, l]) => [p, l.map(absoluta)])) }
-    },
-    async guardar(u) { await pedir(`/catalogo/${u.placa}`, json('PUT', u)) },
-    async borrar(placa) { await pedir(`/catalogo/${placa}`, { method: 'DELETE' }) },
-    async subirFotos(placa, archivos) {
-      for (const a of archivos) {
-        const foto = await prepararFoto(a)
-        // Con sus huellas: el servidor comprueba que llegó completa y no guarda dos veces la misma foto
-        const [sha, huella] = await Promise.all([sha256Hex(foto), huellaImagen(foto)])
-        await pedir(`/fotos/${placa}`, { method: 'POST', body: foto, headers: { 'Content-Type': 'image/jpeg', ...(sha ? { 'X-Sha256': sha } : {}), ...(huella ? { 'X-Huella': huella } : {}) } })
+      try {
+        const d = await pedir<{ unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta?: number }>('/catalogo')
+        espejo = { clave: base, unidades: d.unidades, fotos: d.fotos, hasta: d.hasta ?? 0, guardado: '' }
+        await escribirEspejo(espejo)
+      } catch (e) {
+        if (!(e instanceof ErrorRed)) throw e
+        const m = await leerEspejo()
+        if (!m) throw new Error('Sin conexión con el servidor y aún no hay una copia del catálogo en este teléfono: se cargará al volver la señal.')
+        espejo = m
+        fijarEstado('sin-conexion')
       }
-      return (await pedir<Foto[]>(`/fotos/${placa}`)).map(absoluta)
+      const datos = await superponer(espejo)
+      void procesar()
+      return datos
+    },
+    async guardar(u) {
+      const ops = await opsDe()
+      // Varios cambios seguidos del mismo vehículo que aún NO salieron del teléfono se juntan en uno (con la versión sobre la
+      // que se empezó); si ya se intentó enviar, va una operación nueva. Uno en conflicto guarda lo último para elegir.
+      const previa = [...ops].reverse().find((o) => o.tipo === 'guardar' && o.placa === u.placa && o.id !== enVuelo && (!o.enviada || !!o.conflicto))
+      if (previa?.tipo === 'guardar') await ponerOp({ ...previa, unidad: u })
+      else {
+        const original = (await espejoActual()).unidades.find((x) => x.placa === u.placa) ?? null
+        await ponerOp({ ...nueva(u.placa), tipo: 'guardar', unidad: u, base: Number(original?.edicion ?? 0), original })
+      }
+      await procesar()
+    },
+    async borrar(placa) {
+      for (const o of await opsDe()) if (o.placa === placa && o.id !== enVuelo) await quitarOp(o.id) // lo pendiente de ese vehículo ya no hace falta
+      await ponerOp({ ...nueva(placa), tipo: 'borrar' })
+      await procesar()
+    },
+    async subirFotos(placa, archivos) {
+      const ops = await opsDe()
+      const ya = ((await espejoActual()).fotos[placa]?.length ?? 0) + ops.filter((o) => o.tipo === 'foto' && o.placa === placa).length
+      for (const a of archivos.slice(0, Math.max(0, MAX_FOTOS - ya))) {
+        const foto = await prepararFoto(a)
+        const [sha, huella] = await Promise.all([sha256Hex(foto), huellaImagen(foto)])
+        await ponerOp({ ...nueva(placa), tipo: 'foto', blob: foto, sha256: sha ?? '', huella: huella ?? null })
+      }
+      await procesar()
+      return fotosVista(placa)
     },
     async borrarFoto(placa, id) {
-      await pedir(`/fotos/${placa}/${id}`, { method: 'DELETE' })
-      return (await pedir<Foto[]>(`/fotos/${placa}`)).map(absoluta)
+      const enCola = (await opsDe()).find((o) => o.tipo === 'foto' && o.id === id)
+      if (enCola && enCola.id !== enVuelo) { await quitarOp(id); const u = objetos.get(id); if (u) { URL.revokeObjectURL(u); objetos.delete(id) } }
+      else await ponerOp({ ...nueva(placa), tipo: 'borrarFoto', foto: id })
+      await procesar()
+      return fotosVista(placa)
     },
-    async ordenarFotos(placa, ids) { return (await pedir<Foto[]>(`/fotos/${placa}/orden`, json('PUT', { ids }))).map(absoluta) },
+    async ordenarFotos(placa, ids) {
+      const pendientes = new Set((await opsDe()).filter((o) => o.tipo === 'foto').map((o) => o.id))
+      await ponerOp({ ...nueva(placa), tipo: 'ordenar', ids: ids.filter((id) => !pendientes.has(id)) })
+      await procesar()
+      return fotosVista(placa)
+    },
+    async resolverConflicto(id, elegida) {
+      const o = (await opsDe()).find((x) => x.id === id)
+      if (!o || o.tipo !== 'guardar') return
+      await quitarOp(id)
+      if (elegida) {
+        const servidor = o.conflicto?.servidor ?? null
+        await ponerOp({ ...nueva(o.placa), tipo: 'guardar', unidad: elegida, base: Number(servidor?.edicion ?? 0), original: servidor })
+      }
+      await procesar()
+      const vista = (await superponer(await espejoActual())).unidades.find((x) => x.placa === o.placa)
+      if (vista) alCambiarUI?.({ tipo: 'unidad', unidad: vista })
+    },
     escuchar(alCambiar, alEstado) {
+      alCambiarUI = alCambiar
+      alEstadoUI = alEstado
       let ws: WebSocket | null = null, cerrado = false, espera = 1000, reloj = 0
       const conectar = () => {
-        alEstado('conectando')
+        clearTimeout(reloj)
+        fijarEstado('conectando')
         ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws?clave=${encodeURIComponent(c.clave)}`)
-        ws.onmessage = (m) => {
+        ws.onmessage = async (m) => {
           if (m.data === 'pong') return
           const e = JSON.parse(String(m.data)) as { tipo: string; origen?: string } & Record<string, unknown>
-          if (e.tipo === 'hola') { espera = 1000; alEstado('conectado'); alCambiar({ tipo: 'todo' }); return }
+          if (e.tipo === 'hola') { espera = 1000; fijarEstado('conectado'); void sincronizar(); return }
           if (e.origen === cliente) return // cambio propio: ya está aplicado en pantalla
           const ev = e as unknown as Evento
-          alCambiar(ev.tipo === 'fotos' ? { ...ev, fotos: ev.fotos.map(absoluta) } : ev.tipo === 'unidad' ? { ...ev, unidad: normalizarUnidad(ev.unidad) } : ev)
+          // La copia de lectura se mantiene al día con lo que cambian los otros teléfonos
+          if (ev.tipo === 'unidad') await fijarUnidad(ev.unidad)
+          else if (ev.tipo === 'borrada') await quitarUnidad(ev.placa)
+          else if (ev.tipo === 'fotos') await fijarFotos(ev.placa, ev.fotos)
+          if (ev.tipo === 'fotos') alCambiar({ tipo: 'fotos', placa: ev.placa, fotos: await fotosVista(ev.placa) })
+          else if (ev.tipo === 'unidad') {
+            const v = (await superponer(await espejoActual())).unidades.find((x) => x.placa === ev.unidad.placa)
+            alCambiar({ tipo: 'unidad', unidad: v ?? normalizarUnidad(ev.unidad) })
+          } else alCambiar(ev)
         }
         ws.onclose = () => {
           if (cerrado) return
@@ -209,14 +492,24 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
             .then((r) => (r.status === 401 || r.status === 429 ? 'clave-incorrecta' as const : 'sin-conexion' as const), () => 'sin-conexion' as const)
             .then((e) => {
               if (cerrado) return
-              alEstado(e)
+              fijarEstado(e)
               reloj = window.setTimeout(conectar, e === 'clave-incorrecta' ? 120000 : espera)
               espera = Math.min(espera * 2, 15000)
             })
         }
       }
+      // Al volver la señal del teléfono no se espera al próximo reintento: se envía la cola y se reconecta si hace falta
+      const alVolver = () => {
+        if (cerrado) return
+        void sincronizar()
+        if (ws?.readyState !== WebSocket.OPEN) { espera = 1000; conectar() }
+      }
+      addEventListener('online', alVolver)
+      // Con cambios en la cola se reintenta cada 20 s (la conexión en tiempo real puede seguir abierta aunque falle la red)
+      const reintento = window.setInterval(() => { void opsDe().then((o) => { if (o.some((x) => !(x.tipo === 'guardar' && x.conflicto))) void procesar() }) }, 20000)
       conectar()
-      return () => { cerrado = true; clearTimeout(reloj); ws?.close() }
+      void avisarCola()
+      return () => { cerrado = true; clearTimeout(reloj); clearInterval(reintento); removeEventListener('online', alVolver); ws?.close(); alCambiarUI = null; alEstadoUI = null }
     },
   }
 }

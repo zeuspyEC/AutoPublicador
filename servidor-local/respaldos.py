@@ -16,7 +16,7 @@ completa conserva la actual (los teléfonos siguen conectados). «ensayo» prueb
 tocar producción: lo arma en una carpeta temporal, enciende ahí un servidor aparte y comprueba vehículos y fotos.
 
 Uso: python respaldos.py crear [--motivo M] [--podar] | lista | verificar ID | contenido ID | extraer ID CARPETA [--sin-clave] |
-     restaurar-vehiculo ID PLACA | ensayo [ID] | podar | metricas        (--json: salida para programas)
+     restaurar-vehiculo ID PLACA | ensayo [ID] | copia-visible [CARPETA] | podar | metricas        (--json: salida para programas)
 Variables: AP_DATOS, AP_BASE, AP_RESPALDOS, AP_PUERTO, AP_RET_DIAS (7), AP_RET_SEMANAS (4), AP_RET_MESES (6)
 """
 from __future__ import annotations
@@ -595,6 +595,110 @@ def ultimo_ensayo(r: Rutas) -> dict | None:
     return e if isinstance(e, dict) else None
 
 
+# ───────────────────────── copia visible (almacenamiento del teléfono) ─────────────────────────
+NOMBRE_SEGURO = re.compile(r"[^A-Za-z0-9ÁÉÍÓÚÑÜáéíóúñü .,()_-]+")
+LEEME_VISIBLE = """AutoPublicador — copia visible del servidor del negocio
+==========================================================
+
+Esta carpeta la mantiene sola el servidor (cada punto de restauración: 03, 13 y 20 h). Está fuera de la carpeta
+privada de Termux: la ves en el administrador de archivos y en la galería, y sigue aquí aunque se desinstale Termux.
+
+  fotos/       una carpeta por vehículo («PLACA - Marca Modelo Año»), con las fotos en el orden del catálogo
+  fotos/quitados/   vehículos o fotos que se quitaron del catálogo (no se borran solos; bórralos tú si ya no sirven)
+  respaldos/   las copias completas más recientes (catálogo, fotos, clave y ajustes): se restauran con
+               «autopublicador importar respaldos/<archivo>.tar.gz» en este u otro teléfono o computadora
+  vehiculos.csv   lista de vehículos (ábrela con Excel u Hojas de cálculo)
+
+Los originales (y los puntos de restauración) siguen en el servidor: borrar algo aquí no borra nada del catálogo.
+Para tener una copia fuera del teléfono, copia la carpeta «respaldos» a una computadora o a una memoria.
+"""
+
+
+def copia_visible(r: Rutas, destino: Path, copias: int = 3) -> dict:
+    """Copia que la persona VE en el administrador de archivos del teléfono, fuera de la carpeta privada de Termux (así
+    también sobrevive si se desinstala Termux): las fotos de cada vehículo en su carpeta y en el orden del catálogo, las
+    copias completas más recientes (restaurables) y la lista de vehículos. Nunca borra algo que no tenga en otro lado:
+    lo quitado del catálogo pasa a fotos/quitados/; solo las copias completas viejas se reemplazan por las nuevas."""
+    destino = Path(destino)
+    db = r.datos / "autopublicador.db"
+    if not db.is_file():
+        raise ErrorRespaldo("Aún no hay datos que copiar.")
+    c = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    try:
+        unidades = {p: json.loads(d) for p, d in c.execute("SELECT placa, datos FROM unidades")}
+        fotos: dict[str, list[str]] = {}
+        for ident, placa in c.execute("SELECT id, placa FROM fotos ORDER BY placa, orden, creado"):
+            fotos.setdefault(placa, []).append(ident)
+    finally:
+        c.close()
+    raiz_fotos, quitados = destino / "fotos", destino / "fotos" / "quitados"
+    quitados.mkdir(parents=True, exist_ok=True)
+    cuenta = {"copiadas": 0, "renombradas": 0, "aQuitados": 0}
+
+    def a_quitados(origen: Path, sub: str = "") -> None:
+        final = quitados / sub / origen.name
+        final.parent.mkdir(parents=True, exist_ok=True)
+        if final.exists():
+            final = final.with_name(f"{final.stem}-{datetime.now().strftime('%Y%m%d%H%M%S')}{final.suffix}")
+        shutil.move(str(origen), str(final))
+        cuenta["aQuitados"] += 1
+
+    existentes = {d.name.split(" ")[0]: d for d in raiz_fotos.iterdir() if d.is_dir() and d != quitados}
+    for placa, d in existentes.items():  # vehículos que ya no están en el catálogo
+        if placa not in unidades:
+            a_quitados(d)
+    for placa in sorted(unidades):
+        ids = fotos.get(placa, [])
+        nombre = NOMBRE_SEGURO.sub("", f"{placa} - {resumen_vehiculo(unidades[placa])}").strip()[:80]
+        carpeta = raiz_fotos / nombre
+        previa = existentes.get(placa)
+        if previa and previa.exists() and previa != carpeta:
+            previa.rename(carpeta)  # cambió la descripción (llegaron los datos oficiales)
+            cuenta["renombradas"] += 1
+        if not ids and not carpeta.exists():
+            continue
+        carpeta.mkdir(exist_ok=True)
+        deseados = {f"{i + 1:02d}-{ident[:8]}.jpg": ident for i, ident in enumerate(ids)}
+        for f in list(carpeta.glob("*.jpg")):
+            if f.name in deseados:
+                continue
+            ident8 = f.stem[3:11]
+            nuevo = next((n for n, i in deseados.items() if i[:8] == ident8), None)
+            if nuevo and not (carpeta / nuevo).exists():
+                f.rename(carpeta / nuevo)  # otro orden en el catálogo
+                cuenta["renombradas"] += 1
+            elif not nuevo:
+                a_quitados(f, placa)  # foto quitada del vehículo (sigue en los puntos de restauración)
+        for n, ident in deseados.items():
+            origen, final = r.datos / "fotos" / placa / f"{ident}.jpg", carpeta / n
+            if origen.is_file() and not (final.exists() and final.stat().st_size == origen.stat().st_size):
+                parcial = final.with_name(final.name + ".parcial")
+                shutil.copyfile(origen, parcial)
+                os.replace(parcial, final)
+                cuenta["copiadas"] += 1
+    # Copias completas: las más recientes, tal cual (se restauran con «autopublicador importar»)
+    carpeta_resp = destino / "respaldos"
+    carpeta_resp.mkdir(parents=True, exist_ok=True)
+    completas = sorted(r.raiz.parent.glob("autopublicador-*.tar.gz"), reverse=True)[:copias]
+    for a in completas:
+        final = carpeta_resp / a.name
+        if not (final.exists() and final.stat().st_size == a.stat().st_size):
+            parcial = final.with_name(final.name + ".parcial")
+            shutil.copyfile(a, parcial)
+            os.replace(parcial, final)
+    nombres = {a.name for a in completas}
+    for viejo in carpeta_resp.glob("autopublicador-*.tar.gz"):
+        if viejo.name not in nombres:
+            viejo.unlink()  # copia de una copia completa que ya tiene una más nueva aquí y su original en el servidor
+    # Lista legible (Excel abre bien las tildes con la marca BOM y el punto y coma)
+    filas = ["placa;vehiculo;precio;estado;fotos"] + [
+        f"{p};{resumen_vehiculo(u).replace(';', ',')};{u.get('precio', '')};{u.get('estado', '')};{len(fotos.get(p, []))}" for p, u in sorted(unidades.items())]
+    escribir_atomico(destino / "vehiculos.csv", ("﻿" + "\n".join(filas) + "\n").encode("utf-8"))
+    escribir_atomico(destino / "LEEME.txt", LEEME_VISIBLE.encode("utf-8"))
+    return {"destino": str(destino), "vehiculos": len(unidades), "fotos": sum(len(x) for p, x in fotos.items() if p in unidades),
+            "respaldos": [a.name for a in completas], **cuenta}
+
+
 def metricas(r: Rutas, ahora: datetime | None = None) -> dict:
     """Tamaños REALES (nada estimado a ojo): base de datos, fotos originales, puntos, disco, crecimiento medido con los
     puntos de los últimos 30 días y lo que liberaría la retención con los puntos ya vencidos."""
@@ -654,6 +758,9 @@ def texto(orden: str, x) -> str:
                 f"libre en el teléfono: {tam(x['libre'])} · se conservan {ret['dias']} días completos, {ret['semanas']} semanas y {ret['meses']} meses.\n"
                 f"  Base de datos {tam(x['baseDatos'])} · {x['fotosOriginales']['cantidad']} fotos originales {tam(x['fotosOriginales']['bytes'])} · "
                 f"crecimiento ≈ {tam(x['crecimientoDiario'])} por día · {ensayo_txt}.")
+    if orden == "copia-visible":
+        return (f"✔ Copia visible al día en {x['destino']}: {x['vehiculos']} vehículos, {x['fotos']} fotos "
+                f"({x['copiadas']} copiadas ahora, {x['renombradas']} reordenadas, {x['aQuitados']} a «quitados») y {len(x['respaldos'])} copias completas.")
     if orden == "ensayo":
         if x["ok"]:
             return (f"✔ Ensayo de restauración del punto {x['id']}: {x['unidades']} vehículos y {x['fotosVerificadas']} de {x['fotos']} fotos "
@@ -705,6 +812,9 @@ def main(argv: list[str]) -> int:
             salida = extraer(r, pos[1], Path(pos[2]), con_clave="--sin-clave" not in argv)
         elif orden == "ensayo" and len(argv) <= 2:
             salida = ensayo(r, argv[1] if len(argv) == 2 else None)
+        elif orden == "copia-visible" and len(argv) <= 2:
+            destino = argv[1] if len(argv) == 2 else os.environ.get("AP_COPIA_VISIBLE") or str(Path.home() / "storage" / "shared" / "AutoPublicador")
+            salida = copia_visible(r, Path(destino))
         elif orden == "restaurar-vehiculo" and len(argv) == 3:
             salida = restaurar_vehiculo(r, argv[1], argv[2])
         elif orden == "podar":

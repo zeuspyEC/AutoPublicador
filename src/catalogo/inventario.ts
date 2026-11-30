@@ -29,6 +29,7 @@ export interface Unidad {
   negociable: boolean
   estado: EstadoUnidad
   actualizado?: string
+  edicion?: number // versión del registro en el servidor del negocio (la pone el servidor; sube con cada cambio)
   precioAnterior?: number // si el precio bajó: se muestra «Antes $X» en el PDF, WhatsApp y AutoPublicador
   manual?: Partial<Record<CampoManual, string>> // correcciones del vendedor cuando las fuentes no traen el dato o lo traen mal
 }

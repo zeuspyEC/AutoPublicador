@@ -1,0 +1,54 @@
+// Trabajo sin conexión: guarda la APP (páginas, código, letras e íconos) para poder abrirla sin señal. Nunca guarda datos
+// del servidor del negocio ni claves: los datos los guarda la app en su copia de lectura y su cola (IndexedDB).
+//  · Páginas: primero la red (así llegan las actualizaciones); sin señal, la copia guardada.
+//  · Archivos con huella en el nombre (assets/…-abc123.js): la copia guardada, porque nunca cambian.
+// Cada versión de la app usa su propio almacén (?v=) y al activarse borra los de versiones anteriores.
+const VERSION = new URL(self.location.href).searchParams.get('v') || 'sin-version'
+const ALMACEN = `ap-app-${VERSION}`
+const RAIZ = new URL('./', self.location.href).pathname // /AutoPublicador/
+const PAGINAS = ['', 'catalogo/', 'placas/'].map((p) => RAIZ + p)
+
+async function guardarApp() {
+  const c = await caches.open(ALMACEN)
+  const archivos = new Set([RAIZ + 'favicon.svg', RAIZ + 'icono-192.png', RAIZ + 'manifest.webmanifest'])
+  for (const pagina of PAGINAS) {
+    try {
+      const r = await fetch(pagina, { cache: 'no-cache' })
+      if (!r.ok) continue
+      const html = await r.clone().text()
+      await c.put(pagina, r)
+      for (const m of html.matchAll(/(?:src|href)="([^"]+\.(?:js|css|png|svg|webmanifest))"/g)) archivos.add(new URL(m[1], new URL(pagina, self.location.href)).pathname)
+    } catch { /* sin red al instalar: se guarda en el próximo uso */ }
+  }
+  // Las letras (woff2) van dentro de los CSS
+  for (const a of [...archivos].filter((x) => x.endsWith('.css'))) {
+    try {
+      const css = await (await fetch(a)).text()
+      for (const m of css.matchAll(/url\(([^)]+\.woff2)\)/g)) archivos.add(new URL(m[1].replace(/["']/g, ''), new URL(a, self.location.href)).pathname)
+    } catch { /* se guardan al usarse */ }
+  }
+  await Promise.all([...archivos].map((a) => c.add(a).catch(() => {})))
+}
+
+self.addEventListener('install', (e) => { e.waitUntil(guardarApp().then(() => self.skipWaiting())) })
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('ap-app-') && k !== ALMACEN).map((k) => caches.delete(k)))).then(() => self.clients.claim()))
+})
+
+self.addEventListener('fetch', (e) => {
+  const r = e.request
+  const url = new URL(r.url)
+  // Solo la app (mismo origen y dentro de /AutoPublicador/): las consultas, el catálogo y las fotos del servidor van directo
+  if (r.method !== 'GET' || url.origin !== self.location.origin || !url.pathname.startsWith(RAIZ) || url.pathname.endsWith('/sw.js')) return
+  if (r.mode === 'navigate') {
+    e.respondWith(fetch(r).then((resp) => {
+      if (resp.ok) { const copia = resp.clone(); caches.open(ALMACEN).then((c) => c.put(url.pathname, copia)) }
+      return resp
+    }).catch(async () => (await caches.match(url.pathname, { ignoreSearch: true })) || (await caches.match(RAIZ)) || Response.error()))
+    return
+  }
+  e.respondWith(caches.match(url.pathname).then((guardado) => guardado || fetch(r).then((resp) => {
+    if (resp.ok && /\/assets\//.test(url.pathname)) { const copia = resp.clone(); caches.open(ALMACEN).then((c) => c.put(url.pathname, copia)) }
+    return resp
+  })))
+})

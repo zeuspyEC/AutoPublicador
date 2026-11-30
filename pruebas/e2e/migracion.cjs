@@ -26,8 +26,14 @@ async function sembrar(p, unidades, fotos) {
   await p.evaluate(async (unidades, fotos) => {
     localStorage.setItem('ap.catalogo', JSON.stringify(unidades))
     const db = await new Promise((ok, mal) => {
-      const r = indexedDB.open('ap-catalogo', 2)
-      r.onupgradeneeded = () => r.result.createObjectStore('imagenes', { keyPath: 'id' }).createIndex('placa', 'placa')
+      // Misma versión y almacenes que la app (v3: imágenes, cola sin conexión y copia de lectura)
+      const r = indexedDB.open('ap-catalogo', 3)
+      r.onupgradeneeded = () => {
+        const db = r.result
+        if (!db.objectStoreNames.contains('imagenes')) db.createObjectStore('imagenes', { keyPath: 'id' }).createIndex('placa', 'placa')
+        if (!db.objectStoreNames.contains('cola')) db.createObjectStore('cola', { keyPath: 'id' })
+        if (!db.objectStoreNames.contains('espejo')) db.createObjectStore('espejo', { keyPath: 'clave' })
+      }
       r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error)
     })
     for (const [i, f] of fotos.entries()) {
