@@ -70,8 +70,8 @@ export function Ajustes({ perfil, ajustes, guardarPerfil, guardarAjustes, borrar
 
       <RespuestasPropias ajustes={ajustes} set={set} />
 
-      <section className="tarjeta">
-        <h2>Búsqueda en Google (opcional)</h2>
+      <details className="tarjeta">
+        <summary><strong>Búsqueda en Google (avanzado: no hace falta, la app ya investiga sola)</strong></summary>
         <p className="ayuda">
           Wikipedia da los datos generales del modelo. Para buscar en Google los datos exactos de la versión y el año
           (con los enlaces consultados), pega una clave gratuita de Google AI Studio:
@@ -114,7 +114,7 @@ export function Ajustes({ perfil, ajustes, guardarPerfil, guardarAjustes, borrar
             )}
           </>
         )}
-      </section>
+      </details>
 
       <details className="tarjeta">
         <summary><strong>Consultas de placas (avanzado)</strong></summary>

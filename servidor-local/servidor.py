@@ -18,6 +18,7 @@ Uso:  .venv\\Scripts\\python servidor.py      (o iniciar.bat)     Variables: AP_
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -518,7 +519,7 @@ def json_r(cuerpo: Any, estado: int = 200, **extra) -> web.Response:
 
 # Intentos fallidos con la clave por cliente: 10 en 10 minutos → espera (429). Detrás del túnel de Cloudflare todo llega
 # desde 127.0.0.1, así que ahí cuenta la IP real que informa Cloudflare.
-FALLOS_CLAVE: dict[str, list[float]] = {}
+FALLOS_CLAVE: dict[str, dict[str, float]] = {}  # cliente → {huella de la clave fallida: cuándo}
 MAX_FALLOS, VENTANA_FALLOS = 10, 600
 
 
@@ -533,7 +534,9 @@ def quien(request: web.Request) -> str:
 
 def bloqueado(cliente: str) -> bool:
     ahora = time.time()
-    intentos = [t for t in FALLOS_CLAVE.get(cliente, []) if ahora - t < VENTANA_FALLOS]
+    # Solo cuentan claves DISTINTAS: una app que reintenta con una clave vieja suma una sola vez (no es un ataque);
+    # adivinar claves sí suma una por cada intento
+    intentos = {h: t for h, t in FALLOS_CLAVE.get(cliente, {}).items() if ahora - t < VENTANA_FALLOS}
     if intentos:
         FALLOS_CLAVE[cliente] = intentos
     else:
@@ -551,7 +554,7 @@ def con_clave(handler):
         if not hmac.compare_digest(dada.encode(), request.app[CLAVE_ACCESO].encode()):
             if len(FALLOS_CLAVE) > 5000:
                 FALLOS_CLAVE.clear()
-            FALLOS_CLAVE.setdefault(cliente, []).append(time.time())
+            FALLOS_CLAVE.setdefault(cliente, {})[hashlib.sha256(dada.encode()).hexdigest()[:16]] = time.time()
             return json_r({"error": "Clave de acceso incorrecta."}, 401)
         return await handler(request)
     return envuelto

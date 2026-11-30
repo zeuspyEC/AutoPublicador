@@ -170,7 +170,7 @@ function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; 
   return (
     <details className="tarjeta conexion" open={!!estado.error || !actual || conexion === 'clave-incorrecta'}>
       <summary>
-        <span className={`estado-conexion ${conexion}`} role="status">{etiqueta}</span>
+        <span className={`estado-conexion ${conexion === 'sin-conexion' ? 'desconectado' : conexion}`} role="status">{etiqueta}</span>
         <span className="ayuda">Catálogo compartido con tu equipo</span>
       </summary>
       {sugerido && <p className="aviso">Abriste el catálogo desde el servidor del negocio: escribe su clave para ver y editar el catálogo compartido.</p>}
@@ -186,6 +186,7 @@ function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; 
         <summary>Otra dirección de servidor (opcional)</summary>
         <label className="campo"><span>Dirección del servidor</span><input id="direccion-servidor" className="entrada" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" /></label>
       </details>
+      {repo.tipo === 'servidor' && locales > 0 && <p className="aviso">Tienes {locales} {locales === 1 ? 'vehículo guardado' : 'vehículos guardados'} solo en este teléfono, con sus fotos (no se perdieron). Toca «Pasar {locales} de este teléfono al servidor» para que tu equipo los vea.</p>}
       <div className="fila">
         <button type="button" className="boton principal" disabled={!url || !clave.trim() || estado.probando} onClick={() => void conectar()}>{estado.probando ? 'Conectando…' : actual ? 'Guardar y reconectar' : 'Conectar'}</button>
         {actual && <button type="button" className="boton secundario" onClick={() => { guardarServidor(null); setUrl(SERVIDOR_PLACAS); setClave(''); setEstado({}); alCambiar() }}>Desconectar (usar solo este teléfono)</button>}

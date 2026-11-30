@@ -162,9 +162,14 @@ class Proteccion(Api):
 
     async def test_freno_tras_10_fallos_por_cliente(self):
         s.FALLOS_CLAVE.clear()
-        for _ in range(10):
-            self.assertEqual((await self.client.get("/catalogo", headers={"X-Clave": "mala"})).status, 401)
-        self.assertEqual((await self.client.get("/catalogo", headers={"X-Clave": "mala"})).status, 429)
+        # La misma clave vieja muchas veces (una app reintentando) no bloquea
+        for _ in range(30):
+            self.assertEqual((await self.client.get("/catalogo", headers={"X-Clave": "vieja"})).status, 401)
+        self.assertEqual((await self.client.get("/catalogo", headers=self.h())).status, 200)
+        s.FALLOS_CLAVE.clear()
+        for i in range(10):  # 10 claves distintas = alguien adivinando
+            self.assertEqual((await self.client.get("/catalogo", headers={"X-Clave": f"mala{i}"})).status, 401)
+        self.assertEqual((await self.client.get("/catalogo", headers={"X-Clave": "otra"})).status, 429)
         self.assertEqual((await self.client.get("/catalogo", headers=self.h())).status, 429)  # bloqueado aunque acierte
         # Por el túnel cuenta la IP real que informa Cloudflare: otro visitante no queda bloqueado
         otra = {"X-Clave": self.clave, "Cf-Connecting-Ip": "203.0.113.7"}
@@ -192,7 +197,7 @@ class Proteccion(Api):
             self.assertEqual((r.status, r.headers.get("X-AP-Servidor")), (200, "1"))
             self.assertEqual((await self.client.get("/catalogo", headers={**tunel, "X-AP-Puerta": "mala"})).status, 403)
             for _ in range(10):
-                await self.client.get("/catalogo", headers={**puerta, "X-Clave": "mala"})
+                await self.client.get("/catalogo", headers={**puerta, "X-Clave": f"mala{_}"})
             self.assertEqual((await self.client.get("/catalogo", headers={**self.h(), **puerta})).status, 429)
             otro = {**puerta, "X-AP-Cliente": "203.0.113.51"}  # otro cliente detrás de la misma puerta: no se bloquea
             self.assertEqual((await self.client.get("/catalogo", headers={**self.h(), **otro})).status, 200)

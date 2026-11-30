@@ -40,7 +40,7 @@
 .estado-conexion { font-weight: 700; font-size: .95rem; }
 .estado-conexion.conectado { color: var(--exito); }
 .estado-conexion.conectando { color: var(--alerta); }
-.estado-conexion.sin-conexion { color: var(--peligro); }
+.estado-conexion.desconectado, .estado-conexion.clave-incorrecta { color: var(--peligro); }
 .conexion code { font-size: .85em; }
 
 .fila.botones { display: flex; flex-wrap: wrap; gap: .5rem; }
