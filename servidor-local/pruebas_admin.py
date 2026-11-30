@@ -265,6 +265,25 @@ class RespaldosYRegistros(Base):
         self.assertEqual((await self.client.get("/api/registros/..%2F..%2Fetc%2Fpasswd")).status, 404)
         self.assertEqual((await self.client.get("/api/registros/otro")).status, 404)
 
+    async def test_el_panel_nunca_muestra_la_clave_del_negocio(self):
+        """El rol «lector» ve los registros, pero la clave (y el secreto de la puerta) salen tapados."""
+        clave = "ClaveDelNegocio_123456789"
+        (self.base / "datos").mkdir()
+        (self.base / "datos" / "clave.txt").write_text(clave + "\n", encoding="utf-8")
+        (self.base / "arranque.log").write_text(
+            f"  Clave de la app:       {clave}\n"
+            f"    Desde cualquier lugar: https://ejemplo.github.io/AutoPublicador/catalogo/#clave={clave}\n"
+            "PUERTA_SECRETO=abcdefghijklmnopqrstuvwxyz0123456789\n"
+            f"otra línea con la clave suelta {clave} en medio\n", encoding="utf-8")
+        await self.entrar("lector", "clave-segura-2")
+        lineas = (await (await self.client.get("/api/registros/arranque")).json())["lineas"]
+        self.assertEqual(len(lineas), 4)
+        texto = "\n".join(lineas)
+        self.assertNotIn(clave, texto)
+        self.assertNotIn("abcdefghijklmnopqrstuvwxyz", texto)
+        self.assertIn("#clave=••••", texto)
+        self.assertEqual(a.ocultar_secretos("Tarea vieja: #clave=" + clave), "Tarea vieja: #clave=••••")
+
     async def test_registro_en_vivo(self):
         ruta = self.base / "registro.log"
         ruta.write_text("vieja\n", encoding="utf-8")

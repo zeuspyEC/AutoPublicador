@@ -172,11 +172,32 @@ class Proteccion(Api):
         for i in range(10):  # 10 claves distintas = alguien adivinando
             self.assertEqual((await self.client.get("/catalogo", headers={"X-Clave": f"mala{i}"})).status, 401)
         self.assertEqual((await self.client.get("/catalogo", headers={"X-Clave": "otra"})).status, 429)
-        self.assertEqual((await self.client.get("/catalogo", headers=self.h())).status, 429)  # bloqueado aunque acierte
+        # Con la clave correcta se entra igual: otro teléfono con la misma IP (datos móviles) no queda frenado
+        self.assertEqual((await self.client.get("/catalogo", headers=self.h())).status, 200)
+        self.assertEqual((await self.client.get("/catalogo", headers={"X-Clave": "otra-mas"})).status, 429)
         # Por el túnel cuenta la IP real que informa Cloudflare: otro visitante no queda bloqueado
         otra = {"X-Clave": self.clave, "Cf-Connecting-Ip": "203.0.113.7"}
         self.assertEqual((await self.client.get("/catalogo", headers=otra)).status, 200)
         s.FALLOS_CLAVE.clear()
+
+    async def test_borrar_foto_no_sale_de_su_carpeta(self):
+        """Un identificador de foto con «../» no puede borrar archivos de otras carpetas."""
+        await self.client.put("/catalogo/PRB0123", json={"placa": "PRB0123", "precio": 1000}, headers=self.h())
+        victima = Path(self.tmp.name) / "fotos" / "importante.jpg"
+        victima.parent.mkdir(parents=True, exist_ok=True)
+        victima.write_bytes(b"no borrar")
+        for ident in ("..%2Fimportante", "..%2F..%2Ffotos%2Fimportante", "%2E%2E%2Fimportante"):
+            r = await self.client.delete(f"/fotos/PRB0123/{ident}", headers=self.h())
+            self.assertIn(r.status, (400, 404))
+        self.assertTrue(victima.exists())
+
+    async def test_pedidos_mal_formados_responden_400(self):
+        r = await self.client.put("/catalogo/PRB0123", data="{no es json", headers={**self.h(), "Content-Type": "application/json"})
+        self.assertEqual(r.status, 400)
+        self.assertIn("error", await r.json())
+        self.assertEqual((await self.client.get("/cambios?limite=muchos", headers=self.h())).status, 400)
+        r = await self.client.get("/catalogo", headers=self.h())
+        self.assertEqual(r.headers.get("Cache-Control"), "no-store")
 
     async def test_clave_en_la_direccion_solo_para_ws(self):
         s.FALLOS_CLAVE.clear()
@@ -200,7 +221,8 @@ class Proteccion(Api):
             self.assertEqual((await self.client.get("/catalogo", headers={**tunel, "X-AP-Puerta": "mala"})).status, 403)
             for _ in range(10):
                 await self.client.get("/catalogo", headers={**puerta, "X-Clave": f"mala{_}"})
-            self.assertEqual((await self.client.get("/catalogo", headers={**self.h(), **puerta})).status, 429)
+            self.assertEqual((await self.client.get("/catalogo", headers={**puerta, "X-Clave": "mala-otra"})).status, 429)
+            self.assertEqual((await self.client.get("/catalogo", headers={**self.h(), **puerta})).status, 200)
             otro = {**puerta, "X-AP-Cliente": "203.0.113.51"}  # otro cliente detrás de la misma puerta: no se bloquea
             self.assertEqual((await self.client.get("/catalogo", headers={**self.h(), **otro})).status, 200)
             # Sin túnel (Tailscale o el propio teléfono) todo sigue igual
@@ -379,10 +401,27 @@ class SinConexion(Integridad):
     async def test_misma_placa_registrada_en_dos_telefonos(self):
         await self.poner(self.unidad("ABC1234", kilometraje="120000"))
         estado, r = await self.poner(self.unidad("ABC1234", color="Azul", kilometraje="99000"), **{"X-Edicion-Base": "0"})
-        self.assertEqual(estado, 200)
-        self.assertEqual((r["color"], r["kilometraje"]), ("Azul", "120000"))  # lo vacío se completa; lo distinto no se pisa
-        self.assertEqual([c["campo"] for c in r["_conflictos"]], ["kilometraje"])
+        # El teléfono la creía nueva y otro ya la registró: nada se pisa ni se descarta; el teléfono combina o la persona elige
+        self.assertEqual(estado, 409)
+        self.assertEqual(sorted(r["campos"]), ["color", "kilometraje"])
+        self.assertEqual((r["actual"]["kilometraje"], r["actual"]["color"]), ("120000", ""))
         self.assertEqual(len(self.alm.unidades()), 1)
+
+    async def test_vehiculo_anterior_sin_edicion_se_actualiza(self):
+        """Un vehículo guardado antes de v1.2.0 no tiene «edicion»: el teléfono manda base 0 y el cambio SE GUARDA
+        (antes el servidor «completaba» y respondía 200 dejando el precio y el estado viejos)."""
+        import json as _json
+        viejo = self.unidad("PRB0123", precio=5000)
+        self.alm.db.execute("INSERT INTO unidades VALUES (?, ?, ?)", ("PRB0123", _json.dumps(viejo), "2026-11-20T00:00:00Z"))
+        self.alm.db.commit()
+        estado, r = await self.poner(self.unidad("PRB0123", precio=4500, estado="vendido", negociable=False), **{"X-Edicion-Base": "0"})
+        self.assertEqual(estado, 200)
+        guardado = self.alm.unidad("PRB0123")
+        self.assertEqual((guardado["precio"], guardado["estado"], guardado["negociable"], guardado["edicion"]), (4500, "vendido", False, 1))
+        # Otro teléfono que aún tenía la copia sin edición cambia otro dato: conflicto (409) para combinar, no se pierde nada
+        estado, r = await self.poner(self.unidad("PRB0123", precio=5000, color="Gris"), **{"X-Edicion-Base": "0"})
+        self.assertEqual(estado, 409)
+        self.assertEqual(self.alm.unidad("PRB0123")["precio"], 4500)
 
     async def test_quitado_en_otro_telefono(self):
         estado, r = await self.poner(self.unidad("ABC1234"), **{"X-Edicion-Base": "4"})

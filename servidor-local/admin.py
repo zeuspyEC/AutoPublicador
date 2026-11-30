@@ -46,6 +46,21 @@ SESION_INACTIVA = 2 * 3600      # y se cierra tras 2 horas sin uso
 MAX_FALLOS_IP, MAX_FALLOS_USUARIO, VENTANA_FALLOS = 5, 10, 15 * 60
 NOMBRE_VALIDO = re.compile(r"^[a-z0-9_.-]{2,32}$")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Secretos que nunca se muestran en el panel (registros, salida de tareas): la clave del negocio y el de la puerta.
+# Un usuario «lector» ve los registros, pero no puede sacar de ahí la clave que da control del catálogo.
+SECRETO_EN_TEXTO = re.compile(r"((?:#|\b)clave=|Clave de la app:\s*|PUERTA_SECRETO=|X-Clave:\s*)[A-Za-z0-9_-]{8,}", re.I)
+
+
+def ocultar_secretos(linea: str, base: Path | None = None) -> str:
+    linea = SECRETO_EN_TEXTO.sub(r"\1••••", linea)
+    if base is not None:
+        try:
+            clave = (base / "datos" / "clave.txt").read_text(encoding="utf-8").strip()
+        except OSError:
+            clave = ""
+        if len(clave) >= 8:
+            linea = linea.replace(clave, "••••")
+    return linea
 
 # Redes desde las que se acepta el panel. Tailscale usa 100.64.0.0/10 y fd7a:115c:a1e0::/48.
 REDES_LOCALES = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fe80::/10", "fc00::/7")]
@@ -286,7 +301,7 @@ class Tarea:
     def resumen(self, con_salida: bool = False) -> dict:
         d = {k: getattr(self, k) for k in ("id", "accion", "titulo", "usuario", "inicio", "fin", "estado", "codigo")}
         if con_salida:
-            d["salida"] = self.salida[-400:]
+            d["salida"] = [ocultar_secretos(l) for l in self.salida[-400:]]  # también las tareas guardadas antes
         return d
 
 
@@ -685,10 +700,17 @@ def ultimas_lineas(ruta: Path, n: int) -> list[str]:
         return [ANSI.sub("", l) for l in f.read().decode("utf-8", "replace").splitlines()[-n:]]
 
 
+def numero(texto: str | None, defecto: int, minimo: int, maximo: int) -> int:
+    try:
+        return max(minimo, min(maximo, int(texto or defecto)))
+    except ValueError:
+        return defecto
+
+
 async def ver_registro(request: web.Request):
     e = request.app[ENTORNO]
-    n = max(1, min(2000, int(request.query.get("lineas", "200") or 200)))
-    return json_r({"lineas": ultimas_lineas(ruta_registro(e, request.match_info["nombre"]), n)})
+    n = numero(request.query.get("lineas"), 200, 1, 2000)
+    return json_r({"lineas": [ocultar_secretos(l, e.base) for l in ultimas_lineas(ruta_registro(e, request.match_info["nombre"]), n)]})
 
 
 async def registro_vivo(request: web.Request):
@@ -712,7 +734,8 @@ async def registro_vivo(request: web.Request):
                         trozo = f.read(min(tam - pos, 64 * 1024))
                     pos += len(trozo)
                     for linea in trozo.decode("utf-8", "replace").splitlines():
-                        await resp.write(f"data: {json.dumps(ANSI.sub('', linea), ensure_ascii=False)}\n\n".encode())
+                        limpia = ocultar_secretos(ANSI.sub('', linea), e.base)
+                        await resp.write(f"data: {json.dumps(limpia, ensure_ascii=False)}\n\n".encode())
             if time.time() - latido > 15:
                 await resp.write(b": latido\n\n")
                 latido = time.time()
@@ -723,7 +746,7 @@ async def registro_vivo(request: web.Request):
 
 async def ver_auditoria(request: web.Request):
     e = request.app[ENTORNO]
-    n = max(1, min(1000, int(request.query.get("lineas", "100") or 100)))
+    n = numero(request.query.get("lineas"), 100, 1, 1000)
     filas = []
     for l in ultimas_lineas(e.admin / "auditoria.jsonl", n):
         try:
@@ -743,7 +766,7 @@ async def ejecutar(e: Entorno, args: list[str], tiempo: int, salida: list[str] |
     async def leer_salida():
         assert p.stdout
         async for linea in p.stdout:
-            salida.append(ANSI.sub("", linea.decode("utf-8", "replace").rstrip()))
+            salida.append(ocultar_secretos(ANSI.sub("", linea.decode("utf-8", "replace").rstrip()), e.base))
             del salida[:-1000]
     try:
         await asyncio.wait_for(asyncio.gather(leer_salida(), p.wait()), tiempo)

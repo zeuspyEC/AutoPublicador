@@ -28,6 +28,7 @@ import secrets
 import socket
 import sqlite3
 import time
+import traceback
 import uuid
 from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
@@ -45,6 +46,7 @@ CACHE_SEGUNDOS = 6 * 60 * 60
 AGENTE = "AutoPublicador/1.0 (consulta de placa)"
 MAX_FOTOS = 15
 MAX_FOTO_BYTES = 6 * 1024 * 1024
+ID_FOTO = re.compile(r"[0-9a-f]{32}")  # identificador de foto que crea el servidor (uuid4 en hexadecimal)
 
 ORIGENES = [re.compile(r"^https://zeuspyec\.github\.io$"), re.compile(r"^http://localhost(:\d+)?$"), re.compile(r"^http://127\.0\.0\.1(:\d+)?$"),
             re.compile(r"^http://192\.168\.\d+\.\d+(:\d+)?$"), re.compile(r"^http://10\.\d+\.\d+\.\d+(:\d+)?$"),
@@ -443,6 +445,8 @@ class Almacen:
                 self.db.execute(f"ALTER TABLE fotos ADD COLUMN {col} TEXT")
         self.db.execute("CREATE INDEX IF NOT EXISTS fotos_placa_sha ON fotos (placa, sha256)")
         for ident, placa in self.db.execute("SELECT id, placa FROM fotos WHERE sha256 IS NULL").fetchall():
+            if not (placa_valida(placa) and ID_FOTO.fullmatch(ident or "")):
+                continue
             ruta = self.ruta_foto(placa, ident)
             if ruta.exists():
                 self.db.execute("UPDATE fotos SET sha256=? WHERE id=?", (hashlib.sha256(ruta.read_bytes()).hexdigest(), ident))
@@ -564,6 +568,9 @@ class Almacen:
                  "url": f"/fotos/{placa}/{i}.jpg"} for i, o, an, al, b, sh, hu, cr, og in filas]
 
     def ruta_foto(self, placa: str, ident: str) -> Path:
+        # Solo placas válidas e identificadores como los que crea el servidor (32 hex): nada de «../» hacia otras carpetas
+        if not (placa_valida(placa) and ID_FOTO.fullmatch(ident or "")):
+            raise ValueError("Foto no válida")
         return self.carpeta / "fotos" / placa / f"{ident}.jpg"
 
     def repetida(self, placa: str, sha: str, huella: str | None, contar_parecidas: bool) -> tuple[dict | None, str]:
@@ -596,6 +603,8 @@ class Almacen:
         return next(f for f in self.fotos(placa) if f["id"] == ident)
 
     def borrar_foto(self, placa: str, ident: str, origen: str | None = None) -> bool:
+        if not ID_FOTO.fullmatch(ident or ""):
+            return False
         n = self.db.execute("DELETE FROM fotos WHERE id=? AND placa=?", (ident, placa)).rowcount
         if n:
             self.anotar_cambio(placa, "foto-quitada", {"id": ident}, origen)
@@ -624,7 +633,8 @@ class Almacen:
                     d = distancia_huellas(a["huella"], b["huella"])
                     if d <= UMBRAL_PARECIDA:
                         parecidas.append({"placa": p, "a": a, "b": b, "distancia": d})
-        faltantes = [{"placa": p, "id": i} for p, i in registradas if not self.ruta_foto(p, i).exists()]
+        faltantes = [{"placa": p, "id": i} for p, i in registradas
+                     if not (placa_valida(p) and ID_FOTO.fullmatch(i or "") and self.ruta_foto(p, i).exists())]
         huerfanas = [str(r.relative_to(self.carpeta)) for r in (self.carpeta / "fotos").glob("*/*.jpg") if (r.parent.name, r.stem) not in registradas]
         sin_vehiculo = sorted({p for p, _ in registradas if p not in unidades})
         sin_huella = self.db.execute("SELECT COUNT(*) FROM fotos WHERE huella IS NULL").fetchone()[0]
@@ -778,6 +788,13 @@ async def cors(request: web.Request, handler):
             raise
         except web.HTTPException as e:
             resp = web.Response(status=e.status, text=e.text, content_type=e.content_type)
+        except json.JSONDecodeError:
+            resp = json_r({"error": "Pedido no válido (los datos no son JSON)."}, 400)
+        except (ConnectionResetError, asyncio.CancelledError):
+            raise
+        except Exception:  # error inesperado: queda en el registro y el teléfono recibe un 500 legible (con CORS)
+            traceback.print_exc()
+            resp = json_r({"error": "Error interno del servidor (quedó en el registro)."}, 500)
     if origen_permitido(origen):
         resp.headers.update({"Access-Control-Allow-Origin": origen, "Access-Control-Allow-Methods": "GET, PUT, POST, DELETE, OPTIONS",
                              "Access-Control-Allow-Headers": "Content-Type, X-Clave, X-Cliente, X-Dispositivo, X-Sha256, X-Huella, X-Omitir-Parecidas, X-Edicion-Base, X-Operacion", "Access-Control-Max-Age": "86400", "Vary": "Origin"})
@@ -821,16 +838,22 @@ def bloqueado(cliente: str) -> bool:
 def con_clave(handler):
     async def envuelto(request: web.Request):
         cliente = quien(request)
-        if bloqueado(cliente):
-            return json_r({"error": "Demasiados intentos con una clave incorrecta. Espera unos minutos."}, 429)
         # La clave en la dirección solo vale para el WebSocket: en otras rutas quedaría en historiales y registros
         dada = request.headers.get("X-Clave") or (request.query.get("clave") if request.path == "/ws" else "") or ""
+        # Con la clave correcta se entra aunque esa IP esté frenada: varios teléfonos pueden compartir IP (datos móviles)
+        # y quien prueba claves al azar no puede frenar al equipo. Adivinar la clave (144 bits) no es posible.
         if not hmac.compare_digest(dada.encode(), request.app[CLAVE_ACCESO].encode()):
-            if len(FALLOS_CLAVE) > 5000:
-                FALLOS_CLAVE.clear()
+            if bloqueado(cliente):
+                return json_r({"error": "Demasiados intentos con una clave incorrecta. Espera unos minutos."}, 429)
+            if len(FALLOS_CLAVE) > 5000:  # tope de memoria: se descartan los más viejos, no todos
+                for viejo in sorted(FALLOS_CLAVE, key=lambda c: max(FALLOS_CLAVE[c].values(), default=0))[:2500]:
+                    FALLOS_CLAVE.pop(viejo, None)
             FALLOS_CLAVE.setdefault(cliente, {})[hashlib.sha256(dada.encode()).hexdigest()[:16]] = time.time()
             return json_r({"error": "Clave de acceso incorrecta."}, 401)
-        return await handler(request)
+        resp = await handler(request)
+        if isinstance(resp, web.Response) and not resp.prepared:
+            resp.headers.setdefault("Cache-Control", "no-store")  # datos del negocio: que ningún intermediario los guarde
+        return resp
     return envuelto
 
 
@@ -970,15 +993,9 @@ async def guardar_unidad(request: web.Request):
             alm.anotar_cambio(placa, "conflicto", {"motivo": "quitado en otro teléfono", "base": int(base)}, origen)
             alm.db.commit()
             return json_r({"error": "Este vehículo se quitó del catálogo en otro teléfono.", "conflicto": True, "actual": None}, 409)
-        if actual is not None and int(base) == 0:
-            # Dos teléfonos registraron la misma placa: se completa lo vacío y lo distinto queda para revisar (como el pase)
-            unida, completados, conflictos = completar_unidad(actual, u)
-            guardada = alm.guardar_unidad({**unida, "actualizado": ahora_iso()}, origen)
-            if conflictos:
-                alm.anotar_cambio(placa, "conflicto", conflictos, origen)
-                alm.db.commit()
-            await avisar(request.app, {"tipo": "unidad", "unidad": guardada}, request.headers.get("X-Cliente"))
-            return json_r({**guardada, "_completados": completados, "_conflictos": conflictos})
+        # Base 0 = la copia del teléfono no tenía edición: un vehículo guardado antes de v1.2.0 (el servidor tampoco tiene
+        # edición → es la misma versión y se guarda) o una placa que el teléfono creía nueva y otro ya registró (el servidor sí
+        # tiene edición → conflicto y el teléfono combina o la persona elige). Nunca se descarta un cambio en silencio.
         if actual is not None and int(base) != int(actual.get("edicion") or 0) and not mismo_contenido(actual, {**u, "actualizado": None}):
             campos = sorted(k for k in set(actual) | set(u) if k not in IGNORAR_AL_COMPARAR and actual.get(k) != u.get(k))
             alm.anotar_cambio(placa, "conflicto", {"campos": campos, "base": int(base), "actual": int(actual.get("edicion") or 0)}, origen)
@@ -1044,8 +1061,7 @@ async def subir_foto(request: web.Request):
 async def ver_foto(request: web.Request):
     """Pública con su identificador (aleatorio e imposible de adivinar): así funciona en <img> y en el PDF."""
     placa, ident = placa_de(request), request.match_info["id"]
-    ruta = request.app[CLAVE_APP].ruta_foto(placa, ident)
-    if not re.fullmatch(r"[0-9a-f]{32}", ident) or not ruta.exists():
+    if not ID_FOTO.fullmatch(ident) or not (ruta := request.app[CLAVE_APP].ruta_foto(placa, ident)).exists():
         return json_r({"error": "Foto no encontrada"}, 404)
     datos = ruta.read_bytes()
     tipo = medidas_imagen(datos)[0] or "jpeg"
@@ -1116,7 +1132,11 @@ async def unir_unidades(request: web.Request):
 @con_clave
 async def historial_cambios(request: web.Request):
     placa = normalizar(request.query.get("placa", "")) or None
-    return json_r(request.app[CLAVE_APP].cambios(placa, int(request.query.get("limite", "200") or 200)))
+    try:
+        limite = max(1, min(2000, int(request.query.get("limite", "200") or 200)))
+    except ValueError:
+        return json_r({"error": "Pedido no válido."}, 400)
+    return json_r(request.app[CLAVE_APP].cambios(placa, limite))
 
 
 @con_clave

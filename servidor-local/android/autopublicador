@@ -91,6 +91,10 @@ vivo_pid()    { [ -f "$1" ] && kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }
 vivo()        { vivo_pid "$PIDF"; }
 vivo_admin()  { vivo_pid "$APIDF"; }
 clave()  { cat "$DATOS/clave.txt" 2>/dev/null; }
+# La clave solo se muestra en una terminal abierta por una persona: nunca en registros (arranque.log, Termux:Boot) ni en
+# la salida de las tareas del panel (la ve también el rol «lector»). Para verla: «autopublicador clave» en Termux.
+en_terminal() { [ -t 1 ] && [ -z "${AP_DESDE_PANEL:-}" ]; }
+clave_visible() { if en_terminal; then clave; else echo "••••"; fi; }
 dato()   { "$VENV/bin/python" -c "import json,sys; d=json.load(sys.stdin); print(d.get('$1', ''))" 2>/dev/null; }
 hay()    { command -v "$1" >/dev/null 2>&1; }
 # IP de Tailscale (si la app Tailscale está conectada): la ruta hacia su DNS sale por la interfaz de la VPN
@@ -567,15 +571,15 @@ estado() {
     [ -n "$ts" ] && echo "  App por Tailscale:     http://$ts:$PUERTO/AutoPublicador/  (cifrado WireGuard)"
     # Con dirección del negocio, la del túnel no se muestra: no sirve sola (el servidor la rechaza sin la puerta)
     puerta_lista || { [ -s "$TURL" ] && echo "  App desde internet:    $(cat "$TURL")/AutoPublicador/"; }
-    echo "  Clave de la app:       $(clave)"
+    if en_terminal; then echo "  Clave de la app:       $(clave)"; else echo "  Clave de la app:       ••••  (para verla: «autopublicador clave» en Termux)"; fi
     # El enlace trae la clave después del «#»: quien lo abre queda conectado al catálogo compartido, sin configurar nada
     if puerta_lista; then
     if puerta_conectada; then echo "  Dirección del negocio: $PUERTA_URL  (https, tu IP oculta) ✔"; else echo "  Dirección del negocio: $PUERTA_URL  (sin conectar: autopublicador revisar)"; fi
   fi
   echo "  Enlace para tu equipo (catálogo en tiempo real; compártelo solo con quien debe editar):"
-  puerta_lista && echo "    Desde cualquier lugar: $SITIO/catalogo/#clave=$(clave)"
-    [ -n "$ts" ] && echo "    Por Tailscale:       http://$ts:$PUERTO/AutoPublicador/catalogo/#clave=$(clave)"
-    [ "$APP_SOLO_TAILSCALE" = 1 ] || echo "    En el Wi-Fi:         $red/AutoPublicador/catalogo/#clave=$(clave)"
+  puerta_lista && echo "    Desde cualquier lugar: $SITIO/catalogo/#clave=$(clave_visible)"
+    [ -n "$ts" ] && echo "    Por Tailscale:       http://$ts:$PUERTO/AutoPublicador/catalogo/#clave=$(clave_visible)"
+    [ "$APP_SOLO_TAILSCALE" = 1 ] || echo "    En el Wi-Fi:         $red/AutoPublicador/catalogo/#clave=$(clave_visible)"
     echo "  Conectados ahora:      $(echo "$s" | dato conectados)"
   fi
   if salud_admin >/dev/null; then
