@@ -5,6 +5,7 @@
 #   bash servidor-local/pruebas_comando.sh
 set -u
 AQUI="$(cd "$(dirname "$0")" && pwd)"
+cd "$AQUI" || exit 1  # el Python de abajo importa servidor.py de esta carpeta (funciona desde cualquier lugar)
 SCRIPT="$AQUI/android/autopublicador"
 PY="$AQUI/.venv/Scripts/python.exe"; [ -x "$PY" ] || PY="$AQUI/.venv/bin/python"
 SIM="$(mktemp -d)"; trap 'rm -rf "$SIM"' EXIT
