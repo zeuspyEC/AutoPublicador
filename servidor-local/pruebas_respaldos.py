@@ -107,8 +107,10 @@ class Respaldos(AioHTTPTestCase):
         self.assertNotIn("PRB0123", [u["placa"] for u in cat["unidades"]])
         url = str(self.server.make_url("")).rstrip("/")
         inf = await asyncio.to_thread(rp.restaurar_vehiculo, self.r, p["id"], "prb0123", url, self.clave)
-        self.assertEqual(inf["fotos"], {"restauradas": 2, "yaEstaban": 0, "parecidas": 0, "fallidas": 0})
+        self.assertEqual(inf["fotos"], {"restauradas": 2, "yaEstaban": 0, "parecidas": 0, "fallidas": 0, "ordenadas": True})
         despues = await (await self.client.get("/catalogo", headers=self.h())).json()
+        # Mismo orden que en el punto (la primera es la foto principal del PDF y de Marketplace)
+        self.assertEqual([f["sha256"] for f in despues["fotos"]["PRB0123"]], [f["sha256"] for f in antes["fotos"]["PRB0123"]])
         u_antes = next(u for u in antes["unidades"] if u["placa"] == "PRB0123")
         u_despues = next(u for u in despues["unidades"] if u["placa"] == "PRB0123")
         self.assertEqual({k: u_antes[k] for k in ("precio", "precioAnterior", "kilometraje", "color")},
@@ -125,6 +127,20 @@ class Respaldos(AioHTTPTestCase):
         with self.assertRaises(rp.ErrorRespaldo):  # con una clave equivocada no toca nada
             await asyncio.to_thread(rp.restaurar_vehiculo, self.r, p["id"], "PRB0123", url, "otra-clave")
         self.assertEqual([v["placa"] for v in rp.contenido(self.r, p["id"])], ["PRB0123", "TST4567"])
+
+    async def test_restaurar_vehiculo_recupera_la_foto_principal_y_el_orden(self):
+        """Se quitó la foto principal y se agregó otra: al restaurar, vuelve la principal PRIMERO (no al final)."""
+        await self.sembrar()
+        en_punto = [f["sha256"] for f in (await (await self.client.get("/fotos/PRB0123", headers=self.h())).json())]
+        p = rp.crear(self.r)
+        principal = (await (await self.client.get("/fotos/PRB0123", headers=self.h())).json())[0]
+        await self.client.delete(f"/fotos/PRB0123/{principal['id']}", headers=self.h())
+        nueva = await (await self.client.post("/fotos/PRB0123", data=self.fotos["TST4567"][0], headers=self.h())).json()
+        url = str(self.server.make_url("")).rstrip("/")
+        inf = await asyncio.to_thread(rp.restaurar_vehiculo, self.r, p["id"], "PRB0123", url, self.clave)
+        self.assertTrue(inf["fotos"]["ordenadas"])
+        ahora = [f["sha256"] for f in (await (await self.client.get("/fotos/PRB0123", headers=self.h())).json())]
+        self.assertEqual(ahora, en_punto + [nueva["sha256"]])  # como en el punto; lo agregado después, al final
 
     async def test_podar_libera_lo_que_nadie_usa(self):
         await self.sembrar()

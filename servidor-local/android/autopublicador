@@ -53,7 +53,7 @@ PUERTO=8790
 PUBLICO=0
 ESCRITORIO=0
 SSH=0
-GUARDAR_RESPALDOS=14
+GUARDAR_RESPALDOS=7  # copias completas diarias (los puntos de restauración cubren los 6 meses sin repetir fotos)
 HORA_RESPALDO=3
 HORAS_RESPALDO=3-13-20  # puntos de restauración (horas separadas por guion)
 ACTUALIZAR_SOLO=1        # sigue sola a la versión publicada de la app (la que pasó todas las pruebas)
@@ -148,12 +148,18 @@ with b: a.backup(b)
 a.close(); b.close()
 PY
   cp "$DATOS/clave.txt" "$tmp/" 2>/dev/null
-  [ -d "$DATOS/fotos" ] && cp -r "$DATOS/fotos" "$tmp/"
+  if [ -d "$DATOS/fotos" ] && ! cp -r "$DATOS/fotos" "$tmp/"; then
+    falla "No se pudieron copiar las fotos (¿falta espacio?): no se hace una copia a medias."; alerta "Falló el respaldo: no se copiaron las fotos."; rm -rf "$tmp"; return 1
+  fi
   # Ajustes y usuarios del panel (las contraseñas van solo como hash) en una carpeta aparte: se restauran a pedido
   mkdir -p "$tmp/config"
   cp "$CONF" "$tmp/config/" 2>/dev/null; cp "$BASE/admin/usuarios.json" "$tmp/config/" 2>/dev/null
   local archivo="$destino/autopublicador-$(date +%Y-%m-%d_%H%M%S).tar.gz"
-  if ! tar -czf "$archivo" -C "$tmp" .; then falla "No se pudo escribir $archivo"; alerta "Falló el respaldo (sin espacio o sin permiso)."; rm -rf "$tmp"; return 1; fi
+  # Aparte (.parcial) y leída de vuelta antes de llevar el nombre final: una copia cortada nunca pasa por buena
+  if ! tar -czf "$archivo.parcial" -C "$tmp" . || ! tar -tzf "$archivo.parcial" >/dev/null 2>&1; then
+    rm -f "$archivo.parcial"; falla "No se pudo escribir o leer de vuelta $archivo"; alerta "Falló el respaldo (sin espacio o sin permiso)."; rm -rf "$tmp"; return 1
+  fi
+  mv -f "$archivo.parcial" "$archivo"
   rm -rf "$tmp"
   ls -1t "$destino"/autopublicador-*.tar.gz 2>/dev/null | tail -n +$((GUARDAR_RESPALDOS + 1)) | while read -r viejo; do rm -f -- "$viejo"; done
   ok "Respaldo: $archivo"
@@ -163,6 +169,10 @@ PY
 respaldo_diario() {
   [ "$(cat "$BASE/ultimo-respaldo" 2>/dev/null)" = "$(date +%Y-%m-%d)" ] && return 0
   [ "$(date +%H)" -ge "$HORA_RESPALDO" ] || return 0
+  # Si falla (p. ej., sin espacio), se reintenta cada hora, no cada minuto (antes dejaba una copia a medias por minuto)
+  local intento="$BASE/ultimo-intento-respaldo"
+  [ -f "$intento" ] && [ $(( $(date +%s) - $(stat -c %Y "$intento") )) -lt 3600 ] && return 0
+  touch "$intento"
   respaldo >> "$REG" 2>&1 || true
 }
 # Puntos de restauración a las horas de HORAS_RESPALDO: si el teléfono estaba apagado a esa hora, se hace en cuanto vuelve.
@@ -245,7 +255,7 @@ restaurar() {
   # La clave del negocio es un secreto vigente, no un dato a restaurar: sin --con-clave se conserva la actual y los
   # teléfonos siguen conectados (un punto viejo no revierte una clave cambiada después, p. ej. con «clave-nueva»).
   respaldos_py extraer "$id" "$tmp/datos" $clave >/dev/null || { falla "No se pudo preparar ese punto."; rm -rf "$tmp"; return 1; }
-  importar "$tmp/datos" "$ajustes"; r=$?
+  importar "$tmp/datos" $ajustes ${clave:---con-clave}; r=$?
   rm -rf "$tmp"
   [ "$r" -eq 0 ] && anotar "Restaurado todo al punto $id."
   return "$r"
@@ -325,16 +335,22 @@ _tunel() {
     cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PUERTO" >> "$BASE/tunel.log" 2>&1 &
     hijo=$!
     url=""
-    for _ in $(seq 1 40); do
+    local registrado=0
+    for _ in $(seq 1 180); do
       url="$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$BASE/tunel.log" | head -1)"
-      [ -n "$url" ] && { echo "$url" > "$TURL"; anotar "Túnel abierto."; registrar_puerta "$url"; notificar; break; }
+      [ -n "$url" ] && { echo "$url" > "$TURL"; anotar "Túnel abierto."; registrar_puerta "$url" && registrado=1; notificar; break; }
+      kill -0 "$hijo" 2>/dev/null || break
       sleep 1
     done
-    # Mientras viva el túnel: cada 30 minutos se vuelve a registrar (por si la puerta perdió el dato)
+    # Mientras viva el túnel: si registrarse falló, se reintenta cada 2 min; si no, cada 30 min (por si la puerta lo perdió).
+    # Sin dirección tras 3 min, se cierra y se abre otro.
     local vueltas=0
     while kill -0 "$hijo" 2>/dev/null; do
       sleep 60 & wait $!
-      vueltas=$((vueltas + 1)); [ $((vueltas % 30)) -eq 0 ] && [ -n "$url" ] && registrar_puerta "$url"
+      vueltas=$((vueltas + 1))
+      if [ -z "$url" ]; then anotar "El túnel no dio dirección: se abre otro."; kill "$hijo" 2>/dev/null; break; fi
+      if [ "$registrado" = 0 ] && [ $((vueltas % 2)) -eq 0 ]; then registrar_puerta "$url" && registrado=1
+      elif [ $((vueltas % 30)) -eq 0 ]; then registrar_puerta "$url" && registrado=1 || registrado=0; fi
     done
     wait "$hijo" 2>/dev/null
     rm -f "$TURL"; anotar "El acceso desde internet se cortó; se vuelve a abrir."
@@ -356,7 +372,9 @@ baja_puerta() {
   puerta_lista || return 0
   pedir_puerta -X DELETE "$PUERTA_URL/_puerta/registro" >/dev/null 2>&1 && anotar "Puerta fija: este servidor se dio de baja."
 }
-puerta_conectada() { puerta_lista && [ "$(curl -fsS -m 8 "$PUERTA_URL/_puerta/estado" 2>/dev/null | dato conectado)" = "True" ]; }
+# Conectada = un pedido de verdad por la dirección del negocio llega a ESTE servidor (lleva su marca X-AP-Servidor). Antes
+# solo se miraba si la puerta tenía una dirección guardada, y decía «conectada» con el túnel caído.
+puerta_conectada() { puerta_lista && curl -s -m 10 -D - -o /dev/null "$PUERTA_URL/catalogo/cambios?desde=2147483647" 2>/dev/null | grep -qi '^x-ap-servidor: *1'; }
 
 puerta() {
   case "${1:-}" in
@@ -520,10 +538,13 @@ _resucitar() {
   { vivo && salud >/dev/null; } || falta="$falta AutoPublicador"
   salud_admin >/dev/null || falta="$falta panel"
   if grep -qx 'SSH=1' "$CONF" 2>/dev/null && ! pgrep -x sshd >/dev/null 2>&1; then falta="$falta SSH"; fi
+  # El acceso desde internet (túnel) también: sin él, el teléfono parece sano pero el equipo no llega al catálogo
+  if [ "$PUBLICO" = 1 ] && ! vivo_pid "$TPIDF"; then falta="$falta acceso-desde-internet"; fi
   [ -z "$falta" ] && return 0
   anotar "Resucitador: estaba apagado:$falta. Se enciende."
   iniciar >/dev/null 2>&1
-  alerta "AutoPublicador estaba apagado ($falta) y se volvió a encender solo."
+  if salud >/dev/null; then alerta "AutoPublicador estaba apagado ($falta) y se volvió a encender solo."
+  else anotar "Resucitador: no logró encenderlo."; alerta "AutoPublicador estaba apagado ($falta) y NO pudo encenderse: revisa el registro en el panel."; fi
 }
 
 detener() {
@@ -673,7 +694,7 @@ instalar() {
 
   info "5/7 Arranque automático al encender el teléfono…"
   copiar_comandos
-  [ -f "$CONF" ] || printf 'PUERTO=8790\nPUBLICO=0\nESCRITORIO=0\nSSH=0\nGUARDAR_RESPALDOS=14\nHORA_RESPALDO=3\nADMIN_SOLO_TAILSCALE=1\nAPP_SOLO_TAILSCALE=1\n' > "$CONF"
+  [ -f "$CONF" ] || printf 'PUERTO=8790\nPUBLICO=0\nESCRITORIO=0\nSSH=0\nGUARDAR_RESPALDOS=7\nHORA_RESPALDO=3\nADMIN_SOLO_TAILSCALE=1\nAPP_SOLO_TAILSCALE=1\n' > "$CONF"
   ok "Termux:Boot ejecutará ~/.termux/boot/autopublicador al encender."
 
   info "6/7 Usuario del panel de administración…"
@@ -745,27 +766,45 @@ revertir() {
 }
 
 importar() {
-  local origen="${1:-}" con_ajustes="${2:-}"
-  [ -e "$origen" ] || { falla "Uso: autopublicador importar RESPALDO.tar.gz [--con-ajustes]   (también .zip o la carpeta «datos»)"; return 1; }
+  local origen="${1:-}" con_ajustes="" con_clave="" a
+  for a in "${@:2}"; do case "$a" in --con-ajustes) con_ajustes="--con-ajustes" ;; --con-clave) con_clave=1 ;; esac; done
+  [ -e "$origen" ] || { falla "Uso: autopublicador importar RESPALDO.tar.gz [--con-ajustes] [--con-clave]   (también .zip o la carpeta «datos»)"; return 1; }
   local tmp; tmp="$(mktemp -d)"
-  case "$origen" in
+  # Cada paso se comprueba: un archivo cortado o sin espacio NO reemplaza los datos actuales
+  if ! case "$origen" in
     *.zip) unzip -q "$origen" -d "$tmp" ;;
     *.tar.gz|*.tgz) tar -xzf "$origen" -C "$tmp" ;;
     *) cp -rP "$origen"/. "$tmp/" ;;
-  esac
+  esac; then falla "No se pudo leer $origen completo (¿cortado o sin espacio?): no se toca nada."; rm -rf "$tmp"; return 1; fi
   # Un respaldo preparado podría traer enlaces simbólicos (p. ej., una «foto» que apunte a otro archivo): fuera
   find "$tmp" \( -type l -o ! -type f ! -type d \) -delete 2>/dev/null
   local raiz; raiz="$(dirname "$(find "$tmp" -name autopublicador.db | head -1)")"
   [ -f "$raiz/autopublicador.db" ] || { falla "No se encontró autopublicador.db en $origen"; rm -rf "$tmp"; return 1; }
   "$VENV/bin/python" -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); sys.exit(0 if c.execute('PRAGMA integrity_check').fetchone()[0]=='ok' else 1)" "$raiz/autopublicador.db" \
     || { falla "La base de ese respaldo está dañada: no se restaura."; rm -rf "$tmp"; return 1; }
-  if vivo; then respaldo; detener; fi
-  rm -rf "$DATOS.anterior"; [ -d "$DATOS" ] && mv "$DATOS" "$DATOS.anterior"
-  mkdir -p "$DATOS" && cp -rP "$raiz"/. "$DATOS/" && rm -rf "$DATOS"/*.db-wal "$DATOS"/*.db-shm "$DATOS/config"
-  # Sin clave en lo restaurado (p. ej., «restaurar» sin --con-clave): se conserva la clave del negocio actual
-  if [ ! -s "$DATOS/clave.txt" ] && [ -s "$DATOS.anterior/clave.txt" ]; then
+  local libre necesita
+  libre=$(df -Pk "$BASE" 2>/dev/null | awk 'NR==2 {print $4}'); necesita=$(du -sk "$raiz" 2>/dev/null | cut -f1)
+  if [ -n "$libre" ] && [ -n "$necesita" ] && [ "$libre" -lt $((necesita + 20480)) ]; then
+    falla "No hay espacio para restaurar (faltan $(( (necesita + 20480 - libre) / 1024 )) MB): no se toca nada."; rm -rf "$tmp"; return 1
+  fi
+  if vivo; then respaldo || aviso "No se pudo hacer la copia previa (lo actual igual queda apartado en $DATOS.anterior)."; detener; fi
+  # Lo de antes queda apartado y NO se borra hasta que lo nuevo esté puesto (si algo falla, vuelve solo)
+  rm -rf "$DATOS.anterior.viejo"; [ -d "$DATOS.anterior" ] && mv "$DATOS.anterior" "$DATOS.anterior.viejo"
+  [ -d "$DATOS" ] && mv "$DATOS" "$DATOS.anterior"
+  if ! { mkdir -p "$DATOS" && cp -rP "$raiz"/. "$DATOS/"; }; then
+    falla "No se pudieron poner los datos (¿sin espacio?): se vuelve a lo de antes."
+    rm -rf "$DATOS"; mv "$DATOS.anterior" "$DATOS"; [ -d "$DATOS.anterior.viejo" ] && mv "$DATOS.anterior.viejo" "$DATOS.anterior"
+    rm -rf "$tmp"; iniciar >/dev/null 2>&1; return 1
+  fi
+  rm -rf "$DATOS"/*.db-wal "$DATOS"/*.db-shm "$DATOS/config" "$DATOS.anterior.viejo"
+  # La clave del negocio es un secreto vigente, no un dato a restaurar: se conserva la actual (los teléfonos siguen
+  # conectados; una copia vieja no revierte una clave cambiada porque se filtró). Con --con-clave vuelve la de la copia.
+  if [ -z "$con_clave" ] && [ -s "$DATOS.anterior/clave.txt" ]; then
     cp -p "$DATOS.anterior/clave.txt" "$DATOS/clave.txt" && chmod 600 "$DATOS/clave.txt" && ok "La clave del negocio no cambió: los teléfonos siguen conectados."
   fi
+  # Otra «generación» de los datos: los teléfonos recargan todo en vez de mezclar su copia con lo restaurado
+  "$VENV/bin/python" -c "import sqlite3,sys,uuid; c=sqlite3.connect(sys.argv[1]); c.execute('CREATE TABLE IF NOT EXISTS meta (clave TEXT PRIMARY KEY, valor TEXT NOT NULL)'); c.execute('INSERT OR REPLACE INTO meta VALUES (?, ?)', ('generacion', uuid.uuid4().hex)); c.commit()" "$DATOS/autopublicador.db" 2>/dev/null \
+    || aviso "No se pudo marcar la restauración para los teléfonos: si ven datos raros, que recarguen la página."
   if [ "$con_ajustes" = "--con-ajustes" ] && [ -d "$raiz/config" ]; then
     # ajustes.conf se ejecuta como parte del comando: solo se acepta si cada línea es «NOMBRE=valor» simple o comentario
     if [ -f "$raiz/config/ajustes.conf" ]; then
@@ -836,7 +875,7 @@ escritorio() {
 case "${1:-estado}" in
   instalar) instalar ;;
   iniciar|encender) iniciar ;;
-  detener|apagar) detener ;;
+  detener|apagar) touch "$BASE/apagado-a-mano"; detener; info "No se vuelve a encender solo hasta «autopublicador iniciar» (o reiniciar el teléfono)." ;;
   reiniciar) detener >/dev/null; iniciar ;;
   apagar-todo) apagar_todo ;;
   estado) estado ;;
@@ -856,7 +895,7 @@ case "${1:-estado}" in
   restaurar) shift; restaurar "$@" ;;
   ensayo) shift; ensayo "${1:-}" ;;
   copia-visible) copia_visible ;;
-  importar) shift; importar "${1:-}" "${2:-}" ;;
+  importar) shift; importar "$@" ;;
   publico|internet) publico ;;
   publico-cerrar) publico_cerrar ;;
   escritorio) escritorio ;;

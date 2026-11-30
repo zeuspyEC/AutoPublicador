@@ -978,6 +978,10 @@ async def avisar(app: web.Application, evento: dict, excepto: str | None = None)
 
 async def salud(request: web.Request):
     f = request.app[CLAVE_FUENTES]
+    try:  # «sano» incluye poder leer la base: con la base trabada el vigilante lo reinicia (antes decía «ok» igual)
+        request.app[CLAVE_APP].db.execute("SELECT 1 FROM unidades LIMIT 1").fetchone()
+    except sqlite3.Error:
+        return json_r({"ok": False, "error": "La base de datos no responde."}, 503)
     if request.headers.get("Cf-Ray") or request.headers.get("Cf-Connecting-Ip"):  # llegó por el túnel de internet
         return json_r({"ok": True, "servicio": "AutoPublicador · servidor propio", "version": VERSION, "contrato": CONTRATO,
                        "capacidades": ["sri", "atm", "amt", "catalogo", "fotos", "tiempo-real"], "consultasConClave": request.app[CLAVE_PROTEGIDAS]})

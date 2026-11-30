@@ -58,6 +58,25 @@ echo "clave-actual" > "$DATOS/clave.txt"
 importar "$SIM/sin-clave" "" >/dev/null 2>&1
 exigir '[ "$(cat "$DATOS/clave.txt")" = "clave-actual" ]' "importar sin clave conserva la clave actual"
 
+# Copia completa con OTRA clave (de antes de cambiarla porque se filtró): importar conserva la vigente; --con-clave trae la suya
+mkdir -p "$SIM/con-otra" && cp "$DATOS/autopublicador.db" "$SIM/con-otra/" && echo "clave-de-la-copia" > "$SIM/con-otra/clave.txt"
+(cd "$SIM/con-otra" && tar -czf "$SIM/copia.tar.gz" .)
+echo "clave-vigente" > "$DATOS/clave.txt"
+importar "$SIM/copia.tar.gz" >/dev/null 2>&1
+exigir '[ "$(cat "$DATOS/clave.txt")" = "clave-vigente" ]' "importar una copia completa conserva la clave vigente (no revierte una clave cambiada)"
+importar "$SIM/copia.tar.gz" --con-clave >/dev/null 2>&1
+exigir '[ "$(cat "$DATOS/clave.txt")" = "clave-de-la-copia" ]' "con --con-clave vuelve la clave de la copia"
+generacion() { "$PY" -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute(\"select valor from meta where clave='generacion'\").fetchone()[0])" "$DATOS/autopublicador.db"; }
+g1="$(generacion)"; importar "$SIM/copia.tar.gz" >/dev/null 2>&1
+exigir '[ -n "$g1" ] && [ "$(generacion)" != "$g1" ]' "cada importación cambia la generación (los teléfonos recargan todo, sin vehículos fantasma)"
+
+# Copia cortada (se cortó la luz al escribirla): no reemplaza nada
+head -c 300 "$SIM/copia.tar.gz" > "$SIM/cortada.tar.gz"
+huella() { "$PY" -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$DATOS/autopublicador.db"; }
+antes="$(huella)"
+importar "$SIM/cortada.tar.gz" >/dev/null 2>&1; r=$?
+exigir '[ "$r" -ne 0 ] && [ "$antes" = "$(huella)" ]' "una copia cortada no reemplaza los datos actuales (falla y lo dice)"
+
 echo
 # Lo de verdad aquí: las funciones restaurar/importar del comando, servidor.py y respaldos.py. Encender y apagar el
 # servidor se sustituyen (para eso está la prueba real en el teléfono: servidor-local/prueba_real.sh)

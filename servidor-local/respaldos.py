@@ -419,6 +419,7 @@ def restaurar_vehiculo(r: Rutas, ident: str, placa: str, url: str | None = None,
         raise ErrorRespaldo(resp.get("error") or f"El servidor no aceptó los datos de {placa} ({estado}).")
     cuenta = {"restauradas": 0, "yaEstaban": 0, "parecidas": 0, "fallidas": 0}
     archivos = {a["ruta"]: a for a in m["archivos"]}
+    en_orden: list[str] = []  # el id en el servidor de cada foto del punto, en el orden del punto (la primera es la principal)
     for f in fotos:
         a = archivos.get(f"fotos/{placa}/{f['id']}.jpg")
         if not a:
@@ -430,6 +431,8 @@ def restaurar_vehiculo(r: Rutas, ident: str, placa: str, url: str | None = None,
         if "huella" in columnas and f.get("huella"):
             extra["X-Huella"] = f["huella"]
         estado, resp = _pedir(url, "POST", f"/fotos/{placa}", cuerpo, {**cab, **extra})
+        if estado in (200, 201) and resp.get("id") and resp["id"] not in en_orden:
+            en_orden.append(resp["id"])
         if estado == 201:
             cuenta["restauradas"] += 1
         elif estado == 200 and resp.get("estado") == "parecida":
@@ -438,6 +441,12 @@ def restaurar_vehiculo(r: Rutas, ident: str, placa: str, url: str | None = None,
             cuenta["yaEstaban"] += 1
         else:
             cuenta["fallidas"] += 1
+    # Mismo orden que en el punto (y la misma foto principal); las agregadas después se conservan al final
+    estado, actuales = _pedir(url, "GET", f"/fotos/{placa}", None, cab)
+    if estado == 200 and isinstance(actuales, list) and en_orden:
+        ids = en_orden + [f["id"] for f in actuales if f.get("id") not in en_orden]
+        estado, _ = _pedir(url, "PUT", f"/fotos/{placa}/orden", json.dumps({"ids": ids}).encode("utf-8"), {**cab, "Content-Type": "application/json"})
+        cuenta["ordenadas"] = estado == 200
     return {"placa": placa, "punto": ident, "puntoPrevio": previo["id"], "datos": "restaurados", "fotos": cuenta}
 
 
