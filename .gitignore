@@ -25,6 +25,7 @@ dist-ssr
 
 # Capturas de referencia: contienen nombre, teléfono y placa de terceros (no se publican)
 referencias/capturas/
+referencias/privado/
 .env
 *.local
 

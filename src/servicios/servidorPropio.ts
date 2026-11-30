@@ -9,8 +9,20 @@ const CLAVE = 'ap.servidor'
 export function configServidor(): ConfigServidor | null {
   try {
     const c = JSON.parse(localStorage.getItem(CLAVE) ?? 'null') as ConfigServidor | null
-    return c?.url ? { url: c.url.replace(/\/+$/, ''), clave: c.clave ?? '' } : null
+    if (!c?.url) return null
+    let url = c.url.replace(/\/+$/, '')
+    // La dirección fija cambió de nombre (otro subdominio de Cloudflare): los teléfonos ya conectados se actualizan solos
+    if (mismaPuertaConOtroNombre(url)) { url = SERVIDOR_PLACAS; guardarServidor({ url, clave: c.clave ?? '' }) }
+    return { url, clave: c.clave ?? '' }
   } catch { return null }
+}
+
+/** «https://autopublicador-placas.<otro>.workers.dev» es la misma puerta con el nombre anterior. */
+export function mismaPuertaConOtroNombre(url: string): boolean {
+  try {
+    const guardada = new URL(url).hostname, actual = new URL(SERVIDOR_PLACAS).hostname
+    return guardada !== actual && guardada.endsWith('.workers.dev') && guardada.split('.')[0] === actual.split('.')[0]
+  } catch { return false }
 }
 
 export function guardarServidor(c: ConfigServidor | null) {

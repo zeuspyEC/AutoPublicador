@@ -1,7 +1,11 @@
 // Tema claro/oscuro, letra grande y mejoras v0.14.0 en TODAS las pantallas: contraste medido de cada texto visible (WCAG),
 // capturas por tema, sin desbordamiento, nombre de ejemplo neutro, historial (buscar, estado, duplicar, deshacer),
 // respuestas propias y copia de seguridad.   node pruebas/e2e/apariencia.cjs [--url ...]
+const fs = require('fs')
 const path = require('path')
+// Nombres reales que nunca deben salir en la app: se leen de un archivo local que NO se sube al repositorio
+// (referencias/privado/nombres.txt, uno por línea). Sin ese archivo, esa comprobación se omite.
+const PRIVADOS = (() => { try { return fs.readFileSync(path.join(__dirname, '../../referencias/privado/nombres.txt'), 'utf8').split(/\r?\n/).map((x) => x.trim()).filter(Boolean) } catch { return [] } })()
 const { abrirApp, navegador, clic, medirContraste, SALIDA } = require('./comun.cjs')
 
 ;(async () => {
@@ -22,7 +26,7 @@ const { abrirApp, navegador, clic, medirContraste, SALIDA } = require('./comun.c
     // ---------- bienvenida: nombre de ejemplo neutro ----------
     await p.evaluate(() => localStorage.clear()); await p.reload({ waitUntil: 'networkidle0' })
     exigir(await p.$eval('input[autocomplete="name"]', (x) => x.placeholder) === 'Ej.: Juan Pérez', 'el nombre de ejemplo es genérico')
-    exigir(!/erick|costa/i.test(await p.content()), 'ningún nombre real en la página')
+    if (PRIVADOS.length) { const html = (await p.content()).toLowerCase(); exigir(!PRIVADOS.some((n) => html.includes(n.toLowerCase())), 'ningún nombre real en la página') }
     for (const modo of ['light', 'dark']) {
       await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: modo }]); await espera(200)
       await revisar(`la bienvenida (${modo === 'light' ? 'teléfono claro' : 'teléfono oscuro'})`)

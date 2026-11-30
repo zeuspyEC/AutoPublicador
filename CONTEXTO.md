@@ -6,7 +6,7 @@
 
 - **Sitio publicado:** https://zeuspyec.github.io/AutoPublicador/
 - **Repositorio:** https://github.com/zeuspyEC/AutoPublicador
-- **Carpeta local:** `C:\Users\Erick\Documents\AutoPublicador`
+- **Carpeta local:** `Documentos\AutoPublicador` (en el PC de desarrollo)
 
 ---
 
