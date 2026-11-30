@@ -40,7 +40,7 @@ Si ya estaba instalado, después basta con `autopublicador actualizar` (o el bot
 | **Termux:API** (F-Droid) + `pkg install termux-api` (ya lo hace el instalador) | Notificación fija, avisos de fallos, batería en el panel, wake-lock | F-Droid |
 | Batería **«Sin restricciones»** para Termux y Termux:Boot | Que Android no lo cierre con la pantalla apagada | Ajustes → Aplicaciones → Termux → Batería |
 | **Desactivar restricciones de procesos secundarios** (Android 12+) | Android 12+ cierra procesos «hijos» (los vigilantes) | Opciones de desarrollador; si no aparece: `adb shell settings put global settings_enable_monitor_phantom_procs false` |
-| Almacenamiento (`termux-setup-storage`, lo pide el instalador) | Respaldos en `/sdcard/AutoPublicador/respaldos` | Diálogo de Android |
+| Almacenamiento (`termux-setup-storage`, lo pide el instalador) | Copiar respaldos a mano si se quiere (los automáticos van a la carpeta privada `~/autopublicador/respaldos`; antes `~/autopublicador/respaldos (privada) · antes /sdcard/AutoPublicador/respaldos` | Diálogo de Android |
 | **Tailscale** (Play Store o F-Droid), sesión iniciada, «Siempre activa» | Administrar desde fuera de casa por VPN cifrada | App Tailscale → y en Ajustes → Red → VPN → Tailscale → «VPN siempre activa» |
 
 Qué **no** se puede sin root (y por eso no se intenta): reiniciar o apagar el teléfono, cambiar ajustes del sistema,
@@ -131,3 +131,18 @@ Comprime `servidor-local\datos` de la PC, cópialo al teléfono y: `autopublicad
 ~/autopublicador/*.log          registros (app, panel, túnel, arranque)
 ~/.termux/boot/autopublicador   arranque al encender       /sdcard/AutoPublicador/respaldos
 ```
+
+## 8. Seguridad de la conexión (desde v0.20.4)
+
+* **App y panel solo por Tailscale** (`APP_SOLO_TAILSCALE=1`, `ADMIN_SOLO_TAILSCALE=1`, por defecto en instalaciones
+  nuevas): Tailscale cifra todo de punta a punta (WireGuard), aunque la dirección diga `http://`. Por el Wi-Fi de casa
+  —sin cifrar— la app y el panel responden 403. SSH sigue también en el Wi-Fi porque va cifrado y solo con llave: es la
+  puerta de rescate si Tailscale del teléfono se cae (`ssh autopublicador-casa` abre también el panel en `localhost:8799`).
+* La dirección `100.x.y.z` de Tailscale es **privada**: no existe en internet y solo la alcanzan tus equipos. En vez de
+  la IP se puede usar el nombre `galaxy-s7-edge.<tailnet>.ts.net` (MagicDNS).
+* Clave de la app: archivo con permiso 600, fuera de los registros, solo en la dirección del WebSocket, y freno de 10
+  intentos fallidos cada 10 minutos por cliente (429). `/salud` por el túnel no cuenta detalles internos.
+* Respaldos en la carpeta privada de Termux (otras apps no los leen ni pueden dejar uno preparado); `importar` borra
+  enlaces simbólicos y rechaza ajustes con líneas que no sean `NOMBRE=valor`.
+* Acceso desde internet sin Tailscale: solo la APP por `autopublicador publico` (https de Cloudflare; tu IP queda oculta).
+  El panel nunca.
