@@ -499,7 +499,8 @@ PROCESOS = [("_vigilar_admin", "Vigilante del panel"), ("_vigilar", "Vigilante d
 def _sysinfo() -> tuple[float, list[float]] | None:
     """Tiempo encendido y carga con la llamada sysinfo() de Linux: Android 8+ (SELinux) bloquea leer
     /proc/uptime y /proc/loadavg a las apps, pero la llamada al sistema sí está permitida."""
-    if not sys.platform.startswith("linux"):
+    # Python 3.13+ en Termux informa sys.platform == "android" (no "linux"): visto en el teléfono real
+    if not sys.platform.startswith(("linux", "android")):
         return None
     try:
         import ctypes
