@@ -12,6 +12,11 @@
 .buscador-placa .fila { margin-top: .4rem; }
 .campo-placa { font-size: 1.35rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; min-width: 0; }
 .recientes { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; font-size: .9rem; color: var(--texto-2); }
+.casilla-historial { display: flex; gap: .5rem; align-items: flex-start; margin-top: .7rem; font-size: .9rem; color: var(--texto-2); cursor: pointer; }
+.casilla-historial input { width: 1.15rem; height: 1.15rem; margin-top: .1rem; flex: none; accent-color: var(--primario); }
+.estado-guardado { margin: .5rem 0 0; font-size: .9rem; color: var(--texto-2); overflow-wrap: anywhere; }
+.estado-guardado.guardada { color: var(--exito); font-weight: 600; }
+.estado-guardado.guardada a { color: inherit; }
 
 .cargando .pasos { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .5rem; }
 .cargando .pasos li { display: flex; align-items: center; gap: .6rem; }

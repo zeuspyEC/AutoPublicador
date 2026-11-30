@@ -4,6 +4,7 @@ import { copiar } from '../servicios/almacen'
 import { normalizarPlaca, placaValida } from '../servicios/placa'
 import { pedirAmt, pedirConsulta, titulo } from './consulta'
 import { usaServidorPropio } from '../servicios/servidorPropio'
+import { guardaConsultas, ponerGuardaConsultas, registrarConsulta, sumarAmt } from '../servicios/registroPlacas'
 import { precio as precioTexto, precioDeTexto, recortar, recortarAmt, UNIDAD_VACIA, type Unidad } from '../catalogo/inventario'
 import { crearRepositorio } from '../catalogo/repositorio'
 import { contacto as contactoNegocio, LOGO } from '../catalogo/marca'
@@ -44,6 +45,9 @@ export function ConsultaPlacas() {
   const [recientes, setRecientes] = useState<string[]>(() => leer(CLAVE_RECIENTES, []))
   const [tema, setTema] = useState<Tema>(() => leer(CLAVE_TEMA, 'sistema'))
   const [estadoAmt, setEstadoAmt] = useState<EstadoAmt>('cargando')
+  // Cada placa consultada queda también en «Placas consultadas» de AutoPublicador (se puede apagar aquí o en Historial)
+  const [guardarEnHistorial, setGuardarEnHistorial] = useState(guardaConsultas)
+  const [guardado, setGuardado] = useState<'' | 'guardando' | 'guardada' | 'fallo'>('')
   const turno = useRef(0)
 
   useEffect(() => {
@@ -72,12 +76,15 @@ export function ConsultaPlacas() {
     setEstadoAmt('cargando')
     // La AMT puede responder antes o después que el SRI: su respuesta se guarda aquí y se une a la que llegue después
     let amtLlego: { valor: AmtConsulta | undefined } | null = null
+    let enHistorial = false // ya se guardó en «Placas consultadas»: la AMT que llegue después se le suma
+    setGuardado('')
     void pedirAmt(placa, nuevo).then((a) => {
       if (turno.current !== mio) return
       amtLlego = { valor: a ?? undefined }
       setDatos((d) => (d && d.placa === placa ? { ...d, amt: a ?? undefined } : d))
       setEstadoAmt(a ? 'listo' : 'sin-respuesta')
       if (a?.encontrada) setRecientes((l) => { const n = [placa, ...l.filter((x) => x !== placa)].slice(0, 8); guardar(CLAVE_RECIENTES, n); return n })
+      if (enHistorial) sumarAmt(placa, a)
     })
     try {
       const r = await pedirConsulta(placa, nuevo)
@@ -86,6 +93,16 @@ export function ConsultaPlacas() {
       setDatos({ ...r, amt: amtYa?.valor })
       setEstado('listo')
       if (r.sri.encontrada || r.atm.encontrada) setRecientes((l) => { const n = [placa, ...l.filter((x) => x !== placa)].slice(0, 8); guardar(CLAVE_RECIENTES, n); return n })
+      if (r.sri.encontrada && guardaConsultas()) {
+        setGuardado('guardando')
+        void registrarConsulta(placa, amtYa?.valor).then((ok) => {
+          enHistorial = ok
+          // La AMT pudo llegar mientras se guardaba: se suma ahora
+          const amtAhora = amtLlego as { valor: AmtConsulta | undefined } | null
+          if (ok && amtAhora?.valor && amtAhora !== amtYa) sumarAmt(placa, amtAhora.valor)
+          if (turno.current === mio) setGuardado(ok ? 'guardada' : 'fallo')
+        })
+      }
       document.title = `${placa} · Consulta de placas`
     } catch (e) {
       setEstado('error')
@@ -121,6 +138,17 @@ export function ConsultaPlacas() {
             <span>Recientes:</span>
             {recientes.map((p) => <button key={p} type="button" className="chip" onClick={() => void consultar(p)}>{p}</button>)}
           </div>
+        )}
+        <label className="casilla-historial">
+          <input type="checkbox" checked={guardarEnHistorial} onChange={(e) => { ponerGuardaConsultas(e.target.checked); setGuardarEnHistorial(e.target.checked) }} />
+          <span>Guardar cada placa consultada en el historial de AutoPublicador (para crear o corregir su publicación después)</span>
+        </label>
+        {guardado && (
+          <p className={`estado-guardado ${guardado}`} role="status">
+            {guardado === 'guardando' && 'Guardando en el historial…'}
+            {guardado === 'guardada' && <>✓ Guardada en «Placas consultadas» · <a href="../">abrir AutoPublicador → Historial</a></>}
+            {guardado === 'fallo' && 'No se pudo guardar en el historial (la consulta sí se hizo). Vuelve a consultarla para intentarlo otra vez.'}
+          </p>
         )}
       </form>
 

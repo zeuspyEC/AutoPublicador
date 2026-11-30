@@ -8,6 +8,7 @@ import type { EstadoVenta, PlacaConsultada, Publicacion } from '../servicios/alm
 import { Copiar } from './Copiar'
 import { VariasPlacas } from './VariasPlacas'
 import { unidadesCatalogo } from '../servicios/sincronizar'
+import { guardaConsultas, ponerGuardaConsultas } from '../servicios/registroPlacas'
 
 const miles = (d: string) => (+d).toLocaleString('es-EC').replace(/,/g, '.')
 import type { Ajustes, Perfil } from '../dominio/tipos'
@@ -35,6 +36,7 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
   const [consulta, setConsulta] = useState('')
   const [filtro, setFiltro] = useState<EstadoVenta | 'todos'>('todos')
   const [consultaPlacas, setConsultaPlacas] = useState('')
+  const [guardarConsultas, setGuardarConsultas] = useState(guardaConsultas)
   // El texto de cada publicación se arma con su vehículo y el perfil y ajustes de ahora: nunca queda desactualizado
   const vigentes = useMemo(() => buscarEnHistorial(lista, consulta, filtro).map((p) => {
     const v = migrar(p.vehiculo, VEHICULO_VACIO, (c) => p.origenes?.[c] === 'manual')
@@ -107,6 +109,10 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
       <section className="tarjeta" aria-labelledby="t-placas">
         <h2 id="t-placas">Placas consultadas</h2>
         <p className="ayuda">Cada placa consultada en el SRI queda aquí con sus datos, para usarla otra vez sin volver a consultar.</p>
+        <label className="casilla casilla-consultas">
+          <input type="checkbox" checked={guardarConsultas} onChange={(e) => { ponerGuardaConsultas(e.target.checked); setGuardarConsultas(e.target.checked) }} />
+          <span>Guardar también todas las placas que consulto en «Consulta de placas» y en el catálogo{guardarConsultas ? ' (activado)' : ' (desactivado: solo se guardan las que uso aquí)'}</span>
+        </label>
         {!placas.length && <p className="vacio">Aún no has consultado placas.</p>}
         {placas.length > 3 && (
           <div className="buscador">

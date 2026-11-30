@@ -20,6 +20,32 @@ export function guardarServidor(c: ConfigServidor | null) {
   } catch { /* sin almacenamiento */ }
 }
 
+/** Dirección del servidor propio si ESTA página la sirve él (http://IP:8790/AutoPublicador/…); null en GitHub Pages. */
+export function servidorDeEstaPagina(): string | null {
+  try {
+    if (!/^https?:$/.test(location.protocol) || /(^|\.)github\.io$/.test(location.hostname)) return null
+    return location.pathname.startsWith('/AutoPublicador/') ? location.origin : null
+  } catch { return null }
+}
+
+/**
+ * Enlace para el equipo: «http://IP:8790/AutoPublicador/catalogo/#clave=…» (lo muestra `autopublicador estado`).
+ * Quien lo abre queda conectado a ese servidor —catálogo y fotos compartidos en tiempo real, consultas con la AMT—
+ * sin configurar nada. La clave va después del «#»: el navegador no la envía en las peticiones ni queda en los
+ * registros, y se quita de la barra de direcciones apenas se lee. Se llama al cargar cada página.
+ */
+export function configurarDesdeEnlace(): boolean {
+  try {
+    const m = /(?:^#|&)clave=([^&]+)/.exec(location.hash)
+    const url = servidorDeEstaPagina()
+    if (!m || !url) return false
+    guardarServidor({ url, clave: decodeURIComponent(m[1]) })
+    const resto = location.hash.replace(/(^#|&)clave=[^&]+/, '').replace(/^#?&/, '#')
+    history.replaceState(null, '', location.pathname + location.search + (resto.length > 1 ? resto : ''))
+    return true
+  } catch { return false }
+}
+
 /** Dónde se consultan las placas: el servidor propio si hay, si no el de Cloudflare (`ap.placas.servidor`: pruebas). */
 export function servidorConsultas(): string {
   try { return configServidor()?.url || localStorage.getItem('ap.placas.servidor') || SERVIDOR_PLACAS } catch { return SERVIDOR_PLACAS }

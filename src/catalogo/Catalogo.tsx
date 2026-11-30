@@ -4,9 +4,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Copiar } from '../componentes/Copiar'
 import { almacen } from '../servicios/almacen'
-import { configServidor, guardarServidor, probarServidor, usaServidorPropio, type Salud } from '../servicios/servidorPropio'
+import { configServidor, guardarServidor, probarServidor, servidorDeEstaPagina, usaServidorPropio, type Salud } from '../servicios/servidorPropio'
 import { aplicarApariencia } from '../servicios/tema'
 import { pedirAmt, pedirConsulta } from '../placas/consulta'
+import { registrarConsulta } from '../servicios/registroPlacas'
 import { dinero } from '../placas/informe'
 import {
   alertasDe, CAMPOS_MANUALES, completarConHistorial, cuentasDe, desdeHistorial, faltantesDe, fechaLarga, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes,
@@ -144,7 +145,9 @@ export function Catalogo() {
 
 function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; conexion: EstadoConexion; alCambiar: () => void; setAviso: (s: string) => void }) {
   const actual = configServidor()
-  const [url, setUrl] = useState(actual?.url ?? '')
+  // Abierta desde el propio servidor (http://IP:8790/AutoPublicador/catalogo/) sin la clave en el enlace: se sugiere él
+  const sugerido = actual ? null : servidorDeEstaPagina()
+  const [url, setUrl] = useState(actual?.url ?? sugerido ?? '')
   const [clave, setClave] = useState(actual?.clave ?? '')
   const [estado, setEstado] = useState<{ salud?: Salud; error?: string; probando?: boolean }>({})
   const [migrando, setMigrando] = useState('')
@@ -165,11 +168,12 @@ function Conexion({ repo, conexion, alCambiar, setAviso }: { repo: Repositorio; 
   }
   const fuentes = estado.salud?.fuentes
   return (
-    <details className="tarjeta conexion" open={!!estado.error}>
+    <details className="tarjeta conexion" open={!!estado.error || !!sugerido}>
       <summary>
         <span className={`estado-conexion ${conexion}`} role="status">{etiqueta}</span>
         <span className="ayuda">Dónde se guardan el catálogo y las fotos</span>
       </summary>
+      {sugerido && <p className="aviso">Abriste el catálogo desde tu servidor. Escribe su clave (sale en <code>autopublicador estado</code>) para ver y editar el catálogo compartido en tiempo real, o abre el «enlace para tu equipo», que ya la trae.</p>}
       <p className="ayuda">
         Sin servidor, todo queda en este teléfono. Con tu <strong>servidor propio</strong> (carpeta <code>servidor-local</code>), el catálogo y las fotos se
         guardan allí, se ven iguales en todos tus teléfonos al instante y las consultas incluyen la revisión técnica y el kilometraje de la AMT de Quito.
@@ -218,6 +222,8 @@ function DatosNegocio({ contacto, alCambiar }: { contacto: ReturnType<typeof lee
 /** Consulta las fuentes oficiales de una placa: SRI + ATM siempre; AMT (kilometraje y RTV) solo con el servidor propio. */
 async function consultarUnidad(placa: string, nuevo: boolean): Promise<Partial<Unidad>> {
   const [c, a] = await Promise.all([pedirConsulta(placa, nuevo), conServidor() ? pedirAmt(placa, nuevo) : Promise.resolve(null)])
+  // También queda en «Placas consultadas» de AutoPublicador (se apaga en Historial); no demora el catálogo
+  if (c.sri?.encontrada) void registrarConsulta(placa, a)
   return { consulta: recortar(c), ...(a?.encontrada ? { amt: recortarAmt(a) } : {}), error: undefined }
 }
 
