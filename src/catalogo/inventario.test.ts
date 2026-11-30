@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Publicacion } from '../servicios/almacen'
 import { VEHICULO_VACIO } from '../dominio/tipos'
 import type { AmtConsulta, RespuestaConsulta } from '../placas/informe'
-import { alertasDe, completarConHistorial, cuentasDe, desdeHistorial, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precio, precioDeTexto, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
+import { alertasDe, normalizarUnidad, completarConHistorial, cuentasDe, desdeHistorial, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precio, precioDeTexto, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
 
 // Misma forma que /consulta/PLACA (valores inventados)
 const consulta = (cambios: Partial<RespuestaConsulta['sri']> = {}): RespuestaConsulta => ({
@@ -162,5 +162,24 @@ describe('catálogo: AMT Quito (servidor propio) y relación con AutoPublicador'
     const u = completarConHistorial(unidad({ color: 'Rojo' }), [pub])
     expect([u.kilometraje, u.color, u.transmision]).toEqual(['90000', 'Rojo', 'Manual'])
     expect(completarConHistorial(unidad(), [{ ...pub, placa: 'OTRA123' }]).kilometraje).toBe('')
+  })
+})
+
+describe('catálogo: datos incompletos no rompen la pantalla', () => {
+  const base = { ...UNIDAD_VACIA, placa: 'PRB0123', precio: 5000, agregado: '2026-11-29T00:00:00Z' }
+  it('una consulta sin ATM (o sin SRI) se lee como «no encontrada» en esa fuente', () => {
+    const solo = normalizarUnidad({ ...base, consulta: { placa: 'PRB0123', consultado: '2026-11-28T10:00:00Z', sri: { encontrada: true, base: { descripcionMarca: 'KIA', descripcionModelo: 'RIO', anioAuto: 2015 } } } } as unknown as Unidad)
+    expect(solo.consulta?.atm).toEqual({ encontrada: false })
+    for (const f of [fichaDe, alertasDe, cuentasDe, razonesDe]) expect(() => f(solo)).not.toThrow()
+    expect(fichaDe(solo).marca).toBe('Kia')
+    const sinSri = normalizarUnidad({ ...base, consulta: { atm: { encontrada: false } } } as unknown as Unidad)
+    for (const f of [fichaDe, alertasDe, cuentasDe, razonesDe]) expect(() => f(sinSri)).not.toThrow()
+  })
+  it('datos dañados se descartan sin tocar lo demás', () => {
+    const u = normalizarUnidad({ ...base, consulta: 'dañado', amt: 7, color: 'Azul' } as unknown as Unidad)
+    expect(u.consulta).toBeUndefined()
+    expect(u.amt).toBeUndefined()
+    expect(u.color).toBe('Azul')
+    expect(normalizarUnidad({ placa: 'TST4567', precio: 1 } as Unidad).estado).toBe('disponible')
   })
 })

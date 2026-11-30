@@ -530,6 +530,11 @@ def texto(orden: str, x) -> str:
 
 def main(argv: list[str]) -> int:
     os.umask(0o077)
+    for flujo in (sys.stdout, sys.stderr):  # consolas que no son UTF-8 (Windows): nunca fallar por un «✔»
+        try:
+            flujo.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     r = Rutas()
     como_json = "--json" in argv
     argv = [a for a in argv if a != "--json"]

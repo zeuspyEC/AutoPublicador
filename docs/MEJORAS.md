@@ -1,6 +1,6 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-117 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+118 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
 [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-11-30 (v0.22.0).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
@@ -143,6 +143,7 @@
 | CAT-04 | El PDF lleva siempre el mismo contacto | Contacto del vendedor desde su perfil local | Cat | — | B | E2E | ◐ (perfil local; falta por vendedor en el compartido) |
 | CAT-05 | Elegir qué va al PDF es lento | Filtros rápidos (disponibles, con fotos) | Cat | — | B | E2E | ◇ D |
 | CAT-06 | El PDF no muestra la rebaja | Precio anterior tachado (ahora que el servidor lo guarda) | Cat | MIG-08 | B | E2E | ◇ D |
+| CAT-07 | Un vehículo con datos de consulta incompletos (p. ej., guardado por una versión anterior) dejaba en blanco todo el catálogo | Se normaliza al leerlo del teléfono, del servidor y del tiempo real: la fuente que falte cuenta como «no encontrada» | App (inventario.ts, repositorio.ts) | — | B | inventario.test + captura real | ✔ 0.22 |
 
 ## OBS · Registros y auditoría
 
@@ -176,9 +177,9 @@
 | DOC-01 | Sin auditoría escrita | Auditoría, diagnóstico, plan, escenarios y criterios | Doc | — | B | Revisión | ✔ 0.22 |
 | DOC-02 | Mejoras dispersas | Este catálogo | Doc | — | B | Revisión | ✔ 0.22 |
 | DOC-03 | Respaldos sin guía | «Respaldos y recuperación» en la guía del teléfono | Doc | RES-* | B | Revisión | ✔ 0.22 |
-| DOC-04 | Flujos nuevos sin GIF | GIF del pase, la revisión y el panel | Doc | — | B | Revisión | ○ |
+| DOC-04 | Flujos nuevos sin GIF | GIF del pase, la revisión y el panel (capturas reales con datos inventados) | Doc | — | B | Revisión | ✔ 0.22 |
 | DOC-05 | Bitácora sin la v0.22 | Entrada v0.22.0 en CONTEXTO | Doc | — | B | Revisión | ✔ 0.22 |
 
 ---
 
-**Resumen:** 117 mejoras · 68 hechas · 6 parciales · 5 pendientes de una acción concreta · 38 en plan (fases B a F).
+**Resumen:** 118 mejoras · 70 hechas · 6 parciales · 4 pendientes de una acción concreta · 38 en plan (fases B a F).

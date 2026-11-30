@@ -4,7 +4,7 @@
 // Migrar = cambiar la dirección del servidor; la app no cambia.
 import { configServidor, idDispositivo, type ConfigServidor } from '../servicios/servidorPropio'
 import { huellaImagen, sha256Hex } from './huellas'
-import { UNIDAD_VACIA, type Unidad } from './inventario'
+import { normalizarUnidad, type Unidad } from './inventario'
 
 export interface Foto { id: string; placa: string; orden: number; url: string; sha256?: string | null; huella?: string | null }
 export type Evento =
@@ -46,7 +46,7 @@ const BASE = 'ap-catalogo', VIEJO = 'fotos', IMAGENES = 'imagenes'
 interface Imagen { id: string; placa: string; orden: number; blob: Blob }
 
 export const leerUnidadesLocales = (): Unidad[] => {
-  try { return (JSON.parse(localStorage.getItem(CLAVE_UNIDADES) ?? '[]') as Unidad[]).map((u) => ({ ...UNIDAD_VACIA, ...u })) } catch { return [] }
+  try { return (JSON.parse(localStorage.getItem(CLAVE_UNIDADES) ?? '[]') as Unidad[]).map(normalizarUnidad) } catch { return [] }
 }
 const escribirUnidades = (l: Unidad[]) => { try { localStorage.setItem(CLAVE_UNIDADES, JSON.stringify(l)) } catch { /* sin espacio */ } }
 
@@ -170,7 +170,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     tipo: 'servidor',
     async cargar() {
       const d = await pedir<{ unidades: Unidad[]; fotos: Record<string, Foto[]> }>('/catalogo')
-      return { unidades: d.unidades.map((u) => ({ ...UNIDAD_VACIA, ...u })), fotos: Object.fromEntries(Object.entries(d.fotos).map(([p, l]) => [p, l.map(absoluta)])) }
+      return { unidades: d.unidades.map(normalizarUnidad), fotos: Object.fromEntries(Object.entries(d.fotos).map(([p, l]) => [p, l.map(absoluta)])) }
     },
     async guardar(u) { await pedir(`/catalogo/${u.placa}`, json('PUT', u)) },
     async borrar(placa) { await pedir(`/catalogo/${placa}`, { method: 'DELETE' }) },
@@ -199,7 +199,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
           if (e.tipo === 'hola') { espera = 1000; alEstado('conectado'); alCambiar({ tipo: 'todo' }); return }
           if (e.origen === cliente) return // cambio propio: ya está aplicado en pantalla
           const ev = e as unknown as Evento
-          alCambiar(ev.tipo === 'fotos' ? { ...ev, fotos: ev.fotos.map(absoluta) } : ev)
+          alCambiar(ev.tipo === 'fotos' ? { ...ev, fotos: ev.fotos.map(absoluta) } : ev.tipo === 'unidad' ? { ...ev, unidad: normalizarUnidad(ev.unidad) } : ev)
         }
         ws.onclose = () => {
           if (cerrado) return

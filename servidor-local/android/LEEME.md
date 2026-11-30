@@ -115,6 +115,8 @@ autopublicador limpiar | verificar | dependencias | rotar | publico | publico-ce
 
 ## 6. Respaldos y recuperación
 
+![Puntos de restauración en el panel: métricas, crear punto y restaurar un vehículo](../../docs/media/respaldos-panel.gif)
+
 Hay dos tipos, y los dos se hacen solos:
 
 | Tipo | Cuándo | Para qué |

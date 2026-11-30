@@ -38,11 +38,21 @@ real** entre todos los teléfonos del equipo y las consultas incluyen la AMT de 
 `autopublicador estado` muestra el **enlace del equipo**: quien lo abre queda conectado al catálogo compartido sin
 configurar nada.
 
+| Pasar lo de cada teléfono al servidor (sin duplicar) y revisar duplicados | Respaldos y recuperación (panel del servidor) |
+|---|---|
+| ![Pasar al servidor y revisar el catálogo](docs/media/pasar-y-revisar.gif) | ![Puntos de restauración en el panel](docs/media/respaldos-panel.gif) |
+
+1. En el catálogo, conectado al servidor: **«Pasar de este teléfono al servidor»**. Se puede repetir: nada se duplica,
+   nada se borra del teléfono y lo del servidor no se pisa; al final aparece el informe.
+2. **«Revisar duplicados y fotos repetidas»**: el mismo vehículo con la placa escrita de dos formas se une solo si lo
+   confirmas (antes se guarda una copia); de dos fotos casi iguales quitas la que sobra.
+3. El servidor guarda **puntos de restauración** a las 03, 13 y 20 h; desde el panel se vuelve todo o un solo vehículo.
+
 ## Documentación
 
 Todo el proyecto (requisitos, arquitectura, flujo, decisiones y bitácora) está en [`CONTEXTO.md`](CONTEXTO.md).
 Auditoría, plan, escenarios y criterios de aceptación: [`docs/AUDITORIA-Y-PLAN.md`](docs/AUDITORIA-Y-PLAN.md) ·
-catálogo de 117 mejoras con estado: [`docs/MEJORAS.md`](docs/MEJORAS.md).
+catálogo de 118 mejoras con estado: [`docs/MEJORAS.md`](docs/MEJORAS.md).
 
 ## Desarrollo
 
