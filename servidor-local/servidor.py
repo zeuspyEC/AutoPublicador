@@ -38,6 +38,9 @@ from typing import Any
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 VERSION = "1.2.0"
+# Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
+# avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
+CONTRATO = 1
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -894,9 +897,10 @@ async def avisar(app: web.Application, evento: dict, excepto: str | None = None)
 async def salud(request: web.Request):
     f = request.app[CLAVE_FUENTES]
     if request.headers.get("Cf-Ray") or request.headers.get("Cf-Connecting-Ip"):  # llegó por el túnel de internet
-        return json_r({"ok": True, "servicio": "AutoPublicador · servidor propio", "version": VERSION,
+        return json_r({"ok": True, "servicio": "AutoPublicador · servidor propio", "version": VERSION, "contrato": CONTRATO,
                        "capacidades": ["sri", "atm", "amt", "catalogo", "fotos", "tiempo-real"], "consultasConClave": request.app[CLAVE_PROTEGIDAS]})
-    return json_r({"ok": True, "servicio": "AutoPublicador · servidor propio", "version": VERSION, "capacidades": ["sri", "atm", "amt", "catalogo", "fotos", "tiempo-real"],
+    return json_r({"ok": True, "servicio": "AutoPublicador · servidor propio", "version": VERSION, "contrato": CONTRATO,
+                   "capacidades": ["sri", "atm", "amt", "catalogo", "fotos", "tiempo-real"],
                    "fuentes": f.estado, "sriDirecto": time.time() >= f.sri_sin_acceso_hasta, "conectados": len(request.app[CLAVE_CLIENTES]),
                    "consultasConClave": request.app[CLAVE_PROTEGIDAS], "red": f"http://{ip_local()}:{PUERTO}"})
 

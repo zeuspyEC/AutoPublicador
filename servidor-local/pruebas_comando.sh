@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pruebas del comando del teléfono (android/autopublicador) EN SIMULACIÓN: ejecuta las funciones reales «restaurar» e
+# Pruebas del comando del teléfono (android/autopublicador) con datos de prueba: ejecuta las funciones reales «restaurar» e
 # «importar» del script con datos en una carpeta temporal (servidor.py y respaldos.py de verdad; iniciar, detener y la
 # puerta se simulan). Sirve en la PC (Git Bash) y en Linux. No prueba Termux: lo de Android se comprueba en el teléfono.
 #   bash servidor-local/pruebas_comando.sh
@@ -7,7 +7,11 @@ set -u
 AQUI="$(cd "$(dirname "$0")" && pwd)"
 cd "$AQUI" || exit 1  # el Python de abajo importa servidor.py de esta carpeta (funciona desde cualquier lugar)
 SCRIPT="$AQUI/android/autopublicador"
-PY="$AQUI/.venv/Scripts/python.exe"; [ -x "$PY" ] || PY="$AQUI/.venv/bin/python"
+# Python con aiohttp: el de la PC (.venv del repo), el del teléfono (~/autopublicador/.venv) o el del sistema (GitHub)
+for PY in "${PY:-}" "$AQUI/.venv/Scripts/python.exe" "$AQUI/.venv/bin/python" "$HOME/autopublicador/.venv/bin/python" "$(command -v python3)"; do
+  [ -n "$PY" ] && [ -x "$PY" ] && break
+done
+case "${PREFIX:-}" in *com.termux*) DONDE="el teléfono (Android, Termux)" ;; *) DONDE="$(uname -s) (no es el teléfono)" ;; esac
 SIM="$(mktemp -d)"; trap 'rm -rf "$SIM"' EXIT
 fallos=0
 exigir() { if eval "$1"; then echo "ok    $2"; else echo "FALLA $2"; fallos=$((fallos + 1)); fi; }
@@ -55,5 +59,7 @@ importar "$SIM/sin-clave" "" >/dev/null 2>&1
 exigir '[ "$(cat "$DATOS/clave.txt")" = "clave-actual" ]' "importar sin clave conserva la clave actual"
 
 echo
-[ "$fallos" -eq 0 ] && echo "Todo bien (simulación en $(uname -s))" || echo "$fallos falla(s)"
+# Lo de verdad aquí: las funciones restaurar/importar del comando, servidor.py y respaldos.py. Encender y apagar el
+# servidor se sustituyen (para eso está la prueba real en el teléfono: servidor-local/prueba_real.sh)
+[ "$fallos" -eq 0 ] && echo "Todo bien en $DONDE: restaurar e importar con datos de prueba (encender y apagar sustituidos)" || echo "$fallos falla(s)"
 exit "$fallos"

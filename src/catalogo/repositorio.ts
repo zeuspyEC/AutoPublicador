@@ -6,6 +6,7 @@
 //    la que se hizo: si otro teléfono cambió lo mismo, hay conflicto para elegir; si cambió otra cosa, se combinan solos.
 //    Una COPIA de lectura del catálogo permite consultarlo sin señal.
 // Migrar = cambiar la dirección del servidor; la app no cambia.
+import contrato from '../contrato.json'
 import { configServidor, idDispositivo, type ConfigServidor } from '../servicios/servidorPropio'
 import { huellaImagen, sha256Hex } from './huellas'
 import { normalizarUnidad, type Unidad } from './inventario'
@@ -38,7 +39,7 @@ export interface Repositorio {
   resolverConflicto?(id: string, elegida: Unidad | null): Promise<void>
 }
 
-export const MAX_FOTOS = 15
+export const MAX_FOTOS = contrato.limites.fotosPorVehiculo
 
 /** Reduce la foto (lado mayor 1600 px, JPEG): el PDF pesa poco y se ve nítido. */
 export async function prepararFoto(archivo: Blob): Promise<Blob> {
@@ -54,7 +55,9 @@ export async function prepararFoto(archivo: Blob): Promise<Blob> {
 // ───────────────────────── En este teléfono ─────────────────────────
 
 const CLAVE_UNIDADES = 'ap.catalogo'
-const BASE = 'ap-catalogo', VIEJO = 'fotos', IMAGENES = 'imagenes', COLA = 'cola', ESPEJO = 'espejo'
+// Base del teléfono: nombre, versión y almacenes salen del contrato único (las pruebas siembran con los mismos datos)
+const BD = contrato.baseDeDatosTelefono
+const BASE = BD.nombre, VIEJO = 'fotos', IMAGENES = 'imagenes', COLA = 'cola', ESPEJO = 'espejo'
 interface Imagen { id: string; placa: string; orden: number; blob: Blob }
 
 export const leerUnidadesLocales = (): Unidad[] => {
@@ -64,13 +67,15 @@ const escribirUnidades = (l: Unidad[]) => { try { localStorage.setItem(CLAVE_UNI
 
 function abrirBase(): Promise<IDBDatabase> {
   return new Promise((ok, mal) => {
-    const r = indexedDB.open(BASE, 3)
+    const r = indexedDB.open(BASE, BD.version)
     r.onupgradeneeded = (e) => {
       const db = r.result
-      if (!db.objectStoreNames.contains(IMAGENES)) db.createObjectStore(IMAGENES, { keyPath: 'id' }).createIndex('placa', 'placa')
-      // v3: cola de cambios sin conexión y copia de lectura del catálogo del servidor (no toca las fotos guardadas)
-      if (!db.objectStoreNames.contains(COLA)) db.createObjectStore(COLA, { keyPath: 'id' })
-      if (!db.objectStoreNames.contains(ESPEJO)) db.createObjectStore(ESPEJO, { keyPath: 'clave' })
+      // Los almacenes que falten (v3 sumó la cola sin conexión y la copia de lectura); nunca toca los que ya tienen datos
+      for (const [nombre, a] of Object.entries(BD.almacenes) as [string, { clave: string; indices?: string[] }][]) {
+        if (db.objectStoreNames.contains(nombre)) continue
+        const s = db.createObjectStore(nombre, { keyPath: a.clave })
+        for (const i of a.indices ?? []) s.createIndex(i, i)
+      }
       // v1 guardaba UNA foto por placa (clave = placa): se pasa al formato nuevo como foto principal
       if (e.oldVersion === 1 && db.objectStoreNames.contains(VIEJO)) {
         const t = r.transaction!

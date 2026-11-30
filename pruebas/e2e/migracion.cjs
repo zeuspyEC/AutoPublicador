@@ -6,11 +6,10 @@
 //  3) Revisión: aparece el duplicado PRB123/PRB0123 → «Unir» (confirmado) → un solo vehículo con sus fotos.
 //   node pruebas/e2e/migracion.cjs        (usa dist/: npm run build antes)
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
-const { spawn } = require('child_process')
 const puppeteer = require('puppeteer-core')
-const { CHROME } = require('./comun.cjs')
+const { CHROME, servidorLocal } = require('./comun.cjs')
+const { baseDeDatosTelefono } = require('../../src/contrato.json')
 
 const RAIZ = path.resolve(__dirname, '../..')
 const PUERTO = 8794
@@ -23,16 +22,18 @@ const unidad = (placa, extra = {}) => ({ placa, precio: 5000, agregado: '2026-11
 
 // Deja en el almacenamiento de ESE teléfono (localStorage + IndexedDB, como la app) vehículos y fotos
 async function sembrar(p, unidades, fotos) {
-  await p.evaluate(async (unidades, fotos) => {
+  await p.evaluate(async (unidades, fotos, BD) => {
     localStorage.setItem('ap.catalogo', JSON.stringify(unidades))
     const db = await new Promise((ok, mal) => {
-      // Misma versión y almacenes que la app (v3: imágenes, cola sin conexión y copia de lectura)
-      const r = indexedDB.open('ap-catalogo', 3)
+      // Misma base que la app: nombre, versión y almacenes del contrato único (src/contrato.json)
+      const r = indexedDB.open(BD.nombre, BD.version)
       r.onupgradeneeded = () => {
         const db = r.result
-        if (!db.objectStoreNames.contains('imagenes')) db.createObjectStore('imagenes', { keyPath: 'id' }).createIndex('placa', 'placa')
-        if (!db.objectStoreNames.contains('cola')) db.createObjectStore('cola', { keyPath: 'id' })
-        if (!db.objectStoreNames.contains('espejo')) db.createObjectStore('espejo', { keyPath: 'clave' })
+        for (const [nombre, a] of Object.entries(BD.almacenes)) {
+          if (db.objectStoreNames.contains(nombre)) continue
+          const s = db.createObjectStore(nombre, { keyPath: a.clave })
+          for (const i of a.indices ?? []) s.createIndex(i, i)
+        }
       }
       r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error)
     })
@@ -52,7 +53,7 @@ async function sembrar(p, unidades, fotos) {
       await new Promise((ok, mal) => { const t = db.transaction('imagenes', 'readwrite'); t.objectStore('imagenes').put({ id: `img${i}${f.placa}`, placa: f.placa, orden: i, blob }); t.oncomplete = ok; t.onerror = () => mal(t.error) })
     }
     db.close()
-  }, unidades, fotos)
+  }, unidades, fotos, baseDeDatosTelefono)
 }
 async function pasar(p) {
   await p.reload({ waitUntil: 'networkidle0' })
@@ -65,12 +66,10 @@ async function pasar(p) {
 ;(async () => {
   const fallos = []
   const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
-  const datos = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-migracion-'))
-  const srv = spawn(path.join(RAIZ, 'servidor-local', '.venv', 'Scripts', 'python.exe'), ['servidor.py'], { cwd: path.join(RAIZ, 'servidor-local'), env: { ...process.env, AP_PUERTO: String(PUERTO), AP_DATOS: datos, AP_APP: path.join(RAIZ, 'dist') }, stdio: 'ignore' })
+  const s = await servidorLocal(PUERTO, {}, 'ap-migracion-') // el arranque común: espera de verdad y dice por qué falló
+  const { datos, clave } = s
   const b = await puppeteer.launch({ executablePath: CHROME, headless: 'new' })
   try {
-    for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/salud`)).ok) break } catch { /* arrancando */ } await esperar(500) }
-    const clave = fs.readFileSync(path.join(datos, 'clave.txt'), 'utf8').trim()
     const api = async (ruta, init = {}) => (await fetch(BASE + ruta, { ...init, headers: { 'X-Clave': clave, ...(init.headers ?? {}) } })).json()
     // Dos «teléfonos» con almacenamiento separado (como el navegador y la app instalada)
     const navegador = await (await b.createBrowserContext()).newPage()
@@ -116,8 +115,7 @@ async function pasar(p) {
   } catch (e) {
     fallos.push(e.message); console.log('FALLA', e.message)
   } finally {
-    await b.close(); srv.kill(); await esperar(800)
-    try { fs.rmSync(datos, { recursive: true, force: true }) } catch { /* Windows suelta la base después */ }
+    await b.close(); await s.cerrar()
   }
   console.log(fallos.length ? `\n${fallos.length} falla(s)` : '\nTodo bien')
   process.exit(fallos.length ? 1 : 0)

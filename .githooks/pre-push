@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# Antes de cada «git push»: verificación rápida de todo el sistema (tipos, app, contrato único, servidor del teléfono y sus
+# comandos). Si algo falla, NO se sube: así GitHub Pages nunca publica una app desfasada del servidor.
+# La completa, con pruebas de punta a punta: npm run verificar -- --completa
+exec node pruebas/verificar.mjs

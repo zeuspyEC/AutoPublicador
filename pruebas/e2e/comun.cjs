@@ -27,14 +27,27 @@ const CHROME = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/
  * Servidor del negocio de prueba: servidor.py con datos temporales en un puerto local, con su propia clave (la de
  * producción nunca se usa). Sirve la app compilada (dist) y hace las consultas reales al SRI, la ATM y la AMT.
  */
-async function servidorLocal(puerto = 8797, entorno = {}) {
-  const datos = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-e2e-'))
-  const python = path.join(RAIZ, 'servidor-local', process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
-  const srv = spawn(python, ['servidor.py'], { cwd: path.join(RAIZ, 'servidor-local'), env: { ...process.env, AP_PUERTO: String(puerto), AP_DATOS: datos, AP_APP: path.join(RAIZ, 'dist'), ...entorno }, stdio: 'ignore' })
+async function servidorLocal(puerto = 8797, entorno = {}, prefijo = 'ap-e2e-') {
   const base = `http://127.0.0.1:${puerto}`
-  for (let n = 0; n < 40; n++) {
-    try { if ((await fetch(`${base}/salud`)).ok) break } catch { /* aún arrancando */ }
-    await new Promise((r) => setTimeout(r, 500))
+  const responde = async () => { try { return (await fetch(`${base}/salud`)).ok } catch { return false } }
+  // Otro servidor de prueba que quedó abierto respondería por este y la prueba leería datos ajenos: se avisa claro
+  if (await responde()) throw new Error(`El puerto ${puerto} ya está ocupado (¿quedó abierto otro servidor de prueba?). Ciérralo y repite.`)
+  const datos = fs.mkdtempSync(path.join(os.tmpdir(), prefijo))
+  const python = path.join(RAIZ, 'servidor-local', process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+  const srv = spawn(python, ['servidor.py'], { cwd: path.join(RAIZ, 'servidor-local'), env: { ...process.env, PYTHONIOENCODING: 'utf-8', AP_PUERTO: String(puerto), AP_DATOS: datos, AP_APP: path.join(RAIZ, 'dist'), ...entorno }, stdio: ['ignore', 'ignore', 'pipe'] })
+  let errores = ''
+  srv.stderr.on('data', (d) => { errores = (errores + d).slice(-2000) })
+  let salio = null
+  srv.on('exit', (c) => { salio = c })
+  // Hasta 60 s: en una PC ocupada (Chrome abriéndose, antivirus) Python puede tardar en arrancar
+  let listo = false
+  for (let n = 0; n < 120 && !listo && salio === null; n++) {
+    listo = await responde()
+    if (!listo) await new Promise((r) => setTimeout(r, 500))
+  }
+  if (!listo || !fs.existsSync(path.join(datos, 'clave.txt'))) {
+    srv.kill()
+    throw new Error(`El servidor de prueba no arrancó (${salio !== null ? `terminó con código ${salio}` : 'no respondió en 60 s'}).\n${errores.trim()}`)
   }
   const clave = fs.readFileSync(path.join(datos, 'clave.txt'), 'utf8').trim()
   const cerrar = async () => {

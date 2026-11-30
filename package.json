@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:integracion": "vitest run --mode integracion src/servicios/investigador.integracion.test.ts",
-    "test:e2e": "npm run build && node pruebas/e2e/lote.cjs"
+    "test:e2e": "npm run build && node pruebas/e2e/lote.cjs",
+    "verificar": "node pruebas/verificar.mjs",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "dependencies": {
     "@fontsource/barlow": "^5.3.0",

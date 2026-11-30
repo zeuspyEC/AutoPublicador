@@ -1,0 +1,72 @@
+{
+  "_que_es": "Contrato ÚNICO entre la app (src), el servidor del teléfono (servidor-local/servidor.py), la puerta de Cloudflare (servidor/src) y las pruebas (pruebas/e2e). La app y las pruebas lo leen de aquí; servidor.py y la puerta tienen sus propias copias y la prueba src/contrato.test.ts falla si alguna se desfasa. Si cambias algo, cámbialo AQUÍ primero.",
+  "_version_que_es": "Sube en 1 cada vez que la app necesite algo NUEVO del servidor del teléfono (ruta, cabecera, comportamiento). El servidor la informa en /salud; si es menor que la de la app, la app avisa que hay que actualizar el servidor en vez de fallar.",
+  "version": 1,
+  "baseDeDatosTelefono": {
+    "nombre": "ap-catalogo",
+    "version": 3,
+    "almacenes": {
+      "imagenes": {
+        "clave": "id",
+        "indices": [
+          "placa"
+        ]
+      },
+      "cola": {
+        "clave": "id"
+      },
+      "espejo": {
+        "clave": "clave"
+      }
+    }
+  },
+  "limites": {
+    "fotosPorVehiculo": 15,
+    "bytesPorFoto": 6291456
+  },
+  "cabeceras": {
+    "app": [
+      "Content-Type",
+      "X-Clave",
+      "X-Cliente",
+      "X-Dispositivo",
+      "X-Sha256",
+      "X-Huella",
+      "X-Omitir-Parecidas",
+      "X-Edicion-Base",
+      "X-Operacion"
+    ],
+    "consultasSinServidor": [
+      "Content-Type",
+      "X-Clave",
+      "X-Cliente"
+    ]
+  },
+  "metodos": [
+    "GET",
+    "PUT",
+    "POST",
+    "DELETE",
+    "OPTIONS"
+  ],
+  "rutas": [
+    "GET /salud",
+    "GET /catalogo",
+    "GET /catalogo/cambios",
+    "GET /catalogo/revision",
+    "POST /catalogo/unir",
+    "PUT /catalogo/{placa}",
+    "DELETE /catalogo/{placa}",
+    "GET /cambios",
+    "GET /fotos/{placa}",
+    "POST /fotos/{placa}",
+    "PUT /fotos/{placa}/orden",
+    "PUT /fotos/{placa}/{id}/huella",
+    "GET /fotos/{placa}/{id}.jpg",
+    "DELETE /fotos/{placa}/{id}",
+    "GET /ws",
+    "GET /consulta/{placa}",
+    "GET /amt/{placa}",
+    "GET /placa/{placa}"
+  ]
+}

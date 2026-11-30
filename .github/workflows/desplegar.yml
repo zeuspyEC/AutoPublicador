@@ -1,5 +1,6 @@
-# Cada push a main: pruebas → compilación → publicación en GitHub Pages.
-# Si una prueba falla, no se publica nada (el sitio sigue con la versión anterior).
+# Cada push a main: pruebas (app, contrato único y servidor del teléfono) → compilación → publicación en GitHub Pages.
+# Si una prueba falla, no se publica nada (el sitio sigue con la versión anterior) y el teléfono no se actualiza solo
+# (sigue la versión publicada: version.txt).
 name: Probar y desplegar
 
 on:
@@ -17,7 +18,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  servidor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: servidor-local/requisitos.txt
+      - run: pip install -r servidor-local/requisitos.txt
+      - name: Servidor del teléfono (servidor, panel y respaldos)
+        working-directory: servidor-local
+        run: python -m unittest pruebas_servidor pruebas_admin pruebas_respaldos
+      - name: Comandos del teléfono (sintaxis; restaurar e importar con datos de prueba)
+        run: |
+          bash -n servidor-local/android/autopublicador servidor-local/android/arranque.sh servidor-local/android/instalar.sh
+          bash servidor-local/pruebas_comando.sh
+
   construir:
+    needs: servidor
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +46,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Pruebas unitarias
+      - name: Pruebas de la app y del contrato único (app ↔ servidor del teléfono ↔ puerta de Cloudflare)
         run: npm test
       - name: Pruebas contra Wikipedia real
         run: npm run test:integracion
