@@ -477,7 +477,8 @@ estado() {
     echo "  App en este teléfono:  http://127.0.0.1:$PUERTO/AutoPublicador/"
     if [ "$APP_SOLO_TAILSCALE" = 1 ]; then echo "  App en el Wi-Fi:       (desactivado: solo Tailscale, cifrado)"; else echo "  App en el Wi-Fi:       $red/AutoPublicador/  (sin cifrar)"; fi
     [ -n "$ts" ] && echo "  App por Tailscale:     http://$ts:$PUERTO/AutoPublicador/  (cifrado WireGuard)"
-    [ -s "$TURL" ] && echo "  App desde internet:    $(cat "$TURL")/AutoPublicador/"
+    # Con dirección del negocio, la del túnel no se muestra: no sirve sola (el servidor la rechaza sin la puerta)
+    puerta_lista || { [ -s "$TURL" ] && echo "  App desde internet:    $(cat "$TURL")/AutoPublicador/"; }
     echo "  Clave de la app:       $(clave)"
     # El enlace trae la clave después del «#»: quien lo abre queda conectado al catálogo compartido, sin configurar nada
     if puerta_lista; then
