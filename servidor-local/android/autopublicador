@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
+umask 077  # archivos nuevos: solo los lee el usuario de Termux (otras apps no)
 # AutoPublicador · servidor propio en el teléfono (Termux), con panel de administración remota.
 # Todo corre directo en Termux (Python): arranca solo al encender (Termux:Boot), cada servicio tiene su vigilante que lo
 # vuelve a encender si se cae o se cuelga, hay respaldo diario y avisos por notificación (Termux:API).
@@ -46,12 +47,15 @@ SSH=0
 GUARDAR_RESPALDOS=14
 HORA_RESPALDO=3
 ADMIN_SOLO_TAILSCALE=0
+APP_SOLO_TAILSCALE=0
 ADMIN_PUERTO=8799
-RESPALDOS="/sdcard/AutoPublicador/respaldos"
+# Respaldos en la carpeta privada de Termux (en /sdcard cualquier app podría leerlos o dejar uno preparado para
+# restaurar). Para sacar uno: panel → Respaldos → Descargar, o «scp autopublicador:autopublicador/respaldos/… .»
+RESPALDOS="$HOME/autopublicador/respaldos"
 [ -f "$CONF" ] && . "$CONF"
 
 YO="$(command -v autopublicador 2>/dev/null || echo "$0")"
-export AP_PUERTO="$PUERTO" AP_DATOS="$DATOS" AP_APP="$APP" AP_CONSULTAS_CON_CLAVE=1
+export AP_PUERTO="$PUERTO" AP_DATOS="$DATOS" AP_APP="$APP" AP_CONSULTAS_CON_CLAVE=1 AP_SOLO_TAILSCALE="$APP_SOLO_TAILSCALE"
 export AP_BASE="$BASE" AP_ADMIN_PUERTO="$ADMIN_PUERTO" AP_ADMIN_COMANDO="$YO"
 
 if [ -n "${NO_COLOR:-}" ]; then
@@ -349,13 +353,14 @@ estado() {
     echo "  AutoPublicador · servidor $(echo "$s" | dato version) · app $(cut -d' ' -f2 "$APP/version.txt" 2>/dev/null || echo '?')"
     echo "  ───────────────────────────────────────────────"
     echo "  App en este teléfono:  http://127.0.0.1:$PUERTO/AutoPublicador/"
-    echo "  App en el Wi-Fi:       $red/AutoPublicador/"
+    if [ "$APP_SOLO_TAILSCALE" = 1 ]; then echo "  App en el Wi-Fi:       (desactivado: solo Tailscale, cifrado)"; else echo "  App en el Wi-Fi:       $red/AutoPublicador/  (sin cifrar)"; fi
+    [ -n "$ts" ] && echo "  App por Tailscale:     http://$ts:$PUERTO/AutoPublicador/  (cifrado WireGuard)"
     [ -s "$TURL" ] && echo "  App desde internet:    $(cat "$TURL")/AutoPublicador/"
     echo "  Clave de la app:       $(clave)"
     # El enlace trae la clave después del «#»: quien lo abre queda conectado al catálogo compartido, sin configurar nada
     echo "  Enlace para tu equipo (catálogo en tiempo real; compártelo solo con quien debe editar):"
     [ -n "$ts" ] && echo "    Por Tailscale:       http://$ts:$PUERTO/AutoPublicador/catalogo/#clave=$(clave)"
-    echo "    En el Wi-Fi:         $red/AutoPublicador/catalogo/#clave=$(clave)"
+    [ "$APP_SOLO_TAILSCALE" = 1 ] || echo "    En el Wi-Fi:         $red/AutoPublicador/catalogo/#clave=$(clave)"
     echo "  Conectados ahora:      $(echo "$s" | dato conectados)"
   fi
   if salud_admin >/dev/null; then
@@ -425,7 +430,7 @@ instalar() {
 
   info "5/7 Arranque automático al encender el teléfono…"
   copiar_comandos
-  [ -f "$CONF" ] || printf 'PUERTO=8790\nPUBLICO=0\nESCRITORIO=0\nSSH=0\nGUARDAR_RESPALDOS=14\nHORA_RESPALDO=3\nADMIN_SOLO_TAILSCALE=0\n' > "$CONF"
+  [ -f "$CONF" ] || printf 'PUERTO=8790\nPUBLICO=0\nESCRITORIO=0\nSSH=0\nGUARDAR_RESPALDOS=14\nHORA_RESPALDO=3\nADMIN_SOLO_TAILSCALE=1\nAPP_SOLO_TAILSCALE=1\n' > "$CONF"
   ok "Termux:Boot ejecutará ~/.termux/boot/autopublicador al encender."
 
   info "6/7 Usuario del panel de administración…"
@@ -488,17 +493,24 @@ importar() {
   case "$origen" in
     *.zip) unzip -q "$origen" -d "$tmp" ;;
     *.tar.gz|*.tgz) tar -xzf "$origen" -C "$tmp" ;;
-    *) cp -r "$origen"/. "$tmp/" ;;
+    *) cp -rP "$origen"/. "$tmp/" ;;
   esac
+  # Un respaldo preparado podría traer enlaces simbólicos (p. ej., una «foto» que apunte a otro archivo): fuera
+  find "$tmp" \( -type l -o ! -type f ! -type d \) -delete 2>/dev/null
   local raiz; raiz="$(dirname "$(find "$tmp" -name autopublicador.db | head -1)")"
   [ -f "$raiz/autopublicador.db" ] || { falla "No se encontró autopublicador.db en $origen"; rm -rf "$tmp"; return 1; }
   "$VENV/bin/python" -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); sys.exit(0 if c.execute('PRAGMA integrity_check').fetchone()[0]=='ok' else 1)" "$raiz/autopublicador.db" \
     || { falla "La base de ese respaldo está dañada: no se restaura."; rm -rf "$tmp"; return 1; }
   if vivo; then respaldo; detener; fi
   rm -rf "$DATOS.anterior"; [ -d "$DATOS" ] && mv "$DATOS" "$DATOS.anterior"
-  mkdir -p "$DATOS" && cp -r "$raiz"/. "$DATOS/" && rm -rf "$DATOS"/*.db-wal "$DATOS"/*.db-shm "$DATOS/config"
+  mkdir -p "$DATOS" && cp -rP "$raiz"/. "$DATOS/" && rm -rf "$DATOS"/*.db-wal "$DATOS"/*.db-shm "$DATOS/config"
   if [ "$con_ajustes" = "--con-ajustes" ] && [ -d "$raiz/config" ]; then
-    [ -f "$raiz/config/ajustes.conf" ] && cp "$raiz/config/ajustes.conf" "$CONF"
+    # ajustes.conf se ejecuta como parte del comando: solo se acepta si cada línea es «NOMBRE=valor» simple o comentario
+    if [ -f "$raiz/config/ajustes.conf" ]; then
+      if grep -vqE '^\s*(#.*)?$|^[A-Z_][A-Z0-9_]*=[A-Za-z0-9_./:-]*$' "$raiz/config/ajustes.conf"; then
+        aviso "Los ajustes de ese respaldo traen líneas no válidas: se conservan los actuales."
+      else cp "$raiz/config/ajustes.conf" "$CONF"; fi
+    fi
     [ -f "$raiz/config/usuarios.json" ] && mkdir -p "$BASE/admin" && cp "$raiz/config/usuarios.json" "$BASE/admin/usuarios.json"
     ok "También se restauraron los ajustes y los usuarios del panel."
   fi

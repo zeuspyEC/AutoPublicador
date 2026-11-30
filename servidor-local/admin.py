@@ -80,6 +80,8 @@ CAMPOS: dict[str, dict[str, Any]] = {
     "HORA_RESPALDO": {"tipo": "entero", "min": 0, "max": 23, "defecto": "3", "aplica": "", "ayuda": "Hora del respaldo diario (0–23)."},
     "ADMIN_SOLO_TAILSCALE": {"tipo": "bool", "defecto": "0", "aplica": "",
                              "ayuda": "1 = el panel solo acepta conexiones por Tailscale (y del propio teléfono), no de la red Wi-Fi."},
+    "APP_SOLO_TAILSCALE": {"tipo": "bool", "defecto": "0", "aplica": "servidor",
+                           "ayuda": "1 = la APP solo atiende por Tailscale (cifrado) y el propio teléfono; el Wi-Fi sin cifrar queda fuera. El acceso https (Cloudflare) sigue."},
 }
 LINEA_CONF = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)=(\"[^\"]*\"|'[^']*'|[^#\s]*)\s*(#.*)?$")
 
@@ -311,7 +313,8 @@ class Entorno:
 
     def otros_ajustes(self) -> dict[str, str]:
         """Lo que el script define y el panel no edita (p. ej., la carpeta de respaldos)."""
-        datos = {"RESPALDOS": "/sdcard/AutoPublicador/respaldos"}
+        # Por defecto en la carpeta privada de Termux: en /sdcard cualquier otra app podría leerlos o dejar uno preparado
+        datos = {"RESPALDOS": str(self.base / "respaldos")}
         if self.conf.exists():
             for linea in self.conf.read_text(encoding="utf-8", errors="replace").splitlines():
                 m = LINEA_CONF.match(linea)

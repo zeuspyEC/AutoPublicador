@@ -30,6 +30,8 @@ if (-not $Telefono) {
   $elegido = $androides | Where-Object { $_.Online } | Select-Object -First 1
   if (-not $elegido) { $elegido = $androides[0] }
   $Telefono = @($elegido.TailscaleIPs | Where-Object { $_ -like "100.*" })[0]
+  # Nombre de Tailscale (MagicDNS, «telefono.tailXXXX.ts.net»): no cambia aunque cambie la IP; se usa para SSH
+  if ($estado.CurrentTailnet.MagicDNSEnabled -and $elegido.DNSName) { $script:NombreTs = $elegido.DNSName.TrimEnd('.') }
   Bien "Teléfono: $($elegido.HostName) ($Telefono)$(if (-not $elegido.Online) { ' — Tailscale lo ve desconectado, se intenta igual' })"
 }
 $Panel = "http://${Telefono}:8799"
@@ -99,10 +101,11 @@ Bien "SSH activado (puerto 8022, solo con llave)."
 
 # ── 7. «ssh autopublicador» en esta PC ──
 $config = Join-Path $dirSsh "config"
+$Destino = if ($script:NombreTs) { $script:NombreTs } else { $Telefono }
 $bloque = @"
 # >>> autopublicador (lo escribe conectar-telefono.ps1)
 Host autopublicador
-  HostName $Telefono
+  HostName $Destino
   Port 8022
   User termux
   IdentityFile ~/.ssh/autopublicador_ed25519
@@ -110,7 +113,7 @@ Host autopublicador
   ServerAliveInterval 30
   ServerAliveCountMax 4
 Host autopublicador-escritorio
-  HostName $Telefono
+  HostName $Destino
   Port 8022
   User termux
   IdentityFile ~/.ssh/autopublicador_ed25519

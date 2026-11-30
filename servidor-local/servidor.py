@@ -13,12 +13,13 @@ copia esta carpeta y se cambia la dirección en la app. Hace tres cosas:
 Solo datos del VEHÍCULO: nunca se consultan ni se devuelven datos del propietario. No se saltan captchas ni se imita el
 origen de ningún sitio. El catálogo y las fotos piden la clave de acceso (datos/clave.txt).
 
-Uso:  .venv\\Scripts\\python servidor.py      (o iniciar.bat)     Variables: AP_PUERTO, AP_DATOS, AP_APP, AP_RESPALDO_SRI, AP_ORIGENES, AP_CONSULTAS_CON_CLAVE
+Uso:  .venv\\Scripts\\python servidor.py      (o iniciar.bat)     Variables: AP_PUERTO, AP_DATOS, AP_APP, AP_RESPALDO_SRI, AP_ORIGENES, AP_CONSULTAS_CON_CLAVE, AP_SOLO_TAILSCALE
 """
 from __future__ import annotations
 
 import asyncio
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -27,6 +28,7 @@ import socket
 import sqlite3
 import time
 import uuid
+from urllib.parse import quote
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -158,7 +160,7 @@ class Fuentes:
         ambiental = [p for p in recientes if p.get("codigoRecaudacion") and re.match(r"^20(1[2-9]|20)", str(p.get("fechaDePago") or "")) and re.search("MATR", str(p.get("tipoDeuda") or ""), re.I)][:8]
 
         async def detalle(p: dict) -> dict:
-            return {"fechaDePago": p.get("fechaDePago"), "detalle": await opcional(f"{SRI}/consultaPagos/obtenerDetallesPago?codigoRecaudacion={p['codigoRecaudacion']}", 12000)}
+            return {"fechaDePago": p.get("fechaDePago"), "detalle": await opcional(f"{SRI}/consultaPagos/obtenerDetallesPago?codigoRecaudacion={quote(str(p['codigoRecaudacion']), safe='')}", 12000)}
 
         async def componentes(r: dict) -> dict:
             return {"codigoRubro": r["codigoRubro"], "componentes": await opcional(f"{SRI}/ConsultaComponente/obtenerListaComponentesPorCodigoConsultaRubro?codigoConsultaRubro={r['codigoRubro']}", 12000)}
@@ -406,6 +408,10 @@ def clave_de_acceso(carpeta: Path) -> str:
         return archivo.read_text(encoding="utf-8").strip()
     clave = secrets.token_urlsafe(18)
     archivo.write_text(clave, encoding="utf-8")
+    try:
+        os.chmod(archivo, 0o600)
+    except OSError:
+        pass
     return clave
 
 
@@ -442,6 +448,31 @@ def origen_permitido(origen: str | None) -> bool:
     return bool(origen) and any(r.match(origen) for r in ORIGENES)
 
 
+# Redes que se atienden. Con AP_SOLO_TAILSCALE=1 (el teléfono-servidor): solo el propio equipo y Tailscale, que va
+# cifrado de punta a punta (WireGuard); el Wi-Fi de casa —HTTP sin cifrar, visible para cualquiera conectado a él— queda
+# fuera. El túnel https opcional (Cloudflare) entra por 127.0.0.1, así que sigue funcionando.
+REDES_TAILSCALE = [ipaddress.ip_network(n) for n in ("100.64.0.0/10", "fd7a:115c:a1e0::/48")]
+
+
+def cliente_permitido(ip: str | None) -> bool:
+    if os.environ.get("AP_SOLO_TAILSCALE", "") not in ("1", "si", "sí", "true"):
+        return True
+    try:
+        d = ipaddress.ip_address((ip or "").split("%")[0])
+    except ValueError:
+        return False
+    if getattr(d, "ipv4_mapped", None):
+        d = d.ipv4_mapped
+    return d.is_loopback or any(d in n for n in REDES_TAILSCALE)
+
+
+@web.middleware
+async def red(request: web.Request, handler):
+    if not cliente_permitido(request.remote):
+        return web.json_response({"ok": False, "error": "Este servidor solo atiende por Tailscale (conexión cifrada)."}, status=403)
+    return await handler(request)
+
+
 @web.middleware
 async def cors(request: web.Request, handler):
     origen = request.headers.get("Origin")
@@ -467,13 +498,58 @@ def json_r(cuerpo: Any, estado: int = 200, **extra) -> web.Response:
     return web.json_response(cuerpo, status=estado, headers=extra, dumps=lambda o: json.dumps(o, ensure_ascii=False))
 
 
+# Intentos fallidos con la clave por cliente: 10 en 10 minutos → espera (429). Detrás del túnel de Cloudflare todo llega
+# desde 127.0.0.1, así que ahí cuenta la IP real que informa Cloudflare.
+FALLOS_CLAVE: dict[str, list[float]] = {}
+MAX_FALLOS, VENTANA_FALLOS = 10, 600
+
+
+def quien(request: web.Request) -> str:
+    ip = request.remote or "?"
+    if ip in ("127.0.0.1", "::1") and request.headers.get("Cf-Connecting-Ip"):
+        return "cf:" + request.headers["Cf-Connecting-Ip"]
+    return ip
+
+
+def bloqueado(cliente: str) -> bool:
+    ahora = time.time()
+    intentos = [t for t in FALLOS_CLAVE.get(cliente, []) if ahora - t < VENTANA_FALLOS]
+    if intentos:
+        FALLOS_CLAVE[cliente] = intentos
+    else:
+        FALLOS_CLAVE.pop(cliente, None)
+    return len(intentos) >= MAX_FALLOS
+
+
 def con_clave(handler):
     async def envuelto(request: web.Request):
-        dada = request.headers.get("X-Clave") or request.query.get("clave") or ""
+        cliente = quien(request)
+        if bloqueado(cliente):
+            return json_r({"error": "Demasiados intentos con una clave incorrecta. Espera unos minutos."}, 429)
+        # La clave en la dirección solo vale para el WebSocket: en otras rutas quedaría en historiales y registros
+        dada = request.headers.get("X-Clave") or (request.query.get("clave") if request.path == "/ws" else "") or ""
         if not hmac.compare_digest(dada.encode(), request.app[CLAVE_ACCESO].encode()):
+            if len(FALLOS_CLAVE) > 5000:
+                FALLOS_CLAVE.clear()
+            FALLOS_CLAVE.setdefault(cliente, []).append(time.time())
             return json_r({"error": "Clave de acceso incorrecta. Cópiala del archivo datos/clave.txt del servidor."}, 401)
         return await handler(request)
     return envuelto
+
+
+# «?nuevo=1» salta la caché y vuelve a ir a las fuentes oficiales: como mucho 30 por minuto en total
+NUEVOS: list[float] = []
+
+
+def pide_nuevo(request: web.Request) -> bool:
+    if request.query.get("nuevo") != "1":
+        return False
+    ahora = time.time()
+    NUEVOS[:] = [t for t in NUEVOS if ahora - t < 60]
+    if len(NUEVOS) >= 30:
+        return False
+    NUEVOS.append(ahora)
+    return True
 
 
 def placa_de(request: web.Request) -> str:
@@ -497,6 +573,9 @@ async def avisar(app: web.Application, evento: dict, excepto: str | None = None)
 
 async def salud(request: web.Request):
     f = request.app[CLAVE_FUENTES]
+    if request.headers.get("Cf-Ray") or request.headers.get("Cf-Connecting-Ip"):  # llegó por el túnel de internet
+        return json_r({"ok": True, "servicio": "AutoPublicador · servidor propio", "version": VERSION,
+                       "capacidades": ["sri", "atm", "amt", "catalogo", "fotos", "tiempo-real"], "consultasConClave": request.app[CLAVE_PROTEGIDAS]})
     return json_r({"ok": True, "servicio": "AutoPublicador · servidor propio", "version": VERSION, "capacidades": ["sri", "atm", "amt", "catalogo", "fotos", "tiempo-real"],
                    "fuentes": f.estado, "sriDirecto": time.time() >= f.sri_sin_acceso_hasta, "conectados": len(request.app[CLAVE_CLIENTES]),
                    "consultasConClave": request.app[CLAVE_PROTEGIDAS], "red": f"http://{ip_local()}:{PUERTO}"})
@@ -505,7 +584,7 @@ async def salud(request: web.Request):
 async def consulta(request: web.Request):
     placa, alm, f = placa_de(request), request.app[CLAVE_APP], request.app[CLAVE_FUENTES]
     clave = f"consulta/{placa}"
-    if request.query.get("nuevo") != "1" and (c := alm.cache_leer(clave)):
+    if not pide_nuevo(request) and (c := alm.cache_leer(clave)):
         return json_r(c, **{"X-Cache": "HIT"})
     sri, atm = await asyncio.gather(f.sri(placa), f.atm(placa))
     cuerpo = {"placa": placa, "consultado": ahora_iso(), "sri": sri, "atm": atm}
@@ -517,7 +596,7 @@ async def consulta(request: web.Request):
 async def amt(request: web.Request):
     placa, alm, f = placa_de(request), request.app[CLAVE_APP], request.app[CLAVE_FUENTES]
     clave = f"amt/{placa}"
-    if request.query.get("nuevo") != "1" and (c := alm.cache_leer(clave)):
+    if not pide_nuevo(request) and (c := alm.cache_leer(clave)):
         return json_r(c, **{"X-Cache": "HIT"})
     cuerpo = {"placa": placa, "consultado": ahora_iso(), "amt": await f.amt(placa)}
     if cuerpo["amt"].get("encontrada"):
@@ -594,7 +673,8 @@ async def ver_foto(request: web.Request):
         return json_r({"error": "Foto no encontrada"}, 404)
     datos = ruta.read_bytes()
     tipo = medidas_imagen(datos)[0] or "jpeg"
-    return web.Response(body=datos, content_type=f"image/{tipo}", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    return web.Response(body=datos, content_type=f"image/{tipo}", headers={"Cache-Control": "public, max-age=31536000, immutable",
+                                                                          "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
 
 
 @con_clave
@@ -634,7 +714,7 @@ async def tiempo_real(request: web.Request):
 # ───────────────────────────── Arranque ─────────────────────────────
 
 def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None) -> web.Application:
-    app = web.Application(middlewares=[cors], client_max_size=MAX_FOTO_BYTES + 1024)
+    app = web.Application(middlewares=[red, cors], client_max_size=MAX_FOTO_BYTES + 1024)
     app[CLAVE_APP] = Almacen(carpeta)
     app[CLAVE_ACCESO] = clave_de_acceso(carpeta)
     app[CLAVE_PROTEGIDAS] = CONSULTAS_CON_CLAVE
@@ -709,7 +789,7 @@ if __name__ == "__main__":
   ─────────────────────────────────────────────
   En este PC:       http://localhost:{PUERTO}
   En la red Wi-Fi:  http://{ip_local()}:{PUERTO}/AutoPublicador/
-  Clave de acceso:  {app[CLAVE_ACCESO]}
+  Clave de acceso:  {app[CLAVE_ACCESO] if sys.stdout.isatty() else "(oculta en el registro: autopublicador estado)"}
   Datos y fotos:    {DATOS}
   En la app: Catálogo → «Servidor propio» → pega la dirección y la clave.
 """)

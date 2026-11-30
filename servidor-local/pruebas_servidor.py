@@ -141,5 +141,50 @@ class ApiConsultasConClave(Api):
         self.assertEqual((r.status, (await r.json())["placa"]), (200, "ABC1234"))
 
 
+class Redes(unittest.TestCase):
+    """AP_SOLO_TAILSCALE=1: solo el propio equipo y Tailscale (cifrado); el Wi-Fi de casa queda fuera."""
+
+    def test_solo_tailscale(self):
+        import os
+        os.environ["AP_SOLO_TAILSCALE"] = "1"
+        try:
+            for ip in ("127.0.0.1", "::1", "100.76.1.2", "::ffff:100.70.0.9", "fd7a:115c:a1e0::5"):
+                self.assertTrue(s.cliente_permitido(ip), ip)
+            for ip in ("192.168.1.20", "10.0.0.5", "172.20.0.3", "8.8.8.8", "", None, "basura"):
+                self.assertFalse(s.cliente_permitido(ip), ip)
+        finally:
+            del os.environ["AP_SOLO_TAILSCALE"]
+        self.assertTrue(s.cliente_permitido("192.168.1.20"))  # sin el ajuste: como antes
+
+
+class Proteccion(Api):
+    """Freno a la clave, clave en la dirección solo para /ws y salud discreta por el túnel."""
+
+    async def test_freno_tras_10_fallos_por_cliente(self):
+        s.FALLOS_CLAVE.clear()
+        for _ in range(10):
+            self.assertEqual((await self.client.get("/catalogo", headers={"X-Clave": "mala"})).status, 401)
+        self.assertEqual((await self.client.get("/catalogo", headers={"X-Clave": "mala"})).status, 429)
+        self.assertEqual((await self.client.get("/catalogo", headers=self.h())).status, 429)  # bloqueado aunque acierte
+        # Por el túnel cuenta la IP real que informa Cloudflare: otro visitante no queda bloqueado
+        otra = {"X-Clave": self.clave, "Cf-Connecting-Ip": "203.0.113.7"}
+        self.assertEqual((await self.client.get("/catalogo", headers=otra)).status, 200)
+        s.FALLOS_CLAVE.clear()
+
+    async def test_clave_en_la_direccion_solo_para_ws(self):
+        s.FALLOS_CLAVE.clear()
+        self.assertEqual((await self.client.get(f"/catalogo?clave={self.clave}")).status, 401)
+        ws = await self.client.ws_connect(f"/ws?clave={self.clave}")
+        await ws.close()
+        s.FALLOS_CLAVE.clear()
+
+    async def test_salud_por_el_tunel_sin_detalles_internos(self):
+        j = await (await self.client.get("/salud", headers={"Cf-Ray": "x", "Cf-Connecting-Ip": "203.0.113.7"})).json()
+        self.assertTrue(j["ok"])
+        for k in ("red", "fuentes", "conectados"):
+            self.assertNotIn(k, j)
+        self.assertIn("red", await (await self.client.get("/salud")).json())  # en la red propia, completo
+
+
 if __name__ == "__main__":
     unittest.main()
