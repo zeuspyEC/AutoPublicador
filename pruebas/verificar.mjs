@@ -21,7 +21,7 @@ const E2E = ['catalogo-servidor', 'sincronia', 'migracion', 'catalogo', 'catalog
 const pasos = [
   ['Tipos (TypeScript)', 'npx', ['tsc', '-b']],
   ['App y contrato único (vitest)', 'npx', ['vitest', 'run']],
-  ['Servidor del teléfono: servidor, panel y respaldos', python, ['-m', 'unittest', 'pruebas_servidor', 'pruebas_admin', 'pruebas_respaldos'], 'servidor-local'],
+  ['Servidor del teléfono: servidor, panel y respaldos', python, ['-m', 'unittest', 'pruebas_servidor', 'pruebas_sri', 'pruebas_admin', 'pruebas_respaldos'], 'servidor-local'],
   ['Comandos del teléfono: sintaxis', 'bash', ['-n', 'servidor-local/android/autopublicador', 'servidor-local/android/arranque.sh', 'servidor-local/android/instalar.sh']],
   ['Comando del teléfono: restaurar e importar con datos de prueba', 'bash', ['servidor-local/pruebas_comando.sh']],
 ]

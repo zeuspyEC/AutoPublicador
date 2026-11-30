@@ -16,7 +16,9 @@ export interface Conflicto { placa: string; campo: string; servidor: unknown; re
 export interface InformeMigracion {
   fecha: string
   terminado: boolean
-  vehiculos: { detectados: number; nuevos: string[]; yaEstaban: string[]; completados: { placa: string; campos: string[] }[]; conflictos: Conflicto[]; revisar: { placa: string; parecidaA: string }[] }
+  vehiculos: { detectados: number; nuevos: string[]; yaEstaban: string[]; completados: { placa: string; campos: string[] }[]; conflictos: Conflicto[]; revisar: { placa: string; parecidaA: string }[]
+    /** Se quitaron en el servidor (están en «Quitados»): el pase no los resucita. */
+    quitados?: string[] }
   fotos: { detectadas: number; subidas: number; verificadas: number; yaEstaban: number; parecidas: number; fallidas: number }
   errores: string[]
 }
@@ -32,7 +34,7 @@ function cliente(c: ConfigServidor) {
   async function pedir<T>(ruta: string, init: RequestInit = {}): Promise<T> {
     const r = await fetch(base + ruta, { ...init, headers: { 'X-Clave': c.clave, 'X-Dispositivo': idDispositivo(), ...(init.headers as Record<string, string>) } })
     const j = await r.json().catch(() => null)
-    if (!r.ok) throw new Error(j?.error ?? `El servidor respondió ${r.status}`)
+    if (!r.ok) throw Object.assign(new Error(j?.error ?? `El servidor respondió ${r.status}`), { datos: j })
     return j as T
   }
   return { base, pedir }
@@ -115,7 +117,8 @@ export async function migrarAlServidor(c: ConfigServidor, avance?: (texto: strin
         }
       }
     } catch (e) {
-      inf.errores.push(`${u.placa}: ${(e as Error).message}`)
+      if ((e as { datos?: { quitado?: boolean } }).datos?.quitado) (inf.vehiculos.quitados ??= []).push(u.placa)
+      else inf.errores.push(`${u.placa}: ${(e as Error).message}`)
     }
     guardarInforme() // si se corta, lo hecho queda anotado; repetirlo continúa sin duplicar
   }

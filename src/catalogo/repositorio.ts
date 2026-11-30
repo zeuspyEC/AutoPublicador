@@ -16,7 +16,11 @@ export type EstadoFoto = 'local' | 'pendiente' | 'subiendo' | 'verificada'
 export interface Foto { id: string; placa: string; orden: number; url: string; sha256?: string | null; huella?: string | null; estado?: EstadoFoto }
 /** Dos teléfonos cambiaron el mismo dato: se elige campo por campo (nunca gana solo el último). */
 export interface Conflicto { id: string; placa: string; mia: Unidad; servidor: Unidad | null; campos: string[]; mensaje: string; propuesta: Unidad | null }
-export interface EstadoCola { pendientes: number; placas: string[]; conflictos: Conflicto[]; rechazos: string[] }
+/** Un cambio que el servidor no aceptó: NO se borra (la foto y los datos siguen en el teléfono) hasta que la persona decide. */
+export interface NoAceptado { id: string; placa: string; tipo: string; motivo: string }
+export interface EstadoCola { pendientes: number; placas: string[]; conflictos: Conflicto[]; rechazos: string[]; noAceptados: NoAceptado[] }
+/** Lo quitado del catálogo en los últimos 30 días (en el servidor): se puede devolver con sus fotos. */
+export interface Quitado { placa: string; quitado: string; unidad: Unidad; fotos: number }
 export type Evento =
   | { tipo: 'unidad'; unidad: Unidad }
   | { tipo: 'borrada'; placa: string }
@@ -38,6 +42,11 @@ export interface Repositorio {
   escuchar(alCambiar: (e: Evento) => void, alEstado: (e: EstadoConexion) => void): () => void
   /** Conflicto resuelto: «elegida» es lo que queda (null = quedarse con lo del servidor y descartar lo de este teléfono). */
   resolverConflicto?(id: string, elegida: Unidad | null): Promise<void>
+  /** Un cambio no aceptado: volver a intentarlo o descartarlo (recién ahí se borra del teléfono). */
+  reintentar?(id: string): Promise<void>
+  descartar?(id: string): Promise<void>
+  papelera?(): Promise<Quitado[]>
+  devolver?(placa: string, quitado: string): Promise<void>
 }
 
 export const MAX_FOTOS = contrato.limites.fotosPorVehiculo
@@ -179,16 +188,18 @@ export function repositorioLocal(): Repositorio {
 
 // «enviada»: ya salió al servidor al menos una vez. Su contenido no cambia más: el servidor recuerda cada identificador
 // (un reintento recibe la misma respuesta), así que un cambio nuevo va SIEMPRE en una operación con identificador nuevo.
-interface OpBase { id: string; servidor: string; placa: string; orden: number; intentos: number; enviada?: boolean }
+interface OpBase { id: string; servidor: string; placa: string; orden: number; intentos: number; enviada?: boolean; rechazo?: { motivo: string; cuando: string } }
 /** Un cambio guardado en el teléfono hasta que el servidor lo confirma. «original»: la versión del servidor sobre la
  * que se hizo el cambio (para combinar con lo que otro teléfono cambió mientras tanto). */
 type Operacion =
   | (OpBase & { tipo: 'guardar'; unidad: Unidad; base: number; original: Unidad | null; conflicto?: { servidor: Unidad | null; campos: string[]; mensaje: string; propuesta: Unidad | null } })
-  | (OpBase & { tipo: 'borrar' })
+  // base/fotos: la versión y las fotos que la persona VEÍA al quitarlo (lo que llegue después de otro teléfono no cuenta)
+  | (OpBase & { tipo: 'borrar'; base?: number; fotos?: string[] })
   | (OpBase & { tipo: 'foto'; blob: Blob; sha256: string; huella: string | null })
   | (OpBase & { tipo: 'borrarFoto'; foto: string })
   | (OpBase & { tipo: 'ordenar'; ids: string[] })
-interface Espejo { clave: string; unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta: number; guardado: string }
+// «generacion» cambia cuando el servidor se restaura a un punto: entonces el historial incremental ya no sirve y se recarga todo
+interface Espejo { clave: string; unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta: number; guardado: string; generacion?: string }
 
 /** Sin conexión con el servidor (red caída, sin señal, servidor apagado): el cambio queda en la cola. */
 class ErrorRed extends Error {}
@@ -283,6 +294,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     const unidades = new Map(e.unidades.map((u) => [u.placa, u]))
     const fotos: Record<string, Foto[]> = Object.fromEntries(Object.entries(e.fotos).map(([p, l]) => [p, l.map((f) => ({ ...absoluta(f), estado: 'verificada' as const }))]))
     for (const o of ops ?? await opsDe()) {
+      if (o.rechazo) continue // no aceptado: se ve lo del servidor; el cambio espera en «No aceptados»
       if (o.tipo === 'guardar') { if (!o.conflicto) unidades.set(o.placa, o.unidad) }
       else if (o.tipo === 'borrar') { unidades.delete(o.placa); delete fotos[o.placa] }
       else if (o.tipo === 'foto') {
@@ -299,7 +311,17 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     const ops = await opsDe()
     const conflictos: Conflicto[] = ops.flatMap((o) => (o.tipo === 'guardar' && o.conflicto
       ? [{ id: o.id, placa: o.placa, mia: o.unidad, servidor: o.conflicto.servidor, campos: o.conflicto.campos, mensaje: o.conflicto.mensaje, propuesta: o.conflicto.propuesta }] : []))
-    alCambiarUI?.({ tipo: 'cola', pendientes: ops.length - conflictos.length, placas: [...new Set(ops.map((o) => o.placa))], conflictos, rechazos: rechazos.splice(0) })
+    const noAceptados: NoAceptado[] = ops.filter((o) => o.rechazo).map((o) => ({ id: o.id, placa: o.placa, tipo: o.tipo, motivo: o.rechazo!.motivo }))
+    const activos = ops.filter((o) => !o.rechazo)
+    alCambiarUI?.({ tipo: 'cola', pendientes: activos.length - conflictos.length, placas: [...new Set(activos.map((o) => o.placa))], conflictos, rechazos: rechazos.splice(0), noAceptados })
+  }
+
+  /** Un «quitar» en cola de ese vehículo: su base pasa a incluir lo que ESTE teléfono acaba de confirmar (datos o foto). */
+  async function ajustarQuitar(placa: string, propio: { edicion?: number; foto?: string }) {
+    for (const q of await opsDe()) {
+      if (q.tipo !== 'borrar' || q.placa !== placa) continue
+      await ponerOp({ ...q, base: propio.edicion ?? q.base, fotos: propio.foto && q.fotos ? [...q.fotos, propio.foto] : q.fotos })
+    }
   }
 
   /** Envía una operación. 'listo': confirmada (o guardada como conflicto); 'otra-vez': se combinó y hay que reenviarla. */
@@ -332,18 +354,47 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       const guardada = (j && j.placa ? j : o.unidad) as Unidad
       await fijarUnidad(guardada)
       await quitarOp(o.id)
+      await ajustarQuitar(o.placa, { edicion: Number(guardada.edicion ?? 0) }) // un cambio PROPIO confirmado no cuenta como ajeno
       // Solo si el servidor lo combinó con otros datos se redibuja (así no se pisa lo que la persona sigue escribiendo)
       if (camposDistintos(guardada, o.unidad).length) alCambiarUI?.({ tipo: 'unidad', unidad: normalizarUnidad(guardada) })
       return 'listo'
     }
     if (o.tipo === 'borrar') {
-      const r = await pedirCrudo(`/catalogo/${o.placa}`, { method: 'DELETE', headers: cab })
+      // Con la versión y las fotos que este teléfono conocía: si otro teléfono lo cambió o le subió fotos después, el
+      // servidor no lo quita (409) y el vehículo vuelve a verse con lo nuevo; quitarlo igual queda a un toque (Reintentar)
+      const e = await espejoActual()
+      const base = o.base ?? e.unidades.find((x) => x.placa === o.placa)?.edicion ?? 0
+      const fotosVistas = o.fotos ?? (e.fotos[o.placa] ?? []).map((f) => f.id)
+      const r = await pedirCrudo(`/catalogo/${o.placa}`, { method: 'DELETE', headers: { ...cab, 'X-Edicion-Base': String(base), 'X-Fotos-Base': fotosVistas.join(',') } })
+      if (r.status === 409) {
+        const j = await r.json().catch(() => null)
+        if (j?.actual) {
+          await fijarUnidad(j.actual as Unidad)
+          await fijarFotos(o.placa, await pedir<Foto[]>(`/fotos/${o.placa}`))
+          alCambiarUI?.({ tipo: 'unidad', unidad: normalizarUnidad(j.actual as Unidad) })
+          alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
+        }
+        throw new Error(String(j?.error ?? 'Otro teléfono lo cambió después: no se quitó.'))
+      }
       await comprobar(r, true)
       await quitarUnidad(o.placa)
     } else if (o.tipo === 'foto') {
       // Con sus huellas: el servidor comprueba que llegó completa y no guarda dos veces la misma foto
       const r = await pedirCrudo(`/fotos/${o.placa}`, { method: 'POST', body: o.blob, headers: { ...cab, 'Content-Type': 'image/jpeg', ...(o.sha256 ? { 'X-Sha256': o.sha256 } : {}), ...(o.huella ? { 'X-Huella': o.huella } : {}) } }, 180000)
+      if (r.status === 400 && o.intentos < 3) {
+        // «Llegó incompleta» es un problema de transporte (señal mala), no de la foto: se reintenta hasta 3 veces
+        const j = await r.json().catch(() => null)
+        if (/incompleta/i.test(String(j?.error ?? ''))) {
+          // Como operación nueva: con el mismo X-Operacion el servidor repetiría el «llegó incompleta»
+          await quitarOp(o.id)
+          await ponerOp({ ...o, id: crypto.randomUUID(), enviada: false, intentos: o.intentos + 1 })
+          throw new ErrorReintentable(String(j.error), 500)
+        }
+        throw new Error(String(j?.error ?? `El servidor respondió ${r.status}`))
+      }
       await comprobar(r)
+      const subida = await r.clone().json().catch(() => null)
+      if (subida?.id) await ajustarQuitar(o.placa, { foto: String(subida.id) })
     } else if (o.tipo === 'borrarFoto') {
       const r = await pedirCrudo(`/fotos/${o.placa}/${o.foto}`, { method: 'DELETE', headers: cab })
       await comprobar(r, true)
@@ -384,7 +435,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       for (;;) {
         const ops = await opsDe()
         const enConflicto = new Set(ops.filter((o) => o.tipo === 'guardar' && o.conflicto).map((o) => o.placa))
-        const o = ops.find((x) => !enConflicto.has(x.placa) && !saltar.has(x.placa))
+        const o = ops.find((x) => !x.rechazo && !enConflicto.has(x.placa) && !saltar.has(x.placa))
         if (!o) break
         enVuelo = o.id
         if (!o.enviada) await ponerOp({ ...o, enviada: true }) // desde aquí su contenido ya no cambia
@@ -400,8 +451,11 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
             if (e.estado >= 502 && e.estado <= 504) { fijarEstado('sin-conexion'); break } // servidor caído o reiniciándose
             saltar.add(o.placa); continue // error del servidor con este cambio: se conserva y se reintenta luego
           }
-          rechazos.push(`${o.placa}: ${(e as Error).message}`) // el servidor no lo acepta (p. ej., más de 15 fotos): se avisa y sale de la cola
-          await quitarOp(o.id)
+          // El servidor no lo acepta (p. ej., más de 15 fotos, vehículo quitado): se avisa y queda en «No aceptados» con sus
+          // datos y su foto hasta que la persona decida (reintentar o descartar); nunca se borra solo
+          rechazos.push(`${o.placa}: ${(e as Error).message}`)
+          await ponerOp({ ...o, rechazo: { motivo: (e as Error).message, cuando: new Date().toISOString() } })
+          if (estado === 'sin-conexion') fijarEstado('conectado') // el servidor respondió: hay conexión aunque no lo aceptó
           if (o.tipo === 'foto') alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
         } finally { enVuelo = null }
       }
@@ -418,8 +472,10 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     const e = await espejoActual()
     if (!e.hasta) { alCambiarUI?.({ tipo: 'todo' }); return }
     try {
-      const d = await pedir<{ completo?: boolean; hasta: number; unidades?: Unidad[]; borradas?: string[]; fotos?: Record<string, Foto[]> }>(`/catalogo/cambios?desde=${e.hasta}`)
-      if (d.completo) { alCambiarUI?.({ tipo: 'todo' }); return }
+      const d = await pedir<{ completo?: boolean; hasta: number; generacion?: string; unidades?: Unidad[]; borradas?: string[]; fotos?: Record<string, Foto[]> }>(`/catalogo/cambios?desde=${e.hasta}`)
+      // El servidor se restauró a un punto (otra generación): lo de este teléfono puede tener vehículos que ya no existen
+      if (d.completo || (d.generacion && e.generacion && d.generacion !== e.generacion)) { alCambiarUI?.({ tipo: 'todo' }); return }
+      if (d.generacion) e.generacion = d.generacion
       for (const u of d.unidades ?? []) await fijarUnidad(u)
       for (const p of d.borradas ?? []) await quitarUnidad(p)
       for (const [p, l] of Object.entries(d.fotos ?? {})) await fijarFotos(p, l)
@@ -438,8 +494,8 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     tipo: 'servidor',
     async cargar() {
       try {
-        const d = await pedir<{ unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta?: number }>('/catalogo')
-        espejo = { clave: base, unidades: d.unidades, fotos: d.fotos, hasta: d.hasta ?? 0, guardado: '' }
+        const d = await pedir<{ unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta?: number; generacion?: string }>('/catalogo')
+        espejo = { clave: base, unidades: d.unidades, fotos: d.fotos, hasta: d.hasta ?? 0, guardado: '', generacion: d.generacion }
         await escribirEspejo(espejo)
       } catch (e) {
         // Sin red, servidor caído, reiniciándose o clave cambiada: se trabaja con la copia guardada (si la hay)
@@ -467,7 +523,8 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     },
     async borrar(placa) {
       for (const o of await opsDe()) if (o.placa === placa && o.id !== enVuelo) await quitarOp(o.id) // lo pendiente de ese vehículo ya no hace falta
-      await ponerOp({ ...nueva(placa), tipo: 'borrar' })
+      const e = await espejoActual()
+      await ponerOp({ ...nueva(placa), tipo: 'borrar', base: Number(e.unidades.find((x) => x.placa === placa)?.edicion ?? 0), fotos: (e.fotos[placa] ?? []).map((f) => f.id) })
       await procesar()
     },
     async subirFotos(placa, archivos) {
@@ -493,6 +550,33 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       await ponerOp({ ...nueva(placa), tipo: 'ordenar', ids: ids.filter((id) => !pendientes.has(id)) })
       await procesar()
       return fotosVista(placa)
+    },
+    async reintentar(id) {
+      const o = (await opsDe()).find((x) => x.id === id)
+      if (!o) return
+      // «Reintentar» un quitar es decidir «quitarlo igual» viendo lo que cambió: va con la versión y las fotos de ahora
+      const e = await espejoActual()
+      const ahora = o.tipo === 'borrar' ? { base: Number(e.unidades.find((x) => x.placa === o.placa)?.edicion ?? 0), fotos: (e.fotos[o.placa] ?? []).map((f) => f.id) } : {}
+      // Operación NUEVA (otro X-Operacion): con el mismo, el servidor repetiría la respuesta ya dada (el rechazo)
+      await quitarOp(o.id)
+      const u = objetos.get(o.id); if (u) { URL.revokeObjectURL(u); objetos.delete(o.id) }
+      await ponerOp({ ...o, ...ahora, id: crypto.randomUUID(), rechazo: undefined, intentos: 0, enviada: false })
+      await procesar()
+    },
+    async descartar(id) {
+      const o = (await opsDe()).find((x) => x.id === id)
+      if (!o) return
+      await quitarOp(id)
+      const u = objetos.get(id); if (u) { URL.revokeObjectURL(u); objetos.delete(id) }
+      await avisarCola()
+      alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
+    },
+    async papelera() {
+      return pedir<Quitado[]>('/catalogo/papelera')
+    },
+    async devolver(placa, quitado) {
+      await pedir(`/catalogo/papelera/${placa}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Operacion': crypto.randomUUID() }, body: JSON.stringify({ quitado }) })
+      alCambiarUI?.({ tipo: 'todo' })
     },
     async resolverConflicto(id, elegida) {
       const o = (await opsDe()).find((x) => x.id === id)

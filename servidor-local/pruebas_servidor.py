@@ -256,6 +256,10 @@ class Integridad(AioHTTPTestCase):
     def h(self, **extra):
         return {"X-Clave": self.clave, "X-Dispositivo": "telefono-de-prueba-1", **extra}
 
+    def existe(self, placa="ABC1234", **campos):
+        """El vehículo ya está en el catálogo (las fotos solo se aceptan para vehículos que existen)."""
+        return self.alm.guardar_unidad(self.unidad(placa, **campos))
+
     def unidad(self, placa, **campos):
         base = {"placa": placa, "precio": 3000, "agregado": "2026-11-29T00:00:00Z", "version": "", "kilometraje": "", "color": "", "transmision": "",
                 "combustible": "", "destacados": "", "deudas": "aparte", "negociable": True, "estado": "disponible",
@@ -298,6 +302,7 @@ class Integridad(AioHTTPTestCase):
         self.assertEqual(f1["origen"], "telefono-de-prueba-1")
 
     async def test_foto_incompleta_se_rechaza(self):
+        self.existe()
         r = await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h(**{"X-Sha256": hashlib.sha256(JPEG + b"x").hexdigest()}))
         self.assertEqual(r.status, 400)
         self.assertEqual(self.alm.fotos("ABC1234"), [])
@@ -305,6 +310,7 @@ class Integridad(AioHTTPTestCase):
         self.assertEqual(ok.status, 201)
 
     async def test_foto_parecida_se_omite_solo_al_pasar_datos(self):
+        self.existe()
         otra = JPEG + b"\x00" * 7  # misma imagen recomprimida: bytes distintos, huella visual casi igual
         await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h(**{"X-Huella": "f0f0f0f0f0f0f0f0"}))
         r = await self.client.post("/fotos/ABC1234", data=otra, headers=self.h(**{"X-Huella": "f0f0f0f0f0f0f0f3", "X-Omitir-Parecidas": "1"}))
@@ -328,7 +334,9 @@ class Integridad(AioHTTPTestCase):
         sin_confirmar = await self.client.post("/catalogo/unir", json={"de": "PRB123", "a": "PRB0123"}, headers=self.h())
         self.assertEqual(sin_confirmar.status, 400)
         inf = await (await self.client.post("/catalogo/unir", json={"de": "PRB123", "a": "PRB0123", "confirmado": True}, headers=self.h())).json()
-        self.assertEqual((inf["fotosMovidas"], inf["fotosRepetidas"]), (1, 1))
+        self.assertEqual((inf["fotosMovidas"], inf["fotosRepetidas"], inf["fotosEnPapelera"]), (1, 1, 1))
+        self.assertEqual(self.alm.unidad("PRB0123")["edicion"], 2)  # sube la edición: una copia vieja recibe conflicto
+        self.assertEqual([p["placa"] for p in self.alm.papelera_lista()], ["PRB123"])  # lo que no se movió no se pierde
         self.assertIn("color", inf["completados"])
         self.assertEqual([u["placa"] for u in self.alm.unidades()], ["PRB0123"])
         self.assertEqual(len(self.alm.fotos("PRB0123")), 2)
@@ -356,6 +364,7 @@ class HuellaFaltante(Integridad):
     test_revision_y_union_de_placa_escrita_de_dos_formas = test_historial_de_precio = None
 
     async def test_huella_solo_se_completa_nunca_se_reemplaza(self):
+        self.existe()
         f = await (await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h())).json()
         self.assertIsNone(f["huella"])
         r = await (await self.client.put(f"/fotos/ABC1234/{f['id']}/huella", json={"huella": "00ff00ff00ff00ff"}, headers=self.h())).json()
@@ -423,11 +432,69 @@ class SinConexion(Integridad):
         self.assertEqual(estado, 409)
         self.assertEqual(self.alm.unidad("PRB0123")["precio"], 4500)
 
+    async def test_quitar_va_a_la_papelera_y_se_devuelve(self):
+        await self.poner(self.unidad("ABC1234", precio=4100))
+        f = await (await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h())).json()
+        self.assertEqual((await self.client.delete("/catalogo/ABC1234", headers=self.h())).status, 200)
+        self.assertIsNone(self.alm.unidad("ABC1234"))
+        self.assertFalse(self.alm.ruta_foto("ABC1234", f["id"]).exists())
+        pap = await (await self.client.get("/catalogo/papelera", headers=self.h())).json()
+        self.assertEqual((pap[0]["placa"], pap[0]["fotos"], pap[0]["unidad"]["precio"]), ("ABC1234", 1, 4100))
+        r = await self.client.post("/catalogo/papelera/ABC1234", json={"quitado": pap[0]["quitado"]}, headers=self.h())
+        self.assertEqual(r.status, 200)
+        self.assertEqual(self.alm.unidad("ABC1234")["precio"], 4100)
+        self.assertEqual([x["id"] for x in self.alm.fotos("ABC1234")], [f["id"]])
+        self.assertEqual((await (await self.client.get(f"/fotos/ABC1234/{f['id']}.jpg")).read()), JPEG)
+        self.assertEqual(self.alm.papelera_lista(), [])
+        r = await self.client.post("/catalogo/papelera/ABC1234", json={"quitado": pap[0]["quitado"]}, headers=self.h())
+        self.assertEqual(r.status, 404)
+
+    async def test_quitar_tarde_no_se_lleva_cambios_de_otro_telefono(self):
+        await self.poner(self.unidad("ABC1234"))
+        f1 = await (await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h())).json()
+        # El teléfono A (sin señal) lo quitó cuando tenía la edición 1 y una foto; B luego cambió el precio
+        await self.poner(self.unidad("ABC1234", precio=2500), **{"X-Edicion-Base": "1"})
+        r = await self.client.delete("/catalogo/ABC1234", headers=self.h(**{"X-Edicion-Base": "1", "X-Fotos-Base": f1["id"]}))
+        self.assertEqual(r.status, 409)
+        self.assertIn("los datos", (await r.json())["error"])
+        # B subió otra foto: aunque A tenga la edición al día, tampoco se quita
+        f2 = await (await self.client.post("/fotos/ABC1234", data=JPEG + b"\x01", headers=self.h())).json()
+        r = await self.client.delete("/catalogo/ABC1234", headers=self.h(**{"X-Edicion-Base": "2", "X-Fotos-Base": f1["id"]}))
+        self.assertEqual(r.status, 409)
+        self.assertIn("las fotos", (await r.json())["error"])
+        self.assertIsNotNone(self.alm.unidad("ABC1234"))
+        r = await self.client.delete("/catalogo/ABC1234", headers=self.h(**{"X-Edicion-Base": "2", "X-Fotos-Base": f"{f1['id']},{f2['id']}"}))
+        self.assertEqual(r.status, 200)
+
+    async def test_pase_no_resucita_lo_quitado_y_fotos_sin_vehiculo(self):
+        await self.poner(self.unidad("ABC1234"))
+        await self.client.delete("/catalogo/ABC1234", headers=self.h())
+        r = await self.client.put("/catalogo/ABC1234?modo=completar", json=self.unidad("ABC1234"), headers=self.h())
+        self.assertEqual(r.status, 409)
+        self.assertTrue((await r.json())["quitado"])
+        self.assertIsNone(self.alm.unidad("ABC1234"))
+        r = await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h())
+        self.assertEqual((r.status, (await r.json()).get("sinVehiculo")), (409, True))
+        # Volver a agregarlo a propósito (no el pase) sí se puede
+        estado, _ = await self.poner(self.unidad("ABC1234"))
+        self.assertEqual(estado, 200)
+
+    async def test_generacion_y_union_en_la_sincronizacion(self):
+        await self.poner(self.unidad("PRB0123"))
+        await self.poner(self.unidad("PRB123", color="Azul"))
+        d = await (await self.client.get("/catalogo", headers=self.h())).json()
+        self.assertRegex(d["generacion"], r"^[0-9a-f]{32}$")
+        await self.client.post("/catalogo/unir", json={"de": "PRB123", "a": "PRB0123", "confirmado": True}, headers=self.h())
+        c = await (await self.client.get(f"/catalogo/cambios?desde={d['hasta']}", headers=self.h())).json()
+        self.assertEqual(c["borradas"], ["PRB123"])  # los teléfonos se enteran de que el duplicado se quitó
+        self.assertEqual(c["generacion"], d["generacion"])
+
     async def test_quitado_en_otro_telefono(self):
         estado, r = await self.poner(self.unidad("ABC1234"), **{"X-Edicion-Base": "4"})
         self.assertEqual((estado, r["actual"]), (409, None))
 
     async def test_operacion_repetida_no_duplica(self):
+        self.existe(precio=2500)
         cab = self.h(**{"X-Operacion": "op-foto-0001"})
         r1 = await self.client.post("/fotos/ABC1234", data=JPEG, headers=cab)
         r2 = await self.client.post("/fotos/ABC1234", data=JPEG + b"\x09", headers=cab)  # el mismo cambio reintentado
@@ -461,6 +528,7 @@ class SinConexion(Integridad):
         self.assertEqual((await self.client.get("/catalogo/cambios?desde=0")).status, 401)
 
     async def test_orden_de_fotos_queda_en_el_historial(self):
+        self.existe()
         f1 = await (await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h())).json()
         f2 = await (await self.client.post("/fotos/ABC1234", data=JPEG + b"\x01", headers=self.h())).json()
         await self.client.put("/fotos/ABC1234/orden", json={"ids": [f2["id"], f1["id"]]}, headers=self.h())

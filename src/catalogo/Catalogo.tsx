@@ -12,7 +12,7 @@ import { registrarConsulta } from '../servicios/registroPlacas'
 import { dinero } from '../placas/informe'
 import {
   alertasDe, CAMPOS_MANUALES, completarConHistorial, cuentasDe, desdeHistorial, faltantesDe, fechaLarga, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes,
-  nombreCorto, oficialesDe, ordenar, paginasIndice, precio, precioDeTexto, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
+  nombreCorto, normalizarUnidad, oficialesDe, ordenar, paginasIndice, precio, precioDeTexto, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
   type Orden, type Unidad,
 } from './inventario'
 import { camposCambiados, precioAnteriorTras } from '../dominio/sincronia'
@@ -22,13 +22,13 @@ import { Pendientes } from '../componentes/Pendientes'
 import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
 import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion } from './marca'
 import { entregarPdf, generarPdf, HOJA, puedeEntregar } from './pdf'
-import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio } from './repositorio'
+import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado } from './repositorio'
 import { migrarAlServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
 import { LogoMarca } from '../componentes/LogoMarca'
 
 const CLAVE_SELECCION = 'ap.catalogo.seleccion'
-const COLA_VACIA: EstadoCola = { pendientes: 0, placas: [], conflictos: [], rechazos: [] }
+const COLA_VACIA: EstadoCola = { pendientes: 0, placas: [], conflictos: [], rechazos: [], noAceptados: [] }
 const leerSeleccion = (): string[] => { try { return JSON.parse(localStorage.getItem(CLAVE_SELECCION) ?? '[]') } catch { return [] } }
 const conServidor = usaServidorPropio
 
@@ -139,6 +139,7 @@ export function Catalogo() {
 
       <Conexion repo={repo} conexion={conexion} cola={cola} alCambiar={() => setRepo(crearRepositorio())} setAviso={setAviso} />
       {cola.conflictos.length > 0 && <Conflictos conflictos={cola.conflictos} repo={repo} />}
+      {cola.noAceptados.length > 0 && <NoAceptados lista={cola.noAceptados} repo={repo} />}
       {repo.tipo === 'servidor' && configServidor() && <RevisionCatalogo c={configServidor()!} alCambiar={() => setRepo(crearRepositorio())} />}
       {/* key: si los datos cambian en AutoPublicador (otra pestaña), los campos se rehacen con lo nuevo al instante */}
       <DatosNegocio key={`${contacto.negocio}|${contacto.telefono}|${contacto.ubicacion}`} contacto={contacto} alCambiar={() => setContacto(leerContacto())} />
@@ -151,6 +152,7 @@ export function Catalogo() {
       )}
 
       {elegidos.length > 0 && <Exportar elegidos={elegidos} fotos={fotos} contacto={contacto} ventajas={ventajas} para={para} setPara={setPara} />}
+      {repo.tipo === 'servidor' && <Papelera repo={repo} setAviso={setAviso} />}
     </div>
   )
 }
@@ -179,7 +181,8 @@ function Conexion({ repo, conexion, cola, alCambiar, setAviso }: { repo: Reposit
     try {
       const i = await migrarAlServidor(c, setMigrando)
       setInforme(i)
-      setAviso(`Listo: ${i.vehiculos.nuevos.length} vehículos nuevos y ${i.fotos.subidas} fotos subidas; ${i.fotos.yaEstaban + i.fotos.parecidas} fotos ya estaban (no se duplicaron). Lo de este teléfono se conserva.`)
+      const problemas = i.errores.length + i.fotos.fallidas
+      setAviso(`${problemas ? `Terminó con ${problemas} problema(s) (detalle abajo): ` : 'Listo: '}${i.vehiculos.nuevos.length} vehículos nuevos y ${i.fotos.subidas} fotos subidas; ${i.fotos.yaEstaban + i.fotos.parecidas} fotos ya estaban (no se duplicaron). Lo de este teléfono se conserva.`)
       alCambiar()
     } catch (e) { setAviso(`No se pudo pasar al servidor: ${(e as Error).message}`); setInforme(ultimoInforme()) } finally { setMigrando('') }
   }
@@ -206,7 +209,7 @@ function Conexion({ repo, conexion, cola, alCambiar, setAviso }: { repo: Reposit
         <summary>Otra dirección de servidor (opcional)</summary>
         <label className="campo"><span>Dirección del servidor</span><input id="direccion-servidor" className="entrada" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" /></label>
       </details>
-      {repo.tipo === 'servidor' && locales > 0 && (informe?.terminado
+      {repo.tipo === 'servidor' && locales > 0 && (informe?.terminado && !informe.errores.length && !informe.fotos.fallidas
         ? <p className="ayuda">Ya pasaste lo de este teléfono al servidor. Si agregaste algo sin conexión, puedes pasarlo de nuevo: no se duplica nada y lo del servidor no se pierde.</p>
         : <p className="aviso">Tienes {locales} {locales === 1 ? 'vehículo guardado' : 'vehículos guardados'} solo en este teléfono, con sus fotos (no se perdieron). Toca «Pasar de este teléfono al servidor» para que tu equipo los vea: no se duplica nada y lo del servidor no se pierde.</p>)}
       <div className="fila">
@@ -530,7 +533,7 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
       <p className="ayuda">Datos oficiales: {fuentes.length ? listaFuentes(fuentes) : 'sin consultar'}{u.consulta ? ` · ${new Date(u.consulta.consultado).toLocaleDateString('es-EC')}` : ''}</p>
       <div className="fila botones">
         <button type="button" className="boton secundario" disabled={reintentando} onClick={() => void reintentar()}>{reintentando ? 'Consultando…' : 'Actualizar datos oficiales'}</button>
-        <button type="button" className="boton peligro" onClick={() => { if (confirm(`¿Quitar ${u.placa} del catálogo con sus fotos?`)) quitar() }}>Quitar del catálogo</button>
+        <button type="button" className="boton peligro" onClick={() => { if (confirm(configServidor() ? `¿Quitar ${u.placa} del catálogo? Queda 30 días en «Quitados» con sus fotos, por si hay que devolverlo.` : `¿Quitar ${u.placa} del catálogo con sus fotos? En este teléfono no se puede deshacer.`)) quitar() }}>Quitar del catálogo</button>
       </div>
     </div>
   )
@@ -599,6 +602,57 @@ const valorLegible = (v: unknown) => (v === undefined || v === null || v === '' 
   : typeof v === 'number' ? v.toLocaleString('es-EC') : typeof v === 'object' ? 'datos distintos' : String(v))
 
 /** Otro teléfono cambió los mismos datos mientras este no tenía señal: se elige qué queda en cada dato (nada se pisa solo). */
+const QUE_ES: Record<string, string> = { guardar: 'Datos', borrar: 'Quitar del catálogo', foto: 'Foto nueva', borrarFoto: 'Quitar una foto', ordenar: 'Orden de las fotos' }
+
+/** Cambios que el servidor no aceptó: siguen en el teléfono (con su foto) hasta que la persona decide. */
+function NoAceptados({ lista, repo }: { lista: NoAceptado[]; repo: Repositorio }) {
+  const [ocupado, setOcupado] = useState('')
+  const hacer = async (id: string, f?: (id: string) => Promise<void>) => { setOcupado(id); try { await f?.(id) } finally { setOcupado('') } }
+  return (
+    <section className="tarjeta conflictos" aria-labelledby="t-no-aceptados">
+      <h2 id="t-no-aceptados">No aceptados por el servidor <small>({lista.length})</small></h2>
+      <p className="ayuda">Siguen guardados en este teléfono: nada se borró. Corrige lo que diga el motivo y reintenta, o descártalo si ya no hace falta.</p>
+      {lista.map((x) => (
+        <div className="conflicto" key={x.id}>
+          <p><span className="chapa">{x.placa}</span> {QUE_ES[x.tipo] ?? x.tipo}: {x.motivo}</p>
+          <div className="fila">
+            <button type="button" className="boton secundario" disabled={!!ocupado} onClick={() => void hacer(x.id, repo.reintentar)}>Reintentar</button>
+            <button type="button" className="boton secundario" disabled={!!ocupado} onClick={() => { if (confirm('¿Descartar este cambio? Se borra de este teléfono.')) void hacer(x.id, repo.descartar) }}>Descartar</button>
+          </div>
+        </div>
+      ))}
+    </section>
+  )
+}
+
+/** Lo quitado del catálogo en los últimos 30 días: se devuelve con sus fotos. */
+function Papelera({ repo, setAviso }: { repo: Repositorio; setAviso: (s: string) => void }) {
+  const [lista, setLista] = useState<Quitado[] | null>(null)
+  const [ocupado, setOcupado] = useState('')
+  const cargar = () => { void repo.papelera?.().then(setLista, (e: Error) => setAviso(`No se pudo leer «Quitados»: ${e.message}`)) }
+  const devolver = async (q: Quitado) => {
+    setOcupado(q.quitado)
+    try { await repo.devolver?.(q.placa, q.quitado); setAviso(`${q.placa} volvió al catálogo con sus fotos.`); cargar() }
+    catch (e) { setAviso(`No se pudo devolver ${q.placa}: ${(e as Error).message}`) }
+    finally { setOcupado('') }
+  }
+  return (
+    <details className="tarjeta papelera" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) cargar() }}>
+      <summary>Quitados (últimos 30 días)</summary>
+      {lista === null ? <p className="ayuda">Cargando…</p> : lista.length === 0 ? <p className="ayuda">No hay nada quitado en los últimos 30 días.</p> : (
+        <ul className="lista-papelera">
+          {lista.map((q) => (
+            <li key={`${q.placa}-${q.quitado}`}>
+              <span><span className="chapa">{q.placa}</span> {nombreCorto(normalizarUnidad(q.unidad))} · {q.fotos} {q.fotos === 1 ? 'foto' : 'fotos'} · quitado el {new Date(q.quitado).toLocaleDateString('es-EC')}</span>
+              <button type="button" className="boton secundario" disabled={!!ocupado} onClick={() => void devolver(q)}>Devolver al catálogo</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
+  )
+}
+
 function Conflictos({ conflictos, repo }: { conflictos: Conflicto[]; repo: Repositorio }) {
   return (
     <section className="tarjeta conflictos" aria-labelledby="t-conflictos">

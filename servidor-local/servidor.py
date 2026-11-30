@@ -25,6 +25,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import sqlite3
 import time
@@ -40,12 +41,13 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 VERSION = "1.2.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 1
+CONTRATO = 2  # 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
 RESPALDO_SRI = os.environ.get("AP_RESPALDO_SRI", "https://autopublicador-placas.tuprimercarro.workers.dev").rstrip("/")
 CACHE_SEGUNDOS = 6 * 60 * 60
+PAPELERA_DIAS = 30  # lo quitado del catálogo se puede devolver durante 30 días (vehículo y fotos)
 AGENTE = "AutoPublicador/1.0 (consulta de placa)"
 MAX_FOTOS = 15
 MAX_FOTO_BYTES = 6 * 1024 * 1024
@@ -141,26 +143,34 @@ class Fuentes:
 
     async def sri_directo(self, placa: str) -> dict:
         base, registrada = None, placa
-        estado = 404
+        estados: list[int] = []
         for v in variantes_placa(placa):
             estado, base = await self._json("GET", f"{SRI}/BaseVehiculo/obtenerPorNumeroPlacaOPorNumeroCampvOPorNumeroCpn?numeroPlacaCampvCpn={v}", 8000)
+            estados.append(estado)
             if base and base.get("codigoVehiculo"):
                 registrada = v
                 break
         if not base or not base.get("codigoVehiculo"):
-            return {"encontrada": False, "error": "El SRI no respondió." if estado >= 500 else f"El SRI no tiene registrada la placa {placa}."}
+            # Solo es «no existe» si el SRI lo dijo (200/404). 403/429/5xx = bloqueo o caída: se prueba el respaldo
+            if any(e not in (200, 404) for e in estados):
+                raise ClientError(f"El SRI respondió {', '.join(map(str, sorted(set(estados))))}")
+            return {"encontrada": False, "error": f"El SRI no tiene registrada la placa {placa}."}
         codigo = base["codigoVehiculo"]
+        incompleto: list[str] = []  # lo que NO se pudo consultar: nunca se informa como «no hay»
 
-        async def opcional(url: str, ms: int = 15000) -> list:
+        async def opcional(url: str, ms: int = 15000, nombre: str = "") -> list:
             try:
-                return lista((await self._json("GET", url, ms))[1])
+                estado, datos = await self._json("GET", url, ms)
             except (asyncio.TimeoutError, ClientError, OSError):
-                return []
+                estado, datos = 0, None
+            if nombre and estado not in (200, 404):
+                incompleto.append(nombre)
+            return lista(datos)
 
         rubros, pagos, plan = await asyncio.gather(
-            opcional(f"{SRI}/ConsultaRubros/obtenerPorCodigoVehiculo?codigoVehiculo={codigo}"),
-            opcional(f"{SRI}/consultaPagos/obtenerPorPlacaCampvCpn?placaCampvCpn={registrada}"),
-            opcional(f"{SRI}/CuotasImpAmbiental/obtenerDetallePlanExcepcionalPagosPorCodigoVehiculo?codigo={codigo}"),
+            opcional(f"{SRI}/ConsultaRubros/obtenerPorCodigoVehiculo?codigoVehiculo={codigo}", nombre="rubros"),
+            opcional(f"{SRI}/consultaPagos/obtenerPorPlacaCampvCpn?placaCampvCpn={registrada}", nombre="pagos"),
+            opcional(f"{SRI}/CuotasImpAmbiental/obtenerDetallePlanExcepcionalPagosPorCodigoVehiculo?codigo={codigo}", nombre="planExcepcional"),
         )
         recientes = sorted(pagos, key=lambda p: str(p.get("fechaDePago") or ""), reverse=True)
         ambiental = [p for p in recientes if p.get("codigoRecaudacion") and re.match(r"^20(1[2-9]|20)", str(p.get("fechaDePago") or "")) and re.search("MATR", str(p.get("tipoDeuda") or ""), re.I)][:8]
@@ -183,6 +193,7 @@ class Fuentes:
             "pagos": [{"fechaDePago": p.get("fechaDePago"), "tipoDeuda": p.get("tipoDeuda"), "monto": p.get("monto")} for p in recientes][:15],
             "componentes": sin_datos_personales(list(comps)), "detallesPago": sin_datos_personales(list(detalles)),
             "planExcepcional": sin_datos_personales(plan), "impuestoAmbiental": iacv, "resumenPagos": resumir_pagos(pagos),
+            **({"incompleto": incompleto} if incompleto else {}),
         }
 
     async def sri_respaldo(self, placa: str) -> dict:
@@ -435,9 +446,30 @@ class Almacen:
             -- Operaciones ya hechas (X-Operacion): un reintento de la cola sin conexión recibe la misma respuesta y no repite nada
             CREATE TABLE IF NOT EXISTS operaciones (id TEXT PRIMARY KEY, momento TEXT NOT NULL, estado INTEGER NOT NULL, cuerpo TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS operaciones_momento ON operaciones (momento);
+            -- Lo quitado del catálogo: el vehículo y la lista de sus fotos (los archivos van a papelera/), 30 días
+            CREATE TABLE IF NOT EXISTS papelera (placa TEXT NOT NULL, quitado TEXT NOT NULL, datos TEXT NOT NULL, fotos TEXT NOT NULL,
+                                                 origen TEXT, PRIMARY KEY (placa, quitado));
         """)
         self._migrar_esquema()
+        self._mantenimiento()
         self.db.commit()
+
+    def _mantenimiento(self):
+        """Al encender: la «generación» de los datos (cambia en cada restauración: los teléfonos recargan todo), la caché de
+        consultas de más de 7 días y lo que lleva más de 30 días en la papelera (con sus fotos)."""
+        if not self.db.execute("SELECT 1 FROM meta WHERE clave='generacion'").fetchone():
+            self.db.execute("INSERT INTO meta VALUES ('generacion', ?)", (uuid.uuid4().hex,))
+        self.db.execute("DELETE FROM cache WHERE guardado < ?", (time.time() - 7 * 86400,))
+        limite = (datetime.now(timezone.utc) - timedelta(days=PAPELERA_DIAS)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        for placa, quitado in self.db.execute("SELECT placa, quitado FROM papelera WHERE quitado < ?", (limite,)).fetchall():
+            shutil.rmtree(self.carpeta_papelera(placa, quitado), ignore_errors=True)
+            self.db.execute("DELETE FROM papelera WHERE placa=? AND quitado=?", (placa, quitado))
+
+    def generacion(self) -> str:
+        return self.db.execute("SELECT valor FROM meta WHERE clave='generacion'").fetchone()[0]
+
+    def carpeta_papelera(self, placa: str, quitado: str) -> Path:
+        return self.carpeta / "papelera" / f"{placa}-{re.sub(r'[^0-9]', '', quitado)[:17]}"
 
     def _migrar_esquema(self):
         """Sin borrar nada: agrega a «fotos» la huella de contenido (sha256), la visual (huella) y el dispositivo de origen,
@@ -539,13 +571,14 @@ class Almacen:
         hasta = self.ultimo_cambio()
         primero = int(self.db.execute("SELECT COALESCE(MIN(id), 0) FROM cambios").fetchone()[0])
         if desde < 0 or (desde and primero and desde < primero - 1) or desde > hasta:
-            return {"completo": True, "hasta": hasta}
+            return {"completo": True, "hasta": hasta, "generacion": self.generacion()}
         placas = [p for (p,) in self.db.execute("SELECT DISTINCT placa FROM cambios WHERE id > ? AND placa IS NOT NULL", (desde,))]
         unidades, borradas = [], []
         for p in placas:
             u = self.unidad(p)
             (unidades.append(u) if u else borradas.append(p))
-        return {"hasta": hasta, "unidades": unidades, "borradas": borradas, "fotos": {u["placa"]: self.fotos(u["placa"]) for u in unidades}}
+        return {"hasta": hasta, "generacion": self.generacion(), "unidades": unidades, "borradas": borradas,
+                "fotos": {u["placa"]: self.fotos(u["placa"]) for u in unidades}}
 
     # Operaciones idempotentes (X-Operacion): se recuerdan 30 días
     def operacion(self, ident: str) -> tuple[int, str] | None:
@@ -558,12 +591,61 @@ class Almacen:
         self.db.execute("DELETE FROM operaciones WHERE momento < ?", (limite,))
         self.db.commit()
 
-    def borrar_unidad(self, placa: str, origen: str | None = None):
-        for f in self.fotos(placa):
-            self.borrar_foto(placa, f["id"], origen)
+    def borrar_unidad(self, placa: str, origen: str | None = None, motivo: dict | None = None):
+        """Quitar del catálogo NO borra: el vehículo y sus fotos van a la papelera 30 días (se devuelven con un toque)."""
+        u, fotos = self.unidad(placa), self.fotos(placa)
+        if u is not None or fotos:
+            quitado = ahora_iso()
+            destino = self.carpeta_papelera(placa, quitado)
+            destino.mkdir(parents=True, exist_ok=True)
+            for f in fotos:
+                archivo = self.ruta_foto(placa, f["id"])
+                if archivo.exists():
+                    os.replace(archivo, destino / archivo.name)
+            self.db.execute("INSERT OR REPLACE INTO papelera VALUES (?, ?, ?, ?, ?)",
+                            (placa, quitado, json.dumps(u or {"placa": placa}, ensure_ascii=False), json.dumps(fotos, ensure_ascii=False),
+                             (origen or "")[:64] or None))
+            self.db.execute("DELETE FROM fotos WHERE placa=?", (placa,))
         self.db.execute("DELETE FROM unidades WHERE placa=?", (placa,))
-        self.anotar_cambio(placa, "baja", None, origen)
+        self.anotar_cambio(placa, "baja", {**(motivo or {}), "papelera": bool(u is not None or fotos)}, origen)
         self.db.commit()
+        try:
+            (self.carpeta / "fotos" / placa).rmdir()
+        except OSError:
+            pass
+
+    def papelera_lista(self) -> list[dict]:
+        filas = self.db.execute("SELECT placa, quitado, datos, fotos FROM papelera ORDER BY quitado DESC").fetchall()
+        return [{"placa": p, "quitado": q, "unidad": json.loads(d), "fotos": len(json.loads(f))} for p, q, d, f in filas]
+
+    def devolver_de_papelera(self, placa: str, quitado: str, origen: str | None = None) -> dict:
+        fila = self.db.execute("SELECT datos, fotos FROM papelera WHERE placa=? AND quitado=?", (placa, quitado)).fetchone()
+        if not fila:
+            raise LookupError("Ya no está en la papelera.")
+        if self.unidad(placa) is not None:
+            raise ValueError("Ese vehículo ya está otra vez en el catálogo: no se pisa. Revísalo ahí.")
+        u, fotos = json.loads(fila[0]), json.loads(fila[1])
+        carpeta = self.carpeta_papelera(placa, quitado)
+        (self.carpeta / "fotos" / placa).mkdir(parents=True, exist_ok=True)
+        for f in fotos:
+            archivo = carpeta / f"{f['id']}.jpg"
+            if not archivo.exists():
+                continue
+            os.replace(archivo, self.ruta_foto(placa, f["id"]))
+            self.db.execute("INSERT OR REPLACE INTO fotos (id, placa, orden, ancho, alto, bytes, creado, sha256, huella, origen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (f["id"], placa, f.get("orden", 0), f.get("ancho"), f.get("alto"), f.get("bytes"), f.get("creado") or ahora_iso(),
+                             f.get("sha256"), f.get("huella"), f.get("origen")))
+        self.db.execute("DELETE FROM papelera WHERE placa=? AND quitado=?", (placa, quitado))
+        guardada = self.guardar_unidad({**u, "placa": placa, "actualizado": ahora_iso()}, origen)
+        self.anotar_cambio(placa, "devuelto", {"quitado": quitado}, origen)
+        self.db.commit()
+        shutil.rmtree(carpeta, ignore_errors=True)
+        return guardada
+
+    def quitado_del_catalogo(self, placa: str) -> bool:
+        """¿Lo último que pasó con esa placa fue quitarla? (el pase de un teléfono no la debe resucitar)"""
+        f = self.db.execute("SELECT tipo FROM cambios WHERE placa=? AND tipo IN ('alta', 'baja', 'devuelto') ORDER BY id DESC LIMIT 1", (placa,)).fetchone()
+        return bool(f and f[0] == "baja")
 
     def fotos(self, placa: str) -> list[dict]:
         filas = self.db.execute("SELECT id, orden, ancho, alto, bytes, sha256, huella, creado, origen FROM fotos WHERE placa=? ORDER BY orden, creado", (placa,)).fetchall()
@@ -654,12 +736,14 @@ class Almacen:
         unida, completados, conflictos = completar_unidad(ua, ud)
         shas = {f["sha256"] for f in self.fotos(a)}
         orden = (self.db.execute("SELECT COALESCE(MAX(orden), -1) FROM fotos WHERE placa=?", (a,)).fetchone()[0]) + 1
-        movidas = repetidas = 0
+        movidas = repetidas = sobrantes = 0
+        en_a = len(self.fotos(a))
         for f in self.fotos(de):
-            if f["sha256"] and f["sha256"] in shas:  # el mismo archivo ya está en «a»: no se duplica
-                self.db.execute("DELETE FROM fotos WHERE id=?", (f["id"],))
-                self.ruta_foto(de, f["id"]).unlink(missing_ok=True)
+            if f["sha256"] and f["sha256"] in shas:  # el mismo archivo ya está en «a»: no se duplica (queda en la papelera)
                 repetidas += 1
+                continue
+            if en_a + movidas >= MAX_FOTOS:  # «a» ya tiene el máximo: las demás quedan en la papelera, no se pierden
+                sobrantes += 1
                 continue
             destino = self.ruta_foto(a, f["id"])
             destino.parent.mkdir(parents=True, exist_ok=True)
@@ -668,17 +752,15 @@ class Almacen:
             self.db.execute("UPDATE fotos SET placa=?, orden=? WHERE id=?", (a, orden, f["id"]))
             orden += 1
             movidas += 1
-        unida["actualizado"] = ahora_iso()
-        self.db.execute("INSERT OR REPLACE INTO unidades VALUES (?, ?, ?)", (a, json.dumps(unida, ensure_ascii=False), ahora_iso()))
-        self.db.execute("DELETE FROM unidades WHERE placa=?", (de,))
-        informe = {"de": de, "a": a, "fotosMovidas": movidas, "fotosRepetidas": repetidas, "completados": completados, "conflictos": conflictos,
-                   "copiaPrevia": copia.name}
+        # Sube la edición de «a» (un teléfono con una copia vieja recibe conflicto, no pisa lo que la unión completó) y «de»
+        # se quita como cualquier vehículo: queda en la papelera con lo que no se movió y los teléfonos se enteran
+        self.db.commit()
+        self.guardar_unidad({**unida, "actualizado": ahora_iso()}, origen)
+        self.borrar_unidad(de, origen, {"unidoEn": a})
+        informe = {"de": de, "a": a, "fotosMovidas": movidas, "fotosRepetidas": repetidas, "fotosEnPapelera": repetidas + sobrantes,
+                   "completados": completados, "conflictos": conflictos, "copiaPrevia": copia.name}
         self.anotar_cambio(a, "union", informe, origen)
         self.db.commit()
-        try:
-            (self.carpeta / "fotos" / de).rmdir()
-        except OSError:
-            pass
         return informe
 
     def ordenar_fotos(self, placa: str, ids: list[str], origen: str | None = None):
@@ -800,7 +882,7 @@ async def cors(request: web.Request, handler):
             resp = json_r({"error": "Error interno del servidor (quedó en el registro)."}, 500)
     if origen_permitido(origen):
         resp.headers.update({"Access-Control-Allow-Origin": origen, "Access-Control-Allow-Methods": "GET, PUT, POST, DELETE, OPTIONS",
-                             "Access-Control-Allow-Headers": "Content-Type, X-Clave, X-Cliente, X-Dispositivo, X-Sha256, X-Huella, X-Omitir-Parecidas, X-Edicion-Base, X-Operacion", "Access-Control-Max-Age": "86400", "Vary": "Origin"})
+                             "Access-Control-Allow-Headers": "Content-Type, X-Clave, X-Cliente, X-Dispositivo, X-Sha256, X-Huella, X-Omitir-Parecidas, X-Edicion-Base, X-Operacion, X-Fotos-Base", "Access-Control-Max-Age": "86400", "Vary": "Origin"})
         # Una página publicada en internet pidiendo a este equipo (red local): Chrome pide este permiso explícito
         if request.headers.get("Access-Control-Request-Private-Network") == "true":
             resp.headers["Access-Control-Allow-Private-Network"] = "true"
@@ -912,7 +994,8 @@ async def consulta(request: web.Request):
         return json_r(c, **{"X-Cache": "HIT"})
     sri, atm = await asyncio.gather(f.sri(placa), f.atm(placa))
     cuerpo = {"placa": placa, "consultado": ahora_iso(), "sri": sri, "atm": atm}
-    if sri.get("encontrada") or atm.get("encontrada"):
+    # Solo se guarda 6 h lo que el SRI respondió completo: si falló o faltó una parte, la próxima consulta vuelve a intentar
+    if sri.get("encontrada") and not sri.get("incompleto"):
         alm.cache_guardar(clave, cuerpo)
     return json_r(cuerpo, **{"X-Cache": "MISS"})
 
@@ -947,7 +1030,7 @@ CAMPOS_UNIDAD = {"placa", "precio", "agregado", "consulta", "amt", "error", "ver
 async def catalogo(request: web.Request):
     alm = request.app[CLAVE_APP]
     return json_r({"unidades": alm.unidades(), "fotos": {u["placa"]: alm.fotos(u["placa"]) for u in alm.unidades()}, "revision": alm.revision(),
-                   "hasta": alm.ultimo_cambio()})
+                   "hasta": alm.ultimo_cambio(), "generacion": alm.generacion()})
 
 
 @con_clave
@@ -1009,6 +1092,8 @@ async def guardar_unidad(request: web.Request):
     if request.query.get("modo") == "completar":
         # Pasar datos de un teléfono: completa lo que falte y reporta conflictos en vez de sobrescribir
         actual = alm.unidad(placa)
+        if actual is None and alm.quitado_del_catalogo(placa):  # se quitó en el servidor: el pase no lo resucita
+            return json_r({"error": "Se quitó del catálogo (está en la papelera): no se vuelve a subir.", "quitado": True}, 409)
         unida, completados, conflictos = completar_unidad(actual, u)
         unida["actualizado"] = ahora_iso()
         unida = alm.guardar_unidad(unida, origen)
@@ -1026,8 +1111,22 @@ async def guardar_unidad(request: web.Request):
 @con_clave
 @idempotente
 async def borrar_unidad(request: web.Request):
-    placa = placa_de(request)
-    request.app[CLAVE_APP].borrar_unidad(placa, dispositivo(request))
+    placa, alm = placa_de(request), request.app[CLAVE_APP]
+    base, actual = request.headers.get("X-Edicion-Base"), alm.unidad(placa)
+    if actual is not None and base is not None:
+        # Un «quitar» que llega tarde (cola sin conexión) no se lleva lo que otro teléfono cambió o subió después
+        if not re.fullmatch(r"\d{1,9}", base):
+            return json_r({"error": "Pedido no válido."}, 400)
+        cambios = ["los datos"] if int(actual.get("edicion") or 0) > int(base) else []
+        conocidas = request.headers.get("X-Fotos-Base")
+        if conocidas is not None and {f["id"] for f in alm.fotos(placa)} - {x for x in conocidas.split(",") if x}:
+            cambios.append("las fotos")
+        if cambios:
+            alm.anotar_cambio(placa, "conflicto", {"motivo": "quitar con cambios de otro teléfono", "base": int(base)}, dispositivo(request))
+            alm.db.commit()
+            return json_r({"error": f"No se quitó: otro teléfono cambió {' y '.join(cambios)} después. Revísalo y quítalo de nuevo si corresponde.",
+                           "conflicto": True, "actual": actual}, 409)
+    alm.borrar_unidad(placa, dispositivo(request))
     await avisar(request.app, {"tipo": "borrada", "placa": placa}, request.headers.get("X-Cliente"))
     return json_r({"ok": True})
 
@@ -1041,6 +1140,8 @@ async def listar_fotos(request: web.Request):
 @idempotente
 async def subir_foto(request: web.Request):
     placa, alm = placa_de(request), request.app[CLAVE_APP]
+    if alm.unidad(placa) is None:  # una foto suelta no aparecería en el catálogo: el teléfono la conserva y lo dice
+        return json_r({"error": "Ese vehículo no está en el catálogo (se quitó o aún no llegó): la foto no se subió.", "sinVehiculo": True}, 409)
     datos = await request.read()
     tipo, ancho, alto = medidas_imagen(datos)
     if not tipo or len(datos) > MAX_FOTO_BYTES:
@@ -1111,6 +1212,26 @@ def dispositivo(request: web.Request) -> str | None:
     """Identidad del dispositivo (un identificador al azar que guarda cada teléfono; no es el nombre del vendedor)."""
     d = request.headers.get("X-Dispositivo") or ""
     return d if re.fullmatch(r"[A-Za-z0-9-]{8,64}", d) else None
+
+
+@con_clave
+async def ver_papelera(request: web.Request):
+    return json_r(request.app[CLAVE_APP].papelera_lista())
+
+
+@con_clave
+@idempotente
+async def devolver_papelera(request: web.Request):
+    placa, alm = placa_de(request), request.app[CLAVE_APP]
+    quitado = str(((await request.json()) or {}).get("quitado", ""))
+    try:
+        u = alm.devolver_de_papelera(placa, quitado, dispositivo(request))
+    except LookupError as e:
+        return json_r({"error": str(e)}, 404)
+    except ValueError as e:
+        return json_r({"error": str(e)}, 409)
+    await avisar(request.app, {"tipo": "todo"}, request.headers.get("X-Cliente"))
+    return json_r(u)
 
 
 @con_clave
@@ -1191,6 +1312,8 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None) -> web
     r.add_get("/catalogo", catalogo)
     r.add_get("/catalogo/revision", revision_catalogo)
     r.add_get("/catalogo/cambios", catalogo_cambios)
+    r.add_get("/catalogo/papelera", ver_papelera)
+    r.add_post("/catalogo/papelera/{placa}", devolver_papelera)
     r.add_post("/catalogo/unir", unir_unidades)
     r.add_get("/cambios", historial_cambios)
     r.add_put("/catalogo/{placa}", guardar_unidad)
