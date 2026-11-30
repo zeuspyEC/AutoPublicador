@@ -90,7 +90,7 @@ export class ErrorPlaca extends Error {
 
 /** Consulta directa al SRI desde el navegador. Lanza ErrorPlaca('sin-acceso') si el navegador no puede llegar. */
 /** Servidor de placas publicado (Cloudflare Worker de la carpeta /servidor). Vacío = aún no desplegado. */
-export const SERVIDOR_PLACAS = 'https://autopublicador-placas.erick-costa.workers.dev'
+export const SERVIDOR_PLACAS = 'https://autopublicador-placas.tuprimercarro.workers.dev'
 
 /**
  * Consulta por placa: 1) servidor propio (si está configurado) → 2) SRI directo desde el navegador → 3) error

@@ -16,7 +16,7 @@ GET /salud          →  { ok: true }
 
 ## Publicado
 
-`https://autopublicador-placas.erick-costa.workers.dev` (fijado en `src/servicios/placa.ts` → `SERVIDOR_PLACAS`).
+`https://autopublicador-placas.tuprimercarro.workers.dev` (fijado en `src/servicios/placa.ts` → `SERVIDOR_PLACAS`).
 
 Además de base y rubros consulta el historial de pagos (`consultaPagos/obtenerPorPlacaCampvCpn`, solo fecha/tipo/monto) y el plan
 excepcional, y prueba las placas antiguas con 0 (`PJT512` → `PJT0512`).
