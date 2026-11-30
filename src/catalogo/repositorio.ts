@@ -23,6 +23,7 @@ export type Evento =
   | { tipo: 'fotos'; placa: string; fotos: Foto[] }
   | { tipo: 'todo' } // hay que recargar todo (p. ej., al reconectar)
   | ({ tipo: 'cola' } & EstadoCola) // cambios por enviar, conflictos y rechazos del servidor
+  | { tipo: 'aviso'; texto: string } // algo que la persona debe saber (p. ej., el servidor del negocio quedó desactualizado)
 export type EstadoConexion = 'local' | 'conectado' | 'conectando' | 'sin-conexion' | 'clave-incorrecta'
 export interface Datos { unidades: Unidad[]; fotos: Record<string, Foto[]> }
 
@@ -238,6 +239,9 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   let espejo: Espejo | null = null
   let procesando = false, otraVez = false, enVuelo: string | null = null
   let estado: EstadoConexion = 'conectando'
+  // El servidor del teléfono tiene un contrato ANTERIOR al de esta app (p. ej., se publicó la app y el servidor aún no se
+  // actualizó): la cola espera guardada en el teléfono en vez de mandar algo que ese servidor no entiende
+  let servidorAtrasado = false, contratoRevisado = 0
   const fijarEstado = (e: EstadoConexion) => { estado = e; alEstadoUI?.(e) }
   const rechazos: string[] = []
   const objetos = new Map<string, string>() // foto en cola → object URL para verla antes de subirla
@@ -357,14 +361,30 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   }
 
   /** Envía la cola en orden (una operación a la vez). Sin red se detiene y queda todo guardado para después. */
+  async function revisarContrato(): Promise<void> {
+    contratoRevisado = Date.now()
+    try {
+      const j = await (await pedirCrudo('/salud', {}, 8000)).json().catch(() => null)
+      const suyo = Number(j?.contrato ?? 0)
+      const antes = servidorAtrasado
+      servidorAtrasado = suyo < contrato.version
+      if (servidorAtrasado && !antes) alCambiarUI?.({ tipo: 'aviso', texto: 'El servidor del negocio tiene una versión anterior a esta app: se pone al día solo en unos minutos (o en el panel: Actualizar). Tus cambios esperan guardados en este teléfono y se envían después.' })
+      if (!servidorAtrasado && antes) void procesar()
+    } catch { /* sin conexión: ya se ve en el estado */ }
+  }
+
   async function procesar(): Promise<void> {
     if (procesando) { otraVez = true; return }
+    if (servidorAtrasado) { void avisarCola(); return } // espera guardado, pero la pantalla sabe que hay cambios por subir
     procesando = true
     try {
+      // Vehículos cuyo cambio el servidor no pudo atender en esta vuelta (error del servidor con ESE cambio): se reintentan
+      // en la próxima, sin frenar los cambios de los demás vehículos
+      const saltar = new Set<string>()
       for (;;) {
         const ops = await opsDe()
         const enConflicto = new Set(ops.filter((o) => o.tipo === 'guardar' && o.conflicto).map((o) => o.placa))
-        const o = ops.find((x) => !enConflicto.has(x.placa))
+        const o = ops.find((x) => !enConflicto.has(x.placa) && !saltar.has(x.placa))
         if (!o) break
         enVuelo = o.id
         if (!o.enviada) await ponerOp({ ...o, enviada: true }) // desde aquí su contenido ya no cambia
@@ -375,7 +395,11 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         } catch (e) {
           if (e instanceof ErrorRed) { fijarEstado('sin-conexion'); break }
           // El servidor respondió pero no puede atender ahora: el cambio se queda y se reintenta (cada 20 s o al reconectar)
-          if (e instanceof ErrorReintentable) { fijarEstado(e.estado === 401 || e.estado === 429 ? 'clave-incorrecta' : 'sin-conexion'); break }
+          if (e instanceof ErrorReintentable) {
+            if (e.estado === 401 || e.estado === 429) { fijarEstado('clave-incorrecta'); break } // nada pasará con esta clave
+            if (e.estado >= 502 && e.estado <= 504) { fijarEstado('sin-conexion'); break } // servidor caído o reiniciándose
+            saltar.add(o.placa); continue // error del servidor con este cambio: se conserva y se reintenta luego
+          }
           rechazos.push(`${o.placa}: ${(e as Error).message}`) // el servidor no lo acepta (p. ej., más de 15 fotos): se avisa y sale de la cola
           await quitarOp(o.id)
           if (o.tipo === 'foto') alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
@@ -493,7 +517,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         ws.onmessage = async (m) => {
           if (m.data === 'pong') return
           const e = JSON.parse(String(m.data)) as { tipo: string; origen?: string } & Record<string, unknown>
-          if (e.tipo === 'hola') { espera = 1000; fijarEstado('conectado'); void sincronizar(); return }
+          if (e.tipo === 'hola') { espera = 1000; fijarEstado('conectado'); void revisarContrato().then(() => sincronizar()); return }
           if (e.origen === cliente) return // cambio propio: ya está aplicado en pantalla
           const ev = e as unknown as Evento
           // La copia de lectura se mantiene al día con lo que cambian los otros teléfonos
@@ -510,7 +534,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
           if (cerrado) return
           // ¿Se cerró porque el servidor no acepta la clave (401, o 429 tras varios intentos)? Se dice claro y se espera
           // más entre intentos; si no, es la red: se reintenta cada vez más espaciado, hasta 15 s
-          void fetch(base + '/catalogo', { headers: { 'X-Clave': c.clave } })
+          void fetch(base + '/catalogo/cambios?desde=2147483647', { headers: { 'X-Clave': c.clave } }) // liviano: solo el estado
             .then((r) => (r.status === 401 || r.status === 429 ? 'clave-incorrecta' as const : 'sin-conexion' as const), () => 'sin-conexion' as const)
             .then((e) => {
               if (cerrado) return
@@ -523,6 +547,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       // Al volver la señal del teléfono no se espera al próximo reintento: se envía la cola y se reconecta si hace falta
       const alVolver = () => {
         if (cerrado) return
+        if (servidorAtrasado) void revisarContrato() // ¿ya se actualizó el servidor?
         void sincronizar()
         if (ws?.readyState !== WebSocket.OPEN) { espera = 1000; conectar() }
       }
@@ -532,6 +557,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       let ultimoConClaveMala = 0
       const reintento = window.setInterval(() => {
         if (estado === 'clave-incorrecta') { if (Date.now() - ultimoConClaveMala < 120000) return; ultimoConClaveMala = Date.now() }
+        if (servidorAtrasado) { if (Date.now() - contratoRevisado > 60000) void revisarContrato(); return }
         void opsDe().then((o) => { if (o.some((x) => !(x.tipo === 'guardar' && x.conflicto))) void procesar() })
       }, 20000)
       conectar()

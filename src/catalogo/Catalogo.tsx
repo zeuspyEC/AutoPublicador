@@ -67,6 +67,7 @@ export function Catalogo() {
       else if (e.tipo === 'borrada') { setLista((l) => l.filter((u) => u.placa !== e.placa)); setFotos((f) => { const n = { ...f }; delete n[e.placa]; return n }) }
       else if (e.tipo === 'fotos') setFotos((f) => ({ ...f, [e.placa]: e.fotos }))
       else if (e.tipo === 'cola') { setCola(e); if (e.rechazos.length) setAviso(`El servidor no aceptó: ${e.rechazos.join(' · ')}`) }
+      else if (e.tipo === 'aviso') setAviso(e.texto)
     }, setConexion)
     return () => { vivo = false; fin() }
   }, [repo])

@@ -118,6 +118,40 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
     await A.setRequestInterception(false)
     exigir(await hasta(A, () => !document.querySelector('.por-subir'), null, 45000), 'cuando el servidor vuelve, el cambio se envía solo')
     exigir((await api('/catalogo')).unidades.find((u) => u.placa === 'TST4567').precio === 4700, 'el servidor recibió el cambio que esperó')
+    const enServidor = async (placa, f, ms = 45000) => {
+      for (const fin = Date.now() + ms; Date.now() < fin; await esperar(500)) if (f((await api('/catalogo')).unidades.find((u) => u.placa === placa))) return true
+      return false
+    }
+    // 6) Error del servidor con UN vehículo (500): los cambios de los demás pasan igual; ese se conserva y llega después
+    await A.setRequestInterception(true)
+    const fallaUno = (q) => (q.method() === 'PUT' && /\/catalogo\/TST4567$/.test(new URL(q.url()).pathname)
+      ? q.respond({ status: 500, contentType: 'application/json', body: '{"error":"Error interno del servidor"}' }) : q.continue())
+    A.on('request', fallaUno)
+    await escribir(A, 'Precio', '4600') // TST4567 sigue abierto: su cambio recibe 500
+    await abrir(A, 'TST4567')
+    await abrir(A, 'EJM0890')
+    await escribir(A, 'Precio', '2800')
+    exigir(await enServidor('EJM0890', (u) => u.precio === 2800, 20000), 'un error del servidor con un vehículo no frena el cambio de otro')
+    exigir(await hasta(A, () => /por subir/.test(document.querySelector('.por-subir')?.textContent ?? '')), 'el cambio que recibió el error se conserva («por subir»)')
+    A.off('request', fallaUno)
+    await A.setRequestInterception(false)
+    exigir(await enServidor('TST4567', (u) => u.precio === 4600), 'y llega solo cuando el servidor lo acepta')
+    // 7) Servidor del negocio ATRASADO (contrato menor que el de la app): la cola espera guardada y se avisa; al ponerse al día, se envía
+    await A.setRequestInterception(true)
+    const atrasado = (q) => (new URL(q.url()).pathname === '/salud'
+      ? q.respond({ status: 200, contentType: 'application/json', body: '{"ok":true,"version":"1.0.0","contrato":0}' }) : q.continue())
+    A.on('request', atrasado)
+    await A.reload({ waitUntil: 'networkidle0' })
+    exigir(await hasta(A, () => [...document.querySelectorAll('.aviso')].some((e) => /versión anterior a esta app/.test(e.textContent))), 'servidor atrasado: lo dice claro (no falla en silencio)')
+    await abrir(A, 'EJM0890')
+    await escribir(A, 'Precio', '2700')
+    await esperar(2500)
+    exigir((await api('/catalogo')).unidades.find((u) => u.placa === 'EJM0890').precio === 2800 && await A.$('.por-subir') !== null,
+      'mientras tanto el cambio espera guardado en el teléfono (no se manda a un servidor que no lo entiende)')
+    A.off('request', atrasado)
+    await A.setRequestInterception(false)
+    await A.evaluate(() => dispatchEvent(new Event('online')))
+    exigir(await enServidor('EJM0890', (u) => u.precio === 2700), 'al ponerse al día el servidor, el cambio se envía solo')
     exigir(!errores.length, `sin errores de página ${errores.join(' | ')}`)
     exigir(Math.max(...await A.evaluate(() => [document.documentElement.scrollWidth, innerWidth])) <= 391, 'sin desborde a 390 px')
   } catch (e) {

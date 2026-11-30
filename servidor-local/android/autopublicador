@@ -56,6 +56,7 @@ SSH=0
 GUARDAR_RESPALDOS=14
 HORA_RESPALDO=3
 HORAS_RESPALDO=3-13-20  # puntos de restauración (horas separadas por guion)
+ACTUALIZAR_SOLO=1        # sigue sola a la versión publicada de la app (la que pasó todas las pruebas)
 ADMIN_SOLO_TAILSCALE=0
 APP_SOLO_TAILSCALE=0
 ADMIN_PUERTO=8799
@@ -196,6 +197,22 @@ respaldos_py() { "$VENV/bin/python" "$CODIGO/servidor-local/respaldos.py" "$@"; 
 # Ensayo de restauración semanal: el último punto se restaura de verdad en un servidor aparte (carpeta temporal, otro
 # puerto, solo dentro del teléfono) y se comprueban vehículos y fotos; producción no se toca. Un respaldo no vale hasta
 # que se prueba que restaura. De madrugada (3 a 6 h) o en cuanto se atrase un día más; si falla, avisa.
+# Sigue SOLO a la versión publicada (revisa cada 10 min): la app del equipo se publica en GitHub Pages apenas pasan las
+# pruebas y el servidor del teléfono la alcanza en minutos, así no quedan desfasados. Si una versión falla al actualizar
+# (se revierte sola), no se reintenta esa misma. Se apaga con ACTUALIZAR_SOLO=0 en ajustes.conf (o desde el panel).
+actualizar_si_hay() {
+  [ "${ACTUALIZAR_SOLO:-1}" = 1 ] || return 0
+  local marca="$BASE/ultima-revision-version" publicada instalada
+  [ -f "$marca" ] && [ $(( $(date +%s) - $(stat -c %Y "$marca") )) -lt 600 ] && return 0
+  touch "$marca"
+  publicada="$(version_publicada)"; instalada="$(git -C "$CODIGO" rev-parse HEAD 2>/dev/null)"
+  [ -n "$publicada" ] && [ -n "$instalada" ] || return 0
+  case "$instalada" in "$publicada"*) return 0 ;; esac
+  [ "$(cat "$BASE/version-fallida" 2>/dev/null)" = "$publicada" ] && return 0
+  anotar "Hay una versión publicada nueva ($publicada): se actualiza sola."
+  # Aparte del vigilante (actualizar lo reinicia): nohup para que siga aunque este proceso termine
+  nohup bash -c "\"$YO\" actualizar >> \"$REG\" 2>&1 || { echo \"$publicada\" > \"$BASE/version-fallida\"; }" >/dev/null 2>&1 &
+}
 ensayo_si_toca() {
   local marca="$BASE/ultimo-ensayo" edad=999999 h
   [ -f "$marca" ] && edad=$(( $(date +%s) - $(stat -c %Y "$marca") ))
@@ -250,7 +267,7 @@ _vigilar() {
     while kill -0 "$hijo" 2>/dev/null; do
       sleep 5 & wait $!
       vuelta=$((vuelta + 1)); [ $((vuelta % 12)) -eq 0 ] || continue
-      [ -n "${AP_PRUEBA:-}" ] || { respaldo_diario; punto_si_toca; ensayo_si_toca; }
+      [ -n "${AP_PRUEBA:-}" ] || { respaldo_diario; punto_si_toca; ensayo_si_toca; actualizar_si_hay; }
       if s="$(salud)"; then
         sin_respuesta=0
         red="$(echo "$s" | dato red)"
@@ -678,22 +695,37 @@ EOF
 }
 
 # Actualiza con red de seguridad: respaldo previo, se guarda la versión actual y, si algo falla, se vuelve a ella sola
+# Versión PUBLICADA de la app (GitHub Pages solo publica si pasaron TODAS las pruebas): «abc1234 0.23.0»
+version_publicada() { curl -fsS -m 15 "$SITIO/version.txt" 2>/dev/null | grep -oE '^[0-9a-f]{7,40}' | head -1; }
+# Comprobación de verdad tras encender: lee el catálogo con la clave y su contrato es el de la app que usa el equipo
+servidor_sano() {
+  local c esperado
+  c="$(curl -fsS -m 8 -H "X-Clave: $(clave)" "http://127.0.0.1:$PUERTO/catalogo" 2>/dev/null)" || return 1
+  printf '%s' "$c" | grep -q '"unidades"' || return 1
+  esperado="$("$VENV/bin/python" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$CODIGO/src/contrato.json" 2>/dev/null)"
+  [ -z "$esperado" ] || salud | grep -q "\"contrato\": *$esperado\b"
+}
 actualizar() {
   info "Respaldo previo…"; respaldo >/dev/null 2>&1 || aviso "No se pudo hacer el respaldo previo (se sigue)."
-  local previo; previo="$(git -C "$CODIGO" rev-parse HEAD)"
+  local previo destino; previo="$(git -C "$CODIGO" rev-parse HEAD)"
   echo "$previo" > "$BASE/version-anterior"
   rm -rf "$APP.anterior"; [ -d "$APP" ] && cp -r "$APP" "$APP.anterior"
   info "Código (desde $(git -C "$CODIGO" rev-parse --short HEAD))…"
-  git -C "$CODIGO" fetch -q origin && git -C "$CODIGO" merge -q --ff-only origin/main || { falla "No se pudo traer el código nuevo."; return 1; }
+  git -C "$CODIGO" fetch -q origin || { falla "No se pudo traer el código nuevo (¿hay internet?)."; return 1; }
+  # Se va a la versión PUBLICADA (la misma de la app del equipo); si no se puede saber, a la última del repositorio
+  destino="$(version_publicada)"
+  if [ -n "$destino" ] && git -C "$CODIGO" cat-file -e "$destino^{commit}" 2>/dev/null; then :; else destino="origin/main"; aviso "No se pudo leer la versión publicada: se usa la última del repositorio."; fi
+  git -C "$CODIGO" merge -q --ff-only "$destino" || { falla "No se pudo pasar a la versión $destino."; return 1; }
   if [ "$(git -C "$CODIGO" rev-parse HEAD)" = "$previo" ]; then ok "El código ya estaba al día."; else ok "Código nuevo: $(git -C "$CODIGO" log --oneline -1)"; fi
   info "Dependencias…"
   instalar_python || { falla "Fallaron las dependencias: se vuelve a la versión anterior."; revertir; return 1; }
-  "$VENV/bin/python" -m py_compile "$CODIGO/servidor-local/servidor.py" "$CODIGO/servidor-local/admin.py" || { falla "El código nuevo tiene errores: se vuelve a la versión anterior."; revertir; return 1; }
+  "$VENV/bin/python" -m py_compile "$CODIGO/servidor-local/servidor.py" "$CODIGO/servidor-local/admin.py" "$CODIGO/servidor-local/respaldos.py" \
+    && bash -n "$CODIGO/servidor-local/android/autopublicador" || { falla "El código nuevo tiene errores: se vuelve a la versión anterior."; revertir; return 1; }
   info "App…"; descargar_app
   copiar_comandos
   info "Reiniciando AutoPublicador con la versión nueva…"
   bash "$YO" reiniciar >/dev/null 2>&1
-  if ! salud >/dev/null; then falla "La versión nueva no responde: se vuelve a la anterior."; alerta "La actualización falló y se volvió a la versión anterior."; revertir; return 1; fi
+  if ! servidor_sano; then falla "La versión nueva no lee el catálogo o no es la de la app: se vuelve a la anterior."; alerta "La actualización falló y se volvió a la versión anterior."; revertir; return 1; fi
   anotar "Actualizado a $(git -C "$CODIGO" rev-parse --short HEAD)."
   ok "Actualizado. El panel se reinicia en unos segundos para usar su versión nueva."
   ( sleep 3; bash "$YO" admin-reiniciar ) >/dev/null 2>&1 &

@@ -134,6 +134,9 @@ export default function App() {
     const fin = repoCatalogo.escuchar((e) => {
       if (e.tipo === 'borrada') { unidadesCatalogo.delete(e.placa); setVersionCatalogo((x) => x + 1); return }
       if (e.tipo === 'unidad') recibirUnidad(e.unidad)
+      // Lo que el servidor no aceptó y los avisos (servidor desactualizado) también se ven aquí, no solo en el catálogo
+      else if (e.tipo === 'cola' && e.rechazos.length) setAviso({ texto: `El catálogo no aceptó: ${e.rechazos.join(' · ')}` })
+      else if (e.tipo === 'aviso') setAviso({ texto: e.texto })
     }, () => { /* el estado de la conexión se muestra en el catálogo */ })
     return () => { vivo = false; fin() }
   }, [repoCatalogo]) // eslint-disable-line react-hooks/exhaustive-deps

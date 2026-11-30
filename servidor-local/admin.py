@@ -95,6 +95,8 @@ CAMPOS: dict[str, dict[str, Any]] = {
     "SSH": {"tipo": "bool", "defecto": "0", "aplica": "ssh", "ayuda": "Acceso SSH a Termux (puerto 8022, solo con llave). Úsalo a través de Tailscale."},
     "GUARDAR_RESPALDOS": {"tipo": "entero", "min": 1, "max": 90, "defecto": "14", "aplica": "", "ayuda": "Cuántos respaldos diarios se conservan."},
     "HORA_RESPALDO": {"tipo": "entero", "min": 0, "max": 23, "defecto": "3", "aplica": "", "ayuda": "Hora del respaldo diario (0–23)."},
+    "ACTUALIZAR_SOLO": {"tipo": "bool", "defecto": "1", "aplica": "",
+                        "ayuda": "1 = el servidor sigue solo a la versión publicada de la app (la que pasó todas las pruebas), revisando cada 10 min; si una versión falla se revierte sola. 0 = solo a mano."},
     "ADMIN_SOLO_TAILSCALE": {"tipo": "bool", "defecto": "0", "aplica": "",
                              "ayuda": "1 = el panel solo acepta conexiones por Tailscale (y del propio teléfono), no de la red Wi-Fi."},
     "APP_SOLO_TAILSCALE": {"tipo": "bool", "defecto": "0", "aplica": "servidor",
