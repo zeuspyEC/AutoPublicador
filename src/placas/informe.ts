@@ -18,6 +18,8 @@ export interface SriConsulta {
   planExcepcional?: Record<string, unknown>[]
   resumenPagos?: ResumenPagosSri
   impuestoAmbiental?: LineaIacv[]
+  /** Partes que NO se pudieron consultar (p. ej., «rubros»): nunca se informan como «no hay». */
+  incompleto?: string[]
 }
 export interface RevisionAtm { observacion: string; fecha: string; estado: string; revision: number | null }
 export interface AtmConsulta { encontrada: boolean; error?: string; registrada?: string; marca?: string; modelo?: string; anio?: string; revisiones?: RevisionAtm[]; desde?: number; hasta?: number }
@@ -206,6 +208,9 @@ const valor = (n?: number) => +(n ?? 0) || 0
 const esTraspaso = (x: RubroSri) => /TRANSF/i.test(`${x.codigoTipoDeuda ?? ''} ${x.descripcionRubro ?? ''}`)
 
 /** Valores pendientes en el SRI: matrícula (sin el traspaso), transferencia de dominio y recargos incluidos. */
+/** Los valores pendientes no se pudieron consultar (el SRI falló en esa parte): no se dice «sin valores pendientes». */
+export const deudasSinConfirmar = (sri?: { incompleto?: string[] } | null) => !!sri?.incompleto?.includes('rubros')
+
 export function valoresPendientes(sri: SriConsulta) {
   const rubros = (sri.rubros ?? []).filter((x) => valor(x.valorRubro) > 0)
   const matricula = rubros.filter((x) => !esTraspaso(x)).reduce((s, x) => s + valor(x.valorRubro), 0)
@@ -220,7 +225,7 @@ export function interpretacion(r: RespuestaConsulta): Investigacion | null {
   const s = r.sri
   if (!s.encontrada || !s.base) return null
   return interpretarSri(r.placa, s.base, s.rubros ?? [], s.pagos ?? [], s.registrada ?? r.placa,
-    { componentes: s.componentes, detallesPago: s.detallesPago, resumenPagos: s.resumenPagos, impuestoAmbiental: s.impuestoAmbiental })
+    { componentes: s.componentes, detallesPago: s.detallesPago, resumenPagos: s.resumenPagos, impuestoAmbiental: s.impuestoAmbiental, incompleto: s.incompleto })
 }
 
 export const dinero = (n: number) => `$${n.toLocaleString('es-EC', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -275,7 +280,8 @@ export function informeTexto(r: RespuestaConsulta): string {
   if (cc) l.push(`${cc.etiqueta}: ${cc.valor}`)
   if (r.sri.encontrada) {
     const v = valoresPendientes(r.sri)
-    l.push('', v.total > 0 ? `Valores pendientes en el SRI: ${dinero(v.total)}` : 'Sin valores pendientes en el SRI')
+    l.push('', deudasSinConfirmar(r.sri) ? 'Valores pendientes en el SRI: no se pudieron consultar (vuelve a consultar)'
+      : v.total > 0 ? `Valores pendientes en el SRI: ${dinero(v.total)}` : 'Sin valores pendientes en el SRI')
     for (const x of v.rubros) l.push(`  · ${x.descripcionRubro} ${x.anioDesdePago && x.anioDesdePago !== x.anioHastaPago ? `${x.anioDesdePago}–` : ''}${x.anioHastaPago ?? ''}: ${dinero(valor(x.valorRubro))}`)
     const rp = r.sri.resumenPagos
     if (rp?.totalPagos) l.push(`Pagos registrados: ${rp.totalPagos} · Traspasos de dominio: ${rp.traspasos ?? 0}${rp.ultimoTraspaso ? ` (último ${fecha(rp.ultimoTraspaso)})` : ''}`)

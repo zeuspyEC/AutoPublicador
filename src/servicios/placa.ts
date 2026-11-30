@@ -44,7 +44,8 @@ export interface ComponentesSri { codigoRubro?: number; componentes: { codigoCom
 export interface DetallePagoSri { fechaDePago?: string; detalle: { descripcionRubro?: string; descripcionComponente?: string; anio?: number; valor?: number }[] }
 /** Resumen de TODO el historial de pagos que calcula el servidor. */
 export interface ResumenPagosSri { totalPagos?: number; traspasos?: number; ultimoTraspaso?: string | null; primerPago?: string | null; ultimoPago?: string | null }
-export interface ExtraSri { componentes?: ComponentesSri[]; detallesPago?: DetallePagoSri[]; resumenPagos?: ResumenPagosSri; impuestoAmbiental?: LineaIacv[] }
+/** incompleto: partes del SRI que NO se pudieron consultar (p. ej., «rubros» = valores pendientes): nunca se dicen «sin deudas». */
+export interface ExtraSri { componentes?: ComponentesSri[]; detallesPago?: DetallePagoSri[]; resumenPagos?: ResumenPagosSri; impuestoAmbiental?: LineaIacv[]; incompleto?: string[] }
 export interface ConsultaSri extends ExtraSri { base: BaseSri; rubros: RubroSri[]; pagos: PagoSri[]; registrada?: string }
 
 /** El 1 % de transferencia de dominio es el costo del traspaso, no una deuda de matrícula. */
@@ -98,13 +99,20 @@ export const SERVIDOR_PLACAS = 'https://autopublicador-placas.tuprimercarro.work
  */
 export async function consultarSri(placa: string, pedir: Pedir = fetch, ms = 15000, servidor = SERVIDOR_PLACAS): Promise<ConsultaSri> {
   // Dos intentos con el servidor (la primera consulta de una placa reúne varios servicios del SRI y puede tardar)
+  let motivoServidor = '' // lo que respondió el servidor (si respondió): se dice al final en vez de culpar al navegador
   for (let intento = 0; servidor && intento < 2; intento++) {
     try {
       const s = await conTiempo(pedir, `${servidor.replace(/\/+$/, '')}/placa/${placa}`, Math.max(ms, 45000))
       if (s.status === 404) throw new ErrorPlaca('no-existe', `El SRI no tiene registrada la placa ${placa}.`)
       if (s.ok) {
         const j = (await s.json()) as Partial<ConsultaSri>
-        if (j.base) return { base: j.base, rubros: j.rubros ?? [], pagos: j.pagos ?? [], registrada: j.registrada, componentes: j.componentes ?? [], detallesPago: j.detallesPago ?? [], resumenPagos: j.resumenPagos, impuestoAmbiental: j.impuestoAmbiental ?? [] }
+        if (j.base) return { base: j.base, rubros: j.rubros ?? [], pagos: j.pagos ?? [], registrada: j.registrada, componentes: j.componentes ?? [], detallesPago: j.detallesPago ?? [], resumenPagos: j.resumenPagos, impuestoAmbiental: j.impuestoAmbiental ?? [], incompleto: j.incompleto }
+        motivoServidor = 'el servidor de consultas respondió sin datos'
+      } else {
+        const error = String((await s.json().catch(() => null))?.error ?? `respondió ${s.status}`)
+        // Clave incorrecta o freno: el servidor SÍ respondió y otro intento no lo arregla → se dice tal cual
+        if (s.status === 401 || s.status === 429) throw new ErrorPlaca('otro', `El servidor del negocio no atendió la consulta: ${error}`)
+        motivoServidor = `el servidor de consultas ${s.status >= 500 ? 'no está disponible' : error.toLowerCase()}`
       }
     } catch (e) {
       if (e instanceof ErrorPlaca) throw e
@@ -116,19 +124,21 @@ export async function consultarSri(placa: string, pedir: Pedir = fetch, ms = 150
     // Diagnóstico: con «no-cors» el navegador sí deja hacer la petición (sin leerla). Si así responde, el SRI está
     // disponible y lo que bloquea es la política del navegador (CORS); si tampoco responde, es la red o el SRI.
     const responde = await conTiempo(pedir, urlBaseSri(placa), Math.min(ms, 10000), 'no-cors').then(() => true, () => false)
-    throw new ErrorPlaca('sin-acceso', responde
+    const antes = motivoServidor ? `No se pudo consultar: ${motivoServidor}. ` : ''
+    throw new ErrorPlaca('sin-acceso', antes + (responde
       ? 'El SRI respondió, pero no permite que otras páginas lean sus datos directamente (política del navegador). Usa la consulta manual de abajo: son dos toques.'
-      : 'El SRI no respondió desde tu conexión (filtra algunas redes). Prueba con datos móviles o usa la consulta manual de abajo.')
+      : 'El SRI no respondió desde tu conexión (filtra algunas redes). Prueba con datos móviles o usa la consulta manual de abajo.'))
   }
   if (!r.ok) throw new ErrorPlaca(r.status === 404 ? 'no-existe' : 'otro', r.status === 404 ? `El SRI no tiene registrada la placa ${placa}.` : `El SRI respondió ${r.status}.`)
   const base = (await r.json().catch(() => null)) as BaseSri | null
   if (!base || !base.codigoVehiculo) throw new ErrorPlaca('no-existe', `El SRI no tiene registrada la placa ${placa}.`)
   let rubros: RubroSri[] = []
+  let incompleto: string[] | undefined = ['rubros'] // hasta que el SRI responda, los valores pendientes NO se conocen
   try {
     const rr = await conTiempo(pedir, urlRubrosSri(base.codigoVehiculo), ms)
-    if (rr.ok) rubros = ((await rr.json()) as RubroSri[]) ?? []
-  } catch { /* sin rubros: se informa solo lo base */ }
-  return { base, rubros, pagos: [] }
+    if (rr.ok) { rubros = ((await rr.json()) as RubroSri[]) ?? []; incompleto = undefined }
+  } catch { /* sin rubros: se informa solo lo base y se marca incompleto */ }
+  return { base, rubros, pagos: [], incompleto }
 }
 
 const titulo = (s?: string) => (s ?? '').toLowerCase().replace(/(^|\s|-)(\p{L})/gu, (_, a, b) => a + b.toUpperCase()).trim()
@@ -275,6 +285,8 @@ export function interpretarSri(placa: string, crudo: BaseSri, rubros: RubroSri[]
     const hasta = Math.max(...pendientes.map((r) => +(r.anioHastaPago ?? 0) || 0))
     const anios = hasta ? (Number.isFinite(desde) && desde < hasta ? `${desde}–${hasta}` : String(hasta)) : ''
     avisos.push(`Matrícula${anios ? ` ${anios}` : ''} pendiente en el SRI: $${deuda.toFixed(2)} (${[...new Set(pendientes.map((r) => titulo(r.descripcionRubro)))].join(', ')})${recargos > 0 ? `, incluye $${recargos.toFixed(2)} de recargos e intereses por atraso` : ''}. No se publicará «matrícula al día».`)
+  } else if (extra.incompleto?.includes('rubros')) {
+    avisos.push('No se pudieron consultar los valores pendientes en el SRI: vuelve a consultar antes de publicar «matrícula al día».')
   } else if (pagado) {
     add('matricula', 'Matrícula', `Último año pagado: ${pagado}, sin valores pendientes en el SRI`, `Al día ${pagado}`)
   }

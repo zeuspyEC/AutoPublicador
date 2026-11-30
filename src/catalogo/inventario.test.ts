@@ -47,6 +47,14 @@ describe('catálogo: ficha, cuentas y razones', () => {
     expect(Object.fromEntries(f.datos)).toMatchObject({ Cilindraje: '1.4 L', Kilometraje: '185.000 km', Color: 'Rojo', 'País de origen': 'Colombia', 'Matrícula pagada hasta': '2025' })
     expect(f.datos.every(([, v]) => v)).toBe(true) // sin casillas vacías
   })
+  it('si el SRI no dejó consultar los valores pendientes: nunca «sin valores pendientes» (hoja, WhatsApp, razones, filtro)', () => {
+    const u = unidad({ consulta: consulta({ rubros: [], incompleto: ['rubros'] }) })
+    const c = cuentasDe(u)
+    expect(c).toMatchObject({ consultado: true, sinConfirmar: true, pendientes: 0 })
+    expect(razonesDe(u, c).join(' ')).not.toMatch(/Sin valores pendientes/)
+    expect(textoWhatsApp([u], { telefono: '0987654321', ubicacion: '' }, 'Tu Primer Carro')).not.toMatch(/sin valores pendientes/)
+    expect(filtrar([u], { ...FILTRO_VACIO, sinDeudas: true })).toEqual([])
+  })
   it('deudas aparte: total = precio + pendientes; incluidas: total = precio', () => {
     const aparte = cuentasDe(unidad())
     expect(aparte).toMatchObject({ precio: 3990, pendientes: 121.63, totalAlDia: 4111.63, consultado: true })

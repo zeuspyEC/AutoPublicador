@@ -294,8 +294,8 @@ export default function App() {
     // Con el servidor propio (en Ecuador) también llega la revisión técnica de la AMT, en paralelo
     const amtPedida = usaServidorPropio() ? pedirAmt(p, false).catch(() => null) : Promise.resolve(null)
     try {
-      const { base, rubros, pagos, registrada, componentes, detallesPago, resumenPagos, impuestoAmbiental } = await consultarSri(p, fetch, 15000, ajustes.servidorPlacas || servidorConsultas())
-      const r = interpretarSri(p, base, rubros, pagos, registrada || p, { componentes, detallesPago, resumenPagos, impuestoAmbiental })
+      const { base, rubros, pagos, registrada, componentes, detallesPago, resumenPagos, impuestoAmbiental, incompleto } = await consultarSri(p, fetch, 15000, ajustes.servidorPlacas || servidorConsultas())
+      const r = interpretarSri(p, base, rubros, pagos, registrada || p, { componentes, detallesPago, resumenPagos, impuestoAmbiental, incompleto })
       registrarPlaca(p, r) // se recuerda aunque el vendedor ya esté con otro vehículo
       if (n !== ronda.current) return
       setSri({ estado: 'listo', resultado: r })

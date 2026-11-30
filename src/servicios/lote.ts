@@ -39,7 +39,7 @@ export async function publicacionDePlaca(placa: string, perfil: Perfil, ajustes:
     const amtPedida = usaServidorPropio() ? pedirAmt(placa, false).catch(() => null) : Promise.resolve(null)
     const c = await consultarSri(placa, pedir, 15000, ajustes.servidorPlacas || servidorConsultas())
     const soloSri = interpretarSri(placa, c.base, c.rubros, c.pagos, c.registrada || placa,
-      { componentes: c.componentes, detallesPago: c.detallesPago, resumenPagos: c.resumenPagos, impuestoAmbiental: c.impuestoAmbiental })
+      { componentes: c.componentes, detallesPago: c.detallesPago, resumenPagos: c.resumenPagos, impuestoAmbiental: c.impuestoAmbiental, incompleto: c.incompleto })
     const amt = investigacionAmt(await amtPedida)
     const sri = unirInvestigaciones(soloSri, amt) // lo que se guarda y se muestra: SRI + AMT
     let f = fusionar(VEHICULO_VACIO, {}, soloSri, 'sri')

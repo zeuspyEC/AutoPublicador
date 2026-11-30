@@ -5,7 +5,7 @@ import { ALIAS_MARCA } from '../dominio/catalogo'
 import type { Publicacion } from '../servicios/almacen'
 import { normalizarPlaca, placaValida } from '../servicios/placa'
 import { titulo } from '../placas/consulta'
-import { dinero, estadoRtv, fecha, fuentesConDatos, interpretacion, kilometraje, resumenRtv, tipoAmt, km as kmTexto, NOMBRE_FUENTE, nivelDeVerificacion, valoresPendientes, type AmtConsulta, type Fuente, type RespuestaConsulta } from '../placas/informe'
+import { dinero, estadoRtv, fecha, fuentesConDatos, interpretacion, kilometraje, resumenRtv, tipoAmt, km as kmTexto, NOMBRE_FUENTE, nivelDeVerificacion, valoresPendientes, deudasSinConfirmar, type AmtConsulta, type Fuente, type RespuestaConsulta } from '../placas/informe'
 
 /** Los valores pendientes del SRI: los paga el comprador aparte, o el precio ya los incluye. */
 export type Deudas = 'aparte' | 'incluidas'
@@ -257,24 +257,26 @@ export interface Cuentas {
   rubros: { nombre: string; valor: number }[]
   totalAlDia: number // lo que paga el comprador para tenerlo al día
   consultado: boolean // hay datos del SRI
+  sinConfirmar: boolean // el SRI respondió pero NO se pudieron consultar sus valores pendientes: nunca «sin deudas»
 }
 
 export function cuentasDe(u: Unidad): Cuentas {
   const sri = u.consulta?.sri
-  if (!sri?.encontrada) return { precio: u.precio, pendientes: 0, rubros: [], totalAlDia: u.precio, consultado: false }
+  if (!sri?.encontrada) return { precio: u.precio, pendientes: 0, rubros: [], totalAlDia: u.precio, consultado: false, sinConfirmar: false }
+  if (deudasSinConfirmar(sri)) return { precio: u.precio, pendientes: 0, rubros: [], totalAlDia: u.precio, consultado: true, sinConfirmar: true }
   const v = valoresPendientes(sri)
   const rubros = v.rubros.map((x) => {
     const anios = x.anioDesdePago && x.anioHastaPago && x.anioDesdePago !== x.anioHastaPago ? ` ${x.anioDesdePago}–${x.anioHastaPago}` : x.anioHastaPago ? ` ${x.anioHastaPago}` : ''
     return { nombre: `${titulo(x.descripcionRubro)}${anios}`, valor: +(x.valorRubro ?? 0) || 0 }
   })
   const pendientes = Math.round(v.total * 100) / 100
-  return { precio: u.precio, pendientes, rubros, totalAlDia: u.deudas === 'incluidas' ? u.precio : Math.round((u.precio + pendientes) * 100) / 100, consultado: true }
+  return { precio: u.precio, pendientes, rubros, totalAlDia: u.deudas === 'incluidas' ? u.precio : Math.round((u.precio + pendientes) * 100) / 100, consultado: true, sinConfirmar: false }
 }
 
 /** Razones del precio: solo hechos (datos oficiales y lo que escribió el vendedor), nada inventado. */
 export function razonesDe(u: Unidad, c = cuentasDe(u)): string[] {
   const r = u.destacados.split('\n').map((l) => l.trim().replace(/^[-•·*]\s*/, '')).filter(Boolean)
-  if (c.consultado) {
+  if (c.consultado && !c.sinConfirmar) {
     if (c.pendientes <= 0) r.push('Sin valores pendientes en el SRI.')
     else if (u.deudas === 'incluidas') r.push(`El precio ya incluye los valores pendientes en el SRI (${dinero(c.pendientes)}).`)
   }
@@ -306,7 +308,7 @@ export function filtrar(lista: Unidad[], f: Filtro): Unidad[] {
     if (f.hasta && u.precio > precioDeTexto(f.hasta)) return false
     const ficha = fichaDe(u)
     if (f.anioDesde && +(ficha.anio || 0) < +f.anioDesde) return false
-    if (f.sinDeudas && cuentasDe(u).pendientes > 0) return false
+    if (f.sinDeudas) { const c = cuentasDe(u); if (c.pendientes > 0 || !c.consultado || c.sinConfirmar) return false } // solo lo confirmado
     const texto = sinTildes(`${u.placa} ${ficha.marca} ${ficha.modelo} ${ficha.anio} ${u.version} ${u.color}`)
     return palabras.every((p) => texto.includes(p))
   })
@@ -330,7 +332,7 @@ export function textoWhatsApp(lista: Unidad[], contacto: { telefono: string; ubi
   const l = [`*${negocio.toUpperCase()}* · Vehículos disponibles`, '']
   lista.forEach((u, i) => {
     const c = cuentasDe(u)
-    const extra = !c.consultado ? '' : c.pendientes <= 0 ? ' · sin valores pendientes'
+    const extra = !c.consultado || c.sinConfirmar ? '' : c.pendientes <= 0 ? ' · sin valores pendientes'
       : u.deudas === 'incluidas' ? ' (incluye los valores pendientes)' : ` + ${dinero(c.pendientes)} de valores pendientes en el SRI`
     const antes = (u.precioAnterior ?? 0) > u.precio ? ` (antes ~${precio(u.precioAnterior!)}~)` : ''
     l.push(`${i + 1}. ${nombreCorto(u)} — *${precio(u.precio)}*${antes}${extra}`)

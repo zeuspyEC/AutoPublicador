@@ -11,7 +11,7 @@ import { contacto as contactoNegocio, LOGO } from '../catalogo/marca'
 import { LogoMarca } from '../componentes/LogoMarca'
 import {
   avisosDe, centroRtv, compararFuentes, estadoRtv, resumenRtv, tipoAmt, dinero, fecha, FUENTES_MANUALES, informeTexto, interpretacion, km, kilometraje, NOMBRE_FUENTE, nivelDeVerificacion,
-  textoNivel, valoresPendientes, type AmtConsulta, type Fuente, type MedicionAmt, type RespuestaConsulta, type SriConsulta,
+  textoNivel, valoresPendientes, deudasSinConfirmar, type AmtConsulta, type Fuente, type MedicionAmt, type RespuestaConsulta, type SriConsulta,
 } from './informe'
 
 type EstadoAmt = 'cargando' | 'listo' | 'sin-respuesta'
@@ -432,7 +432,8 @@ function Valores({ sri }: { sri: SriConsulta }) {
   return (
     <section className="tarjeta" aria-labelledby="t-valores">
       <h2 id="t-valores">Valores pendientes · SRI</h2>
-      {v.total === 0 ? <p className="estado-ok">✔ Sin valores pendientes en el SRI.</p> : (
+      {deudasSinConfirmar(sri) ? <p className="aviso">No se pudieron consultar los valores pendientes en el SRI (falló esa parte). Vuelve a consultar en unos minutos.</p>
+        : v.total === 0 ? <p className="estado-ok">✔ Sin valores pendientes en el SRI.</p> : (
         <>
           <div className="cifras">
             <div><span>Total pendiente</span><strong>{dinero(v.total)}</strong></div>

@@ -30,7 +30,7 @@ export async function registrarConsulta(placa: string, amt?: AmtConsulta | null,
   try {
     const c = await consultarSri(placa, pedir, 15000, servidorConsultas())
     const sri = interpretarSri(placa, c.base, c.rubros, c.pagos, c.registrada || placa,
-      { componentes: c.componentes, detallesPago: c.detallesPago, resumenPagos: c.resumenPagos, impuestoAmbiental: c.impuestoAmbiental })
+      { componentes: c.componentes, detallesPago: c.detallesPago, resumenPagos: c.resumenPagos, impuestoAmbiental: c.impuestoAmbiental, incompleto: c.incompleto })
     guardar(placa, unirInvestigaciones(sri, investigacionAmt(amt)))
     return true
   } catch {

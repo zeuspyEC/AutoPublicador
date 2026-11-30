@@ -170,7 +170,7 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
               <small>Precio {u.negociable ? '· negociable' : '· fijo'}</small>
               {(u.precioAnterior ?? 0) > u.precio && <p className="h-antes">Antes <s>{precio(u.precioAnterior!)}</s><b>Nuevo precio</b></p>}
               <strong>{precio(u.precio)}</strong>
-              <span>{!c.consultado ? '' : c.pendientes <= 0 ? 'Sin valores pendientes en el SRI' : u.deudas === 'incluidas' ? 'Incluye los valores pendientes del SRI'
+              <span>{!c.consultado || c.sinConfirmar ? '' : c.pendientes <= 0 ? 'Sin valores pendientes en el SRI' : u.deudas === 'incluidas' ? 'Incluye los valores pendientes del SRI'
                 : <>Con valores del SRI al día: <b>{dinero(c.totalAlDia)}</b></>}</span>
             </div>
           </div>
@@ -188,7 +188,9 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
         <div className="h-dos">
           <section className="h-bloque h-valores">
             <h3>Valores pendientes en el SRI</h3>
-            {!c.consultado ? <p className="h-nota">El SRI no tiene datos de esta placa.</p> : c.pendientes <= 0 ? (
+            {!c.consultado ? <p className="h-nota">El SRI no tiene datos de esta placa.</p>
+              : c.sinConfirmar ? <p className="h-nota">No se pudieron consultar en el SRI al preparar esta hoja: verifícalos con la placa {u.placa}.</p>
+              : c.pendientes <= 0 ? (
               <p className="h-al-dia">{Icono.check}Sin valores pendientes</p>
             ) : (
               <table>

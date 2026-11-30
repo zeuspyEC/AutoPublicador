@@ -93,6 +93,23 @@ describe('placa: consulta directa', () => {
   it('placa no registrada', async () => {
     await expect(consultarSri('PBA1234', async () => new Response('{}'))).rejects.toMatchObject({ tipo: 'no-existe' })
   })
+  it('si los valores pendientes no responden, se marca incompleto (nunca «sin valores pendientes»)', async () => {
+    const r = await consultarSri('PBA1234', async (url) => {
+      if (url.includes('BaseVehiculo')) return new Response(JSON.stringify(BASE))
+      throw new TypeError('Failed to fetch')
+    }, 15000, '')
+    expect(r.incompleto).toEqual(['rubros'])
+    const inv = interpretarSri('PBA1234', r.base, r.rubros, r.pagos, 'PBA1234', { incompleto: r.incompleto })
+    expect(inv.avisos.join(' ')).toMatch(/No se pudieron consultar los valores pendientes/)
+    expect(inv.hallazgos.some((h) => /sin valores pendientes/i.test(String(h.valor)))).toBe(false)
+  })
+  it('el servidor del negocio responde «clave incorrecta»: se dice tal cual, no se culpa al navegador', async () => {
+    const e = await consultarSri('PBA1234', async (url) => {
+      if (url.startsWith('https://servidor.prueba')) return new Response(JSON.stringify({ error: 'Clave de acceso incorrecta.' }), { status: 401 })
+      throw new TypeError('Failed to fetch')
+    }, 15000, 'https://servidor.prueba').catch((x) => x)
+    expect(e.message).toMatch(/no atendió la consulta: Clave de acceso incorrecta/)
+  })
 })
 
 describe('placa: motos, diagnóstico y resumen', () => {
