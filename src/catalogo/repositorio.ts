@@ -448,7 +448,8 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
           return new Promise<void>((fin) => { soltar = fin })
         })
       })
-      if (!tengo) { procesando = false; return }
+      // La otra página la está enviando: se vuelve a mirar en un momento (lo recién agregado no espera al reintento de 20 s)
+      if (!tengo) { procesando = false; window.setTimeout(() => void procesar(), 1500); return }
     }
     try {
       // Vehículos cuyo cambio el servidor no pudo atender en esta vuelta (error del servidor con ESE cambio): se reintentan

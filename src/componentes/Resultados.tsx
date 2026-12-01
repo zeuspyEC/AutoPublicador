@@ -1,3 +1,5 @@
+import { Check, TriangleAlert } from 'lucide-react'
+import { Ico } from './Ico'
 import { useState } from 'react'
 import { GRUPOS_TITULO, LIMITE_TITULO, textoVigente, type Variante } from '../dominio/plantillas'
 import { tieneNumeroLimpio } from '../dominio/telefono'
@@ -90,13 +92,13 @@ export function Resultados({ v, titulos, descripciones, seleccion, cambiar, guar
         <div className="descripcion">
           <textarea value={textoDe('d', d)} rows={18} aria-label={`Descripción ${d.nombre}`} onChange={(e) => retocar('d:' + d.id, e.target.value, d.texto)} />
           <span className="contador">{[...textoDe('d', d)].length} caracteres · {textoDe('d', d).split('\n').length} líneas</span>
-          {tieneNumeroLimpio(textoDe('d', d)) && <p className="aviso">⚠️ Hay un número escrito seguido: Facebook podría ocultarlo. Sepáralo con guiones o puntos.</p>}
+          {tieneNumeroLimpio(textoDe('d', d)) && <p className="aviso"><Ico i={TriangleAlert} /> Hay un número escrito seguido: Facebook podría ocultarlo. Sepáralo con guiones o puntos.</p>}
           <div className="fila">
             <Copiar texto={textoDe('d', d)} etiqueta="Copiar descripción" principal />
             <Copiar texto={completo} etiqueta="Copiar título + descripción" />
             <a className="boton secundario" href={`https://wa.me/?text=${encodeURIComponent(completo)}`} target="_blank" rel="noreferrer">Enviar por WhatsApp</a>
             <button type="button" className="boton secundario" disabled={guardada} onClick={alGuardar}>
-              {guardada ? '✓ En el historial (se actualiza sola)' : 'Guardar en el historial'}
+              {guardada ? <><Ico i={Check} /> En el historial (se actualiza sola)</> : 'Guardar en el historial'}
             </button>
             {seleccion.retoques['d:' + d.id] && <button type="button" className="enlace" onClick={() => retocar('d:' + d.id, '', '')}>Deshacer mis retoques</button>}
           </div>

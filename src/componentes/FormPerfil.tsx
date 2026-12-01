@@ -49,7 +49,7 @@ export function FormPerfil({ inicial, alGuardar, textoBoton, enVivo = false }: {
         <input value={p.horario} onChange={(e) => setP({ ...p, horario: e.target.value })} placeholder="Ej.: Todos los días de 08:30 a 17:30" />
         <small className="ayuda">Si lo dejas vacío, no se menciona en las publicaciones.</small>
       </label>
-      {enVivo ? <p className="ayuda">{nombreOk && telOk ? '✓ Se guarda solo y se aplica al instante en todas tus publicaciones.' : 'Corrige lo marcado para que se aplique.'}</p>
+      {enVivo ? <p className="ayuda">{nombreOk && telOk ? 'Se guarda solo y se aplica al instante en todas tus publicaciones' : 'Corrige lo marcado para que se aplique.'}</p>
         : <button className="boton principal grande" type="submit">{textoBoton}</button>}
     </form>
   )

@@ -1,6 +1,8 @@
 // Página «Catálogo para clientes»: placas con precio → datos oficiales → fotos → se eligen por precio, marca o año → PDF con
 // la marca del negocio (idéntico a la vista previa) o texto para WhatsApp. Todo pasa por el repositorio: en este teléfono o
 // en el servidor propio, siempre sincronizado en tiempo real (otras pestañas y otros teléfonos).
+import { Bell, Camera, CloudUpload, KeyRound, RotateCcw, Smartphone, Star, TrendingDown, TriangleAlert, X } from 'lucide-react'
+import { Ico, Punto } from '../componentes/Ico'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Copiar } from '../componentes/Copiar'
 import { almacen } from '../servicios/almacen'
@@ -178,7 +180,8 @@ function Conexion({ repo, conexion, cola, alCambiar, setAviso }: { repo: Reposit
   const [migrando, setMigrando] = useState('')
   const [informe, setInforme] = useState<InformeMigracion | null>(ultimoInforme)
   const locales = leerUnidadesLocales().length
-  const etiqueta = { local: '📱 Solo en este teléfono', conectado: '🟢 Servidor del negocio · tiempo real', conectando: '🟡 Conectando con el servidor del negocio…', 'sin-conexion': repo.tipo === 'servidor' ? '🔴 Sin conexión · trabajas con la copia de este teléfono' : '🔴 Sin conexión con el servidor del negocio · reintentando', 'clave-incorrecta': '🔑 La clave del negocio no es correcta' }[conexion]
+  const etiqueta = { local: 'Solo en este teléfono', conectado: 'Servidor del negocio · tiempo real', conectando: 'Conectando con el servidor del negocio…', 'sin-conexion': repo.tipo === 'servidor' ? 'Sin conexión · trabajas con la copia de este teléfono' : 'Sin conexión con el servidor del negocio · reintentando', 'clave-incorrecta': 'La clave del negocio no es correcta' }[conexion]
+  const punto = ({ local: 'neutro', conectado: 'ok', conectando: 'espera', 'sin-conexion': 'mal', 'clave-incorrecta': 'mal' } as const)[conexion]
 
   async function conectar() {
     setEstado({ probando: true })
@@ -200,9 +203,9 @@ function Conexion({ repo, conexion, cola, alCambiar, setAviso }: { repo: Reposit
   return (
     <details className="tarjeta conexion" open={!!estado.error || !actual || conexion === 'clave-incorrecta'}>
       <summary>
-        <span className={`estado-conexion ${conexion === 'sin-conexion' ? 'desconectado' : conexion}`} role="status">{etiqueta}</span>
+        <span className={`estado-conexion ${conexion === 'sin-conexion' ? 'desconectado' : conexion}`} role="status">{conexion === 'local' ? <Ico i={Smartphone} /> : conexion === 'clave-incorrecta' ? <Ico i={KeyRound} /> : <Punto estado={punto} />}{etiqueta}</span>
         <span className="ayuda">Catálogo compartido con tu equipo</span>
-        {cola.pendientes > 0 && <span className="por-subir" role="status">⏳ {cola.pendientes} {cola.pendientes === 1 ? 'cambio' : 'cambios'} por subir</span>}
+        {cola.pendientes > 0 && <span className="por-subir" role="status"><Ico i={CloudUpload} /> {cola.pendientes} {cola.pendientes === 1 ? 'cambio' : 'cambios'} por subir</span>}
       </summary>
       {repo.tipo === 'servidor' && conexion === 'sin-conexion' && (
         <p className="aviso">Sin señal con el servidor del negocio: ves la última copia guardada en este teléfono y puedes seguir trabajando. Lo que cambies queda guardado aquí (aunque cierres la app) y se envía solo al volver la conexión; tu equipo lo verá entonces.</p>
@@ -273,8 +276,8 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
 }) {
   const [texto, setTexto] = useState('')
   const [avance, setAvance] = useState<{ hechos: number; total: number } | null>(null)
-  const listaActual = useRef(lista)
-  listaActual.current = lista // la versión más reciente: los datos oficiales se suman sin pisar lo editado mientras tanto
+  const listaActual = useRef(lista) // la versión más reciente: los datos oficiales se suman sin pisar lo editado mientras tanto
+  useEffect(() => { listaActual.current = lista }, [lista])
   const { filas, malas } = leerLista(texto)
   const historial = useMemo(() => desdeHistorial(almacen.historial(), lista), [lista])
 
@@ -366,12 +369,12 @@ function Inventario({ total, todas, visibles, fotos, repo, porSubir, seleccion, 
       </div>
       {avisos.length > 0 && (
         <details className={`avisos-catalogo${nImportantes ? ' importante' : ''}`} open={nImportantes > 0}>
-          <summary>🔔 {nImportantes ? `${nImportantes} ${nImportantes === 1 ? 'vehículo' : 'vehículos'} con datos importantes por completar` : `${avisos.length} con detalles por completar`}</summary>
+          <summary><Ico i={Bell} /> {nImportantes ? `${nImportantes} ${nImportantes === 1 ? 'vehículo' : 'vehículos'} con datos importantes por completar` : `${avisos.length} con detalles por completar`}</summary>
           <Pendientes lista={avisos} titulo="Complétalos aquí mismo" textoAbrir={() => 'Abrir ficha'} abrir={(p) => irA(p.placa)}
             completar={(p, campo, valor) => {
               const u = todas.find((x) => x.placa === p.placa)
               const c = u && completarUnidad(u, campo, valor)
-              if (c) { cambiar(p.placa, c, true); setAviso(`✓ ${CAMPOS_PENDIENTE[campo].nombre} de ${p.nombre} guardado (también en AutoPublicador).`) }
+              if (c) { cambiar(p.placa, c, true); setAviso(`${CAMPOS_PENDIENTE[campo].nombre} de ${p.nombre} guardado (también en AutoPublicador)`) }
             }} />
         </details>
       )}
@@ -390,7 +393,7 @@ function Inventario({ total, todas, visibles, fotos, repo, porSubir, seleccion, 
         <label className="campo"><span>Año desde</span><input className="entrada" inputMode="numeric" value={filtro.anioDesde} onChange={(e) => f({ anioDesde: e.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="2000" /></label>
         <label className="campo"><span>Ordenar</span>
           <select className="entrada" value={orden} onChange={(e) => setOrden(e.target.value as Orden)}>
-            <option value="precio">Precio ↑</option><option value="precio-desc">Precio ↓</option>
+            <option value="precio">Precio: menor primero</option><option value="precio-desc">Precio: mayor primero</option>
             <option value="anio">Más nuevo</option><option value="marca">Marca A–Z</option>
           </select>
         </label>
@@ -435,16 +438,16 @@ function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbri
       <div className="item-fila">
         <input type="checkbox" checked={elegido} disabled={u.estado === 'vendido'} onChange={(e) => alElegir(e.target.checked)} aria-label={`Incluir ${u.placa} en el catálogo`} />
         <button type="button" className="item-resumen" onClick={alAbrir} aria-expanded={abierta}>
-          <span className={`item-miniatura${fotos[0] ? '' : ' vacia'}`}>{fotos[0] ? <img src={fotos[0].url} crossOrigin="anonymous" alt="" loading="lazy" /> : '📷'}</span>
+          <span className={`item-miniatura${fotos[0] ? '' : ' vacia'}`}>{fotos[0] ? <img src={fotos[0].url} crossOrigin="anonymous" alt="" loading="lazy" /> : <Ico i={Camera} />}</span>
           <span className="item-texto">
             <span className="item-nombre">{u.consulta || u.manual?.marca || u.manual?.modelo ? nombreCorto(u) : u.error ? 'No se pudo consultar' : 'Consultando…'}</span>
             <span className="item-etiquetas">
               <span className="chapa">{u.placa}</span>
               {c.consultado && <span className={`item-deuda${c.pendientes > 0 ? ' con' : ''}`}>{c.pendientes > 0 ? `${u.deudas === 'incluidas' ? 'Incluye' : '+'} ${dinero(c.pendientes)}` : 'Sin deudas'}</span>}
-              {fotos.length > 0 && <span className="item-chip">{fotos.length} 📷</span>}
-              {porSubir && <span className="item-por-subir" title="Cambios guardados en este teléfono que aún no llegan al servidor">⏳ Por subir</span>}
+              {fotos.length > 0 && <span className="item-chip">{fotos.length} {fotos.length === 1 ? 'foto' : 'fotos'}</span>}
+              {porSubir && <span className="item-por-subir" title="Cambios guardados en este teléfono que aún no llegan al servidor"><Ico i={CloudUpload} /> Por subir</span>}
               {u.estado !== 'disponible' && <span className={`item-estado ${u.estado}`}>{u.estado === 'vendido' ? 'Vendido' : 'Reservado'}</span>}
-              {alertas.length > 0 && <span className="item-alerta" title={alertas.join('\n')}>⚠ {alertas.length}</span>}
+              {alertas.length > 0 && <span className="item-alerta" title={alertas.join('\n')}><Ico i={TriangleAlert} /> {alertas.length}</span>}
               {(u.consulta || u.error) && faltan.length > 0 && <span className="item-falta" title={`Falta: ${faltan.join(', ')}`}>Faltan {faltan.length} {faltan.length === 1 ? 'dato' : 'datos'}</span>}
             </span>
           </span>
@@ -521,7 +524,7 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
           </select>
         </label>
       </div>
-      {(u.precioAnterior ?? 0) > u.precio && <p className="aviso ok">🔻 Bajó de precio: antes {precio(u.precioAnterior!)}, ahora {precio(u.precio)}. Sale así en el PDF, en WhatsApp y en las publicaciones de esta placa.</p>}
+      {(u.precioAnterior ?? 0) > u.precio && <p className="aviso ok"><Ico i={TrendingDown} /> Bajó de precio: antes {precio(u.precioAnterior!)}, ahora {precio(u.precio)}. Sale así en el PDF, en WhatsApp y en las publicaciones de esta placa.</p>}
       <fieldset className="campo ficha-unidad">
         <legend>Ficha técnica: revisa, completa o corrige</legend>
         <div className="campos-unidad">
@@ -533,7 +536,7 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
               <label key={x.campo} className={`campo${!valor ? ' faltante' : ''}`}>
                 <span>
                   {x.nombre} {corregido ? <em className="origen manual">tuyo</em> : oficiales[x.campo] ? <em className="origen sri">oficial</em> : <em className="origen falta">falta</em>}
-                  {tocado && oficiales[x.campo] && <button type="button" className="enlace restaurar" onClick={(e) => { e.preventDefault(); corregir(x.campo, null) }}>↺ oficial</button>}
+                  {tocado && oficiales[x.campo] && <button type="button" className="enlace restaurar" onClick={(e) => { e.preventDefault(); corregir(x.campo, null) }}><Ico i={RotateCcw} /> Oficial</button>}
                 </span>
                 {/* Se ve el dato que ya hay (oficial o tuyo) y se corrige ahí mismo */}
                 <input className="entrada" value={tocado ? u.manual![x.campo] ?? '' : oficiales[x.campo]} inputMode={x.numerico ? 'numeric' : undefined} aria-label={`Corregir ${x.nombre.toLowerCase()}`}
@@ -544,7 +547,7 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
             )
           })}
         </div>
-        <p className="ayuda">Cada cambio se guarda al instante y llega a AutoPublicador y a las publicaciones de esta placa. «↺ oficial» vuelve al dato de las fuentes.</p>
+        <p className="ayuda">Cada cambio se guarda al instante y llega a AutoPublicador y a las publicaciones de esta placa. «Oficial» vuelve al dato de las fuentes.</p>
       </fieldset>
       <fieldset className="campo opciones-unidad">
         <legend>Valores pendientes en el SRI</legend>
@@ -602,13 +605,13 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
           {fotos.map((f, i) => (
             <li key={f.id} className={i === 0 ? 'principal' : ''}>
               <img src={f.url} crossOrigin="anonymous" alt={`Foto ${i + 1}`} loading="lazy" />
-              {i === 0 && <span className="marca-principal">★ Principal</span>}
+              {i === 0 && <span className="marca-principal"><Ico i={Star} /> Principal</span>}
               {(f.estado === 'pendiente' || f.estado === 'subiendo') && <span className={`estado-foto ${f.estado}`}>{f.estado === 'subiendo' ? 'Subiendo…' : 'Por subir'}</span>}
               <div className="acciones-foto">
-                {i > 0 && <button type="button" onClick={() => void mover(i, 0)} title="Hacer principal" aria-label="Hacer principal">★</button>}
+                {i > 0 && <button type="button" onClick={() => void mover(i, 0)} title="Hacer principal" aria-label="Hacer principal"><Ico i={Star} /></button>}
                 {i > 0 && <button type="button" onClick={() => void mover(i, i - 1)} title="Antes" aria-label="Mover antes">←</button>}
                 {i < fotos.length - 1 && <button type="button" onClick={() => void mover(i, i + 1)} title="Después" aria-label="Mover después">→</button>}
-                <button type="button" onClick={async () => { try { alFotos(await repo.borrarFoto(placa, f.id)) } catch (e) { setAviso((e as Error).message) } }} title="Quitar" aria-label="Quitar foto">✕</button>
+                <button type="button" onClick={async () => { try { alFotos(await repo.borrarFoto(placa, f.id)) } catch (e) { setAviso((e as Error).message) } }} title="Quitar" aria-label="Quitar foto"><Ico i={X} /></button>
               </div>
             </li>
           ))}
@@ -776,9 +779,10 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
     setResultado('')
     try {
       const nombre = `Catalogo ${contacto.negocio} ${new Date().toISOString().slice(0, 10)}.pdf`.replace(/\s+/g, '-')
-      const blob = await generarPdf(hojas, `Catálogo · ${contacto.negocio}`, (h, t) => setTrabajando(h < t ? `Preparando hoja ${h + 1} de ${t}…` : 'Guardando…'))
+      const { pdf: blob, sinCargar } = await generarPdf(hojas, `Catálogo · ${contacto.negocio}`, (h, t) => setTrabajando(h < t ? `Preparando hoja ${h + 1} de ${t}…` : 'Guardando…'))
       const r = await entregarPdf(blob, nombre, compartir)
-      setResultado({ app: 'PDF listo: elige con qué aplicación enviarlo.', compartido: 'PDF compartido.', descargado: `PDF descargado (${(blob.size / 1048576).toFixed(1)} MB).`, cancelado: '' }[r])
+      const fotos = sinCargar ? ` Ojo: ${sinCargar} ${sinCargar === 1 ? 'foto no cargó y salió' : 'fotos no cargaron y salieron'} como recuadro gris (¿sin señal o el servidor reiniciándose?): vuelve a generarlo en un momento.` : ''
+      setResultado(({ app: 'PDF listo: elige con qué aplicación enviarlo.', compartido: 'PDF compartido.', descargado: `PDF descargado (${(blob.size / 1048576).toFixed(1)} MB).`, cancelado: '' }[r] + fotos).trim())
     } catch (e) {
       setResultado(`No se pudo crear el PDF: ${(e as Error).message}`)
     } finally { setTrabajando('') }

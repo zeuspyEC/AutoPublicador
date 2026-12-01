@@ -48,7 +48,7 @@ const { abrirApp, navegador, clic, medirContraste, SALIDA } = require('./comun.c
 
     // respuestas propias (Ajustes) → Respuestas
     await ir('Ajustes')
-    await clic(p, 'button', '➕ Nueva respuesta'); await espera(200)
+    await clic(p, 'button', 'Nueva respuesta'); await espera(200)
     await p.type('.respuesta-propia input', 'Mi saludo'); await p.type('.respuesta-propia textarea', 'Hola, el ')
     await clic(p, '.campos-respuesta .chip', '{vehiculo}'); await p.focus('.respuesta-propia textarea'); await p.keyboard.press('End'); await p.keyboard.type(' sigue en ')
     await clic(p, '.campos-respuesta .chip', '{precio}'); await espera(200)
@@ -58,7 +58,7 @@ const { abrirApp, navegador, clic, medirContraste, SALIDA } = require('./comun.c
 
     // ---------- cada tema, cada pantalla ----------
     for (const tema of ['Claro', 'Oscuro']) {
-      await ir('Ajustes'); await clic(p, '.segmentado label', tema === 'Claro' ? '☀️' : '🌙'); await espera(300)
+      await ir('Ajustes'); await clic(p, '.segmentado label', tema); await espera(300)
       exigir(await p.evaluate(() => document.documentElement.dataset.tema) === tema.toLowerCase(), `tema ${tema} aplicado al instante`)
       const color = await p.$eval('meta[name="theme-color"]', (m) => m.content)
       exigir(color === '#0c1a57', `barra del navegador con el marino de la cabecera en tema ${tema.toLowerCase()} (${color})`)
@@ -73,7 +73,7 @@ const { abrirApp, navegador, clic, medirContraste, SALIDA } = require('./comun.c
     exigir(await p.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(6, 11, 36)', 'fondo oscuro aunque el teléfono esté en claro')
     exigir(await p.evaluate(() => [...document.querySelectorAll('nav button')].find((x) => x.classList.contains('activa')).textContent) === 'Respuestas', 'se recuerda la última pestaña abierta')
     // automático sigue al teléfono
-    await ir('Ajustes'); await clic(p, '.segmentado label', '📱'); await espera(200)
+    await ir('Ajustes'); await clic(p, '.segmentado label', 'Automático'); await espera(200)
     await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]); await espera(300)
     exigir(await p.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(6, 11, 36)' && await p.$eval('meta[name="theme-color"]', (m) => m.content) === '#0c1a57', '«Automático» sigue al teléfono en oscuro')
     await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]); await espera(300)
@@ -113,7 +113,7 @@ const { abrirApp, navegador, clic, medirContraste, SALIDA } = require('./comun.c
     // ---------- copia de seguridad ----------
     await ir('Ajustes')
     await p.evaluate(() => { window.__c = ''; navigator.clipboard.writeText = async (t) => { window.__c = t } })
-    await clic(p, 'button', '📋 Copiar respaldo'); await espera(200)
+    await clic(p, 'button', 'Copiar respaldo'); await espera(200)
     const respaldo = await p.evaluate(() => window.__c)
     const r = JSON.parse(respaldo)
     exigir(r.app === 'AutoPublicador' && r.historial.length === antes && r.ajustes.claveGemini === '', 'el respaldo lleva todo menos la clave de Google')

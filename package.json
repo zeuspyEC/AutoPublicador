@@ -1,7 +1,7 @@
 {
   "name": "autopublicador",
   "private": true,
-  "version": "0.22.0",
+  "version": "0.23.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -19,6 +19,7 @@
     "@fontsource/barlow-condensed": "^5.3.0",
     "html-to-image": "^1.11.13",
     "jspdf": "^4.2.1",
+    "lucide-react": "1.66.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

@@ -18,13 +18,13 @@ export function InformeMigracionVista({ informe: i }: { informe: InformeMigracio
   const v = i.vehiculos, f = i.fotos
   return (
     <div className="informe-migracion" role="status">
-      <p><strong>{!i.terminado ? '⏸ Paso incompleto (puedes repetirlo: no duplica nada)' : i.errores.length || f.fallidas ? `⚠ Paso terminado con ${i.errores.length + f.fallidas} problema(s): revísalos abajo y repítelo (no duplica nada)` : '✔ Paso terminado sin problemas'}</strong> · {new Date(i.fecha).toLocaleString('es-EC')}</p>
+      <p><strong>{!i.terminado ? 'Paso incompleto (puedes repetirlo: no duplica nada)' : i.errores.length || f.fallidas ? `Paso terminado con ${i.errores.length + f.fallidas} problema(s): revísalos abajo y repítelo (no duplica nada)` : 'Paso terminado sin problemas'}</strong> · {new Date(i.fecha).toLocaleString('es-EC')}</p>
       <ul>
         <li>Vehículos en este teléfono: <strong>{v.detectados}</strong> · nuevos en el servidor: <strong>{v.nuevos.length}</strong> · ya estaban: <strong>{v.yaEstaban.length}</strong></li>
         {v.completados.length > 0 && <li>Datos completados: {v.completados.map((c) => `${c.placa} (${c.campos.join(', ')})`).join(' · ')}</li>}
         <li>Fotos en este teléfono: <strong>{f.detectadas}</strong> · subidas: <strong>{f.subidas}</strong> (verificadas: {f.verificadas}) · ya estaban: <strong>{f.yaEstaban}</strong> · casi iguales a una del servidor (no se subieron, siguen aquí): <strong>{f.parecidas}</strong>{f.fallidas ? <> · <span className="error-texto">fallidas: {f.fallidas}</span></> : null}</li>
         {(v.quitados?.length ?? 0) > 0 && <li>Se quitaron en el servidor y no se volvieron a subir (están en «Quitados»): {v.quitados!.join(' · ')}</li>}
-        {v.revisar.length > 0 && <li>⚠ Para revisar (placa escrita de otra forma): {v.revisar.map((r) => `${r.placa} ≈ ${r.parecidaA}`).join(' · ')}</li>}
+        {v.revisar.length > 0 && <li>Para revisar (placa escrita de otra forma): {v.revisar.map((r) => `${r.placa} ≈ ${r.parecidaA}`).join(' · ')}</li>}
         {v.conflictos.length > 0 && (
           <li>Datos distintos (se conservó el del servidor): {v.conflictos.map((c) => `${c.placa} ${c.campo}: servidor «${String(c.servidor)}», este teléfono «${String(c.recibido)}»`).join(' · ')}</li>
         )}
@@ -65,12 +65,12 @@ export function RevisionCatalogo({ c, alCambiar }: { c: ConfigServidor; alCambia
       const inf = await pedir<{ fotosMovidas: number; fotosRepetidas: number; completados: string[] }>('/catalogo/unir', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ de, a, confirmado: true }) })
       alCambiar(); await revisar(false)
-      setAviso(`✔ ${de} unido en ${a}: ${inf.fotosMovidas} fotos pasadas, ${inf.fotosRepetidas} idénticas no duplicadas${inf.completados.length ? `, datos completados: ${inf.completados.join(', ')}` : ''}.`)
+      setAviso(`${de} unido en ${a}: ${inf.fotosMovidas} fotos pasadas, ${inf.fotosRepetidas} idénticas no duplicadas${inf.completados.length ? `, datos completados: ${inf.completados.join(', ')}` : ''}.`)
     } catch (e) { setAviso(`No se pudo unir: ${(e as Error).message}`) }
   }
   async function quitar(f: FotoServidor) {
     if (!confirm(`¿Quitar esta foto de ${f.placa}? Es casi igual a otra que se queda.`)) return
-    try { await pedir(`/fotos/${f.placa}/${f.id}`, { method: 'DELETE' }); alCambiar(); await revisar(false); setAviso(`✔ Foto quitada de ${f.placa}.`) } catch (e) { setAviso(`No se pudo quitar: ${(e as Error).message}`) }
+    try { await pedir(`/fotos/${f.placa}/${f.id}`, { method: 'DELETE' }); alCambiar(); await revisar(false); setAviso(`Foto quitada de ${f.placa}`) } catch (e) { setAviso(`No se pudo quitar: ${(e as Error).message}`) }
   }
   const limpio = rev && !rev.duplicados.length && !rev.fotosParecidas.length && !rev.archivosFaltantes.length && !rev.fotosSinVehiculo.length
   return (
@@ -82,10 +82,10 @@ export function RevisionCatalogo({ c, alCambiar }: { c: ConfigServidor; alCambia
       {rev && (
         <div className="resultado-revision">
           <p className="ayuda">{rev.unidades} vehículos · {rev.fotos} fotos en el servidor.</p>
-          {limpio && <p className="aviso ok">✔ Sin duplicados ni fotos repetidas.</p>}
+          {limpio && <p className="aviso ok">Sin duplicados ni fotos repetidas</p>}
           {rev.duplicados.map((d) => (
             <div key={d.placas.join()} className="duplicado">
-              <p><strong>Posible duplicado:</strong> {d.detalle.map((x) => `${x.placa} (${x.vehiculo}, ${x.fotos} fotos, $${x.precio})`).join(' y ')}{d.mismoVehiculo ? ' — los datos oficiales coinciden.' : ' — ⚠ los datos oficiales NO coinciden: revisa antes de unir.'}</p>
+              <p><strong>Posible duplicado:</strong> {d.detalle.map((x) => `${x.placa} (${x.vehiculo}, ${x.fotos} fotos, $${x.precio})`).join(' y ')}{d.mismoVehiculo ? ' — los datos oficiales coinciden.' : ' — los datos oficiales NO coinciden: revisa antes de unir.'}</p>
               <label className="campo">
                 <span>Se queda</span>
                 <select value={elegida(d)} onChange={(e) => setQueda((q) => ({ ...q, [d.placas.join()]: e.target.value }))}>

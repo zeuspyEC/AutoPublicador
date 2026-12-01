@@ -47,7 +47,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
     const abrir = (p, placa) => p.evaluate((pl) => [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes(pl)).click(), placa)
     const escribir = async (p, etiqueta, valor) => {
       const el = await p.evaluateHandle((e) => [...document.querySelectorAll('.item-inventario.abierta label.campo')].find((l) => l.querySelector('span')?.textContent === e)?.querySelector('input'), etiqueta)
-      await el.click({ clickCount: 3 }); await el.type(valor)
+      await el.click(); await el.evaluate((e) => e.select()); await el.type(valor) // reemplaza todo lo que había (sin depender del triple clic)
       await esperar(900) // se guarda solo tras una pausa al escribir
     }
     const textoItem = (p, placa) => p.evaluate((pl) => [...document.querySelectorAll('.item-inventario')].find((x) => x.textContent.includes(pl))?.textContent ?? '', placa)

@@ -1,3 +1,5 @@
+import { Check, ClipboardPaste, TriangleAlert } from 'lucide-react'
+import { Ico } from './Ico'
 import { useState } from 'react'
 import type { Hallazgo, Investigacion } from '../servicios/investigador'
 import { SRI_PAGINA, urlBaseSri } from '../servicios/placa'
@@ -28,13 +30,13 @@ function yaAplicado(v: Vehiculo, h: Hallazgo, opcion: string): boolean {
 function Lista({ titulo, est, v, aplicar }: { titulo: string; est: EstadoInvestigacion; v: Vehiculo; aplicar: Props['aplicar'] }) {
   if (est.estado === 'inactivo') return null
   if (est.estado === 'buscando') return <p className="cargando">Consultando {titulo}…</p>
-  if (est.estado === 'error') return <p className="aviso error">⚠️ {titulo}: {est.error}</p>
+  if (est.estado === 'error') return <p className="aviso error"><Ico i={TriangleAlert} /> {titulo}: {est.error}</p>
   const r = est.resultado!
   return (
     <section className="fuente-bloque">
       <h4>{titulo}</h4>
       {r.resumen && <p className="resumen">{r.resumen}</p>}
-      {r.avisos.map((a) => <p key={a} className="aviso">⚠️ {a}</p>)}
+      {r.avisos.map((a) => <p key={a} className="aviso"><Ico i={TriangleAlert} /> {a}</p>)}
       {r.hallazgos.length === 0 && r.avisos.length === 0 && <p className="ayuda">No se encontraron datos adicionales.</p>}
       <ul className="hallazgos">
         {r.hallazgos.map((h, i) => (
@@ -46,7 +48,7 @@ function Lista({ titulo, est, v, aplicar }: { titulo: string; est: EstadoInvesti
                   const hecho = yaAplicado(v, h, o)
                   return (
                     <button key={o} type="button" className={`chip ${hecho ? 'activo' : ''}`} disabled={hecho} onClick={() => aplicar(h, o)}>
-                      {hecho ? '✓ ' : 'Usar: '}{h.campo === 'motor' ? `${o} L` : o}
+                      {hecho ? <><Ico i={Check} /> </> : 'Usar: '}{h.campo === 'motor' ? `${o} L` : o}
                     </button>
                   )
                 })}
@@ -81,7 +83,7 @@ function PegarSri({ placa, pegar }: { placa: string; pegar: Props['pegarSri'] })
             setTexto(t)
             setFallo(!pegar(t))
           } catch { setFallo(true) }
-        }}>📋 Pegar del portapapeles</button>
+        }}><Ico i={ClipboardPaste} /> Pegar del portapapeles</button>
         <button type="button" className="boton secundario" disabled={!texto.trim()} onClick={() => setFallo(!pegar(texto))}>Usar lo escrito</button>
       </div>
       {fallo && <p className="aviso">No se reconocieron datos del SRI en lo pegado. Copia la información del vehículo (marca, modelo, año…).</p>}

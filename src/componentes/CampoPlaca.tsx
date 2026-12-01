@@ -54,7 +54,7 @@ export function CampoPlaca({ placa, valida, conocidas, cambiar, elegir }: Props)
             onFocus={() => setAbierta(true)} onBlur={() => { setAbierta(false); setActiva(-1) }} onKeyDown={tecla} />
         </div>
         {exacta && (
-          <span className="placa-conocida">{exacta.vehiculo ? <>🚗 <strong>{exacta.vehiculo}</strong></> : 'Sin datos: esta placa no tuvo respuesta'}</span>
+          <span className="placa-conocida">{exacta.vehiculo ? <strong>{exacta.vehiculo}</strong> : 'Sin datos: esta placa no tuvo respuesta'}</span>
         )}
       </div>
       {visible && (

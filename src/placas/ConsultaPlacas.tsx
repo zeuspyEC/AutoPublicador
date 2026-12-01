@@ -1,3 +1,5 @@
+import { Check, CircleCheck, CircleX, Cloud, Moon, Sun, SunMoon, TriangleAlert, X, type LucideIcon } from 'lucide-react'
+import { Ico, Punto } from '../componentes/Ico'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Copiar } from '../componentes/Copiar'
 import { copiar } from '../servicios/almacen'
@@ -19,10 +21,10 @@ type EstadoAmt = 'cargando' | 'listo' | 'sin-respuesta'
 const CLAVE_RECIENTES = 'ap.placas.recientes'
 const CLAVE_TEMA = 'ap.placas.tema'
 type Tema = 'sistema' | 'claro' | 'oscuro'
-const TEMAS: Record<Tema, { icono: string; nombre: string; siguiente: Tema }> = {
-  sistema: { icono: '🌗', nombre: 'Automático', siguiente: 'claro' },
-  claro: { icono: '☀️', nombre: 'Claro', siguiente: 'oscuro' },
-  oscuro: { icono: '🌙', nombre: 'Oscuro', siguiente: 'sistema' },
+const TEMAS: Record<Tema, { icono: LucideIcon; nombre: string; siguiente: Tema }> = {
+  sistema: { icono: SunMoon, nombre: 'Automático', siguiente: 'claro' },
+  claro: { icono: Sun, nombre: 'Claro', siguiente: 'oscuro' },
+  oscuro: { icono: Moon, nombre: 'Oscuro', siguiente: 'sistema' },
 }
 
 const leer = <T,>(clave: string, defecto: T): T => { try { return (JSON.parse(localStorage.getItem(clave) ?? 'null') as T) ?? defecto } catch { return defecto } }
@@ -122,7 +124,7 @@ export function ConsultaPlacas() {
           <p className="ayuda">Datos oficiales del vehículo en Ecuador: SRI, ATM y AMT, verificados entre sí.</p>
         </div>
         <button type="button" className="boton secundario tema" onClick={() => setTema(TEMAS[tema].siguiente)} aria-label={`Tema: ${TEMAS[tema].nombre}. Cambiar`} title={`Tema: ${TEMAS[tema].nombre}`}>
-          {TEMAS[tema].icono} <span>{TEMAS[tema].nombre}</span>
+          <Ico i={TEMAS[tema].icono} /> <span>{TEMAS[tema].nombre}</span>
         </button>
       </header>
 
@@ -147,7 +149,7 @@ export function ConsultaPlacas() {
         {guardado && (
           <p className={`estado-guardado ${guardado}`} role="status">
             {guardado === 'guardando' && 'Guardando en el historial…'}
-            {guardado === 'guardada' && <>✓ Guardada en «Placas consultadas» · <a href="../">abrir AutoPublicador → Historial</a></>}
+            {guardado === 'guardada' && <><Ico i={Check} /> Guardada en «Placas consultadas» · <a href="../">abrir AutoPublicador → Historial</a></>}
             {guardado === 'fallo' && 'No se pudo guardar en el historial (la consulta sí se hizo). Vuelve a consultarla para intentarlo otra vez.'}
           </p>
         )}
@@ -222,11 +224,11 @@ function Resultado({ datos, estadoAmt, actualizar }: { datos: RespuestaConsulta;
           <div>
             <h2 id="t-resumen">{nombre || 'Sin datos del vehículo'}</h2>
             <p className="consultado">Consultado el {new Date(datos.consultado).toLocaleString('es-EC', { dateStyle: 'long', timeStyle: 'short' })}</p>
-            <p className="consultado">{usaServidorPropio() ? '🟢 Con el servidor del negocio (Ecuador): incluye la AMT de Quito' : '☁️ Con el servicio en la nube (sin la AMT de Quito)'}</p>
+            <p className="consultado">{usaServidorPropio() ? <><Punto estado="ok" />Con el servidor del negocio (Ecuador): incluye la AMT de Quito</> : <><Ico i={Cloud} /> Con el servicio en la nube (sin la AMT de Quito)</>}</p>
           </div>
         </div>
         <div className={`sello nivel-${nivel}`} role="status">
-          <strong>{nivel === 'verificada' ? '✔' : nivel === 'no-encontrada' ? '✖' : '⚠'} {sello.titulo}</strong>
+          <strong><Ico i={nivel === 'verificada' ? CircleCheck : nivel === 'no-encontrada' ? CircleX : TriangleAlert} /> {sello.titulo}</strong>
           <span>{sello.texto}</span>
           {estadoAmt === 'cargando' && <span className="ayuda-sello"><span className="girando chico" aria-hidden="true" /> Consultando también la AMT de Quito…</span>}
         </div>
@@ -242,7 +244,7 @@ function Resultado({ datos, estadoAmt, actualizar }: { datos: RespuestaConsulta;
 
       {avisos.length > 0 && (
         <section className="tarjeta avisos-placa" aria-labelledby="t-avisos">
-          <h2 id="t-avisos">⚠️ Para tener en cuenta</h2>
+          <h2 id="t-avisos"><Ico i={TriangleAlert} /> Para tener en cuenta</h2>
           <ul>{avisos.map((a) => <li key={a}>{a}</li>)}</ul>
         </section>
       )}
@@ -255,7 +257,7 @@ function Resultado({ datos, estadoAmt, actualizar }: { datos: RespuestaConsulta;
               <li key={c.dato}>
                 <div className="verificacion-cabecera">
                   <strong>{c.dato}</strong>
-                  <span className={`etiqueta-estado ${c.estado}`}>{{ coincide: '✔ Coincide', difiere: '⚠ Difiere', 'una-fuente': 'Una sola fuente' }[c.estado]}</span>
+                  <span className={`etiqueta-estado ${c.estado}`}>{{ coincide: <><Ico i={Check} /> Coincide</>, difiere: <><Ico i={TriangleAlert} /> Difiere</>, 'una-fuente': 'Una sola fuente' }[c.estado]}</span>
                 </div>
                 <dl>{(Object.entries(c.valores) as [Fuente, string][]).map(([f, v]) => <div key={f}><dt>{NOMBRE_FUENTE[f]}</dt><dd>{v}</dd></div>)}</dl>
               </li>
@@ -290,8 +292,8 @@ function Kilometraje({ amt }: { amt?: AmtConsulta }) {
         <div><span>Lecturas</span><strong>{k.lecturas.length}</strong></div>
       </div>
       {k.retrocesos.length > 0 ? (
-        <p className="alerta-km" role="alert">⚠️ El odómetro retrocedió {k.retrocesos.length === 1 ? 'una vez' : `${k.retrocesos.length} veces`}: {k.retrocesos.map((x) => `${km(x.antes.km)} (${fecha(x.antes.fecha)}) → ${km(x.despues.km)} (${fecha(x.despues.fecha)})`).join('; ')}. Puede ser un cambio de tablero o una adulteración: pide la explicación y revisa el vehículo.</p>
-      ) : k.lecturas.length > 1 && <p className="estado-ok">✔ El kilometraje siempre aumentó entre revisiones.</p>}
+        <p className="alerta-km" role="alert"><Ico i={TriangleAlert} /> El odómetro retrocedió {k.retrocesos.length === 1 ? 'una vez' : `${k.retrocesos.length} veces`}: {k.retrocesos.map((x) => `${km(x.antes.km)} (${fecha(x.antes.fecha)}) → ${km(x.despues.km)} (${fecha(x.despues.fecha)})`).join('; ')}. Puede ser un cambio de tablero o una adulteración: pide la explicación y revisa el vehículo.</p>
+      ) : k.lecturas.length > 1 && <p className="estado-ok"><Ico i={Check} /> El kilometraje siempre aumentó entre revisiones</p>}
       <div className="tabla-scroll">
         <table className="tabla">
           <thead><tr><th scope="col">Fecha</th><th scope="col" className="num">Kilometraje</th><th scope="col" className="num" title="Kilómetros recorridos desde la lectura anterior">Recorrido</th></tr></thead>
@@ -394,7 +396,7 @@ function RevisionesAmt({ amt, estado }: { amt?: AmtConsulta; estado: EstadoAmt }
 }
 
 function Fuente({ ok, error, nombre }: { ok: boolean; error?: string; nombre: string }) {
-  return <span className={`fuente-estado ${ok ? 'ok' : 'falla'}`}>{ok ? `✔ ${nombre}` : `✖ ${nombre}: ${error ?? 'sin datos'}`}</span>
+  return <span className={`fuente-estado ${ok ? 'ok' : 'falla'}`}>{ok ? <><Ico i={Check} /> {nombre}</> : <><Ico i={X} /> {nombre}: {error ?? 'sin datos'}</>}</span>
 }
 
 function FichaSri({ sri, cilindraje }: { sri: SriConsulta; cilindraje?: { etiqueta: string; valor: string } }) {
@@ -410,7 +412,7 @@ function FichaSri({ sri, cilindraje }: { sri: SriConsulta; cilindraje?: { etique
     ['Cantón de matrícula', titulo(b.descripcionCanton)], ['Placa registrada', sri.registrada], ['Código CAMV / CPN', b.numeroCamvCpn],
     ['Último año de matrícula pagado', b.ultimoAnioPagado], ['Última matrícula', fecha(b.fechaUltimaMatricula)], ['Matrícula vigente hasta', fecha(b.fechaCaducidadMatricula)],
     ['Fecha de compra / registro', fecha(b.fechaCompraRegistro)], ['Última revisión registrada', fecha(b.fechaRevision)],
-    ['Exonerado', b.estadoExoneracion ? (si(b.estadoExoneracion) ? 'Sí' : 'No') : ''], ['Prohibido de enajenar', b.prohibidoEnajenar ? (si(b.prohibidoEnajenar) ? 'Sí ⚠️' : 'No') : ''],
+    ['Exonerado', b.estadoExoneracion ? (si(b.estadoExoneracion) ? 'Sí' : 'No') : ''], ['Prohibido de enajenar', b.prohibidoEnajenar ? (si(b.prohibidoEnajenar) ? 'Sí (revisar antes de comprar)' : 'No') : ''],
     ['Vehículo eléctrico', si(b.verMensajeElectricos) ? 'Sí' : ''], ['Impuesto ambiental en cuotas', si(b.aplicaCuota) ? 'Sí' : ''],
     ['Motivo', b.mensajeMotivoAuto], ['Observación del SRI', b.observacion],
   ]
@@ -433,7 +435,7 @@ function Valores({ sri }: { sri: SriConsulta }) {
     <section className="tarjeta" aria-labelledby="t-valores">
       <h2 id="t-valores">Valores pendientes · SRI</h2>
       {deudasSinConfirmar(sri) ? <p className="aviso">No se pudieron consultar los valores pendientes en el SRI (falló esa parte). Vuelve a consultar en unos minutos.</p>
-        : v.total === 0 ? <p className="estado-ok">✔ Sin valores pendientes en el SRI.</p> : (
+        : v.total === 0 ? <p className="estado-ok"><Ico i={Check} /> Sin valores pendientes en el SRI</p> : (
         <>
           <div className="cifras">
             <div><span>Total pendiente</span><strong>{dinero(v.total)}</strong></div>

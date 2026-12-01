@@ -88,7 +88,7 @@ async function cargarEstado() {
       cifra('Vigilante', s.vigilante ? 'Activo' : 'Detenido', s.vigilante ? 'estado-ok' : 'estado-mal'),
       cifra('Versión', `servidor ${salud.version || '—'} · app ${(s.version || '—').split(' ').pop()}`),
       cifra('Conectados a la app', salud.conectados ?? '—'),
-      cifra('Fuentes', salud.fuentes ? Object.entries(salud.fuentes).map(([k, v]) => `${k.toUpperCase()} ${v.ok ? '✓' : '✗'}`).join(' · ') || 'sin consultas' : '—'),
+      cifra('Fuentes', salud.fuentes ? Object.entries(salud.fuentes).map(([k, v]) => `${k.toUpperCase()} ${v.ok ? 'bien' : 'falla'}`).join(' · ') || 'sin consultas' : '—'),
       cifra('En el Wi-Fi', e.red.wifi || '—'),
       cifra('Acceso https de la app', e.red.publico || 'cerrado'),
       cifra('Último respaldo', e.respaldos.ultimo ? `${hora(e.respaldos.ultimo.fecha)} (${e.respaldos.cantidad})` : 'ninguno'),
@@ -138,7 +138,7 @@ async function vigilarTarea(id) {
   while (tareaVigilada === id) {
     try {
       const t = await api(`/api/tareas/${id}`)
-      $('tarea-titulo').textContent = `${t.titulo} — ${t.estado === 'en curso' ? 'en curso…' : t.estado === 'ok' ? '✔ terminada' : '✖ con errores'}`
+      $('tarea-titulo').textContent = `${t.titulo} — ${t.estado === 'en curso' ? 'en curso…' : t.estado === 'ok' ? 'terminada' : 'con errores'}`
       $('tarea-salida').textContent = t.salida.join('\n')
       $('tarea-salida').scrollTop = 1e9
       if (t.estado !== 'en curso') { cargarTareas(); cargarAuditoria(); cargarEstado().catch(() => {}); cargarRespaldos(); cargarPuntos().catch(() => {}); break }
@@ -243,7 +243,7 @@ async function cargarPuntos() {
     cifra('Fotos originales', `${m.fotosOriginales?.cantidad ?? 0} · ${bytes(m.fotosOriginales?.bytes ?? 0)}`),
     cifra('Crecimiento', m.crecimientoDiario == null ? '—' : `${bytes(m.crecimientoDiario)} por día`),
     cifra('Se liberaría', m.vencidos ? `${bytes(m.liberable)} (${m.vencidos} vencidos)` : 'nada vencido'),
-    cifra('Último ensayo', !e ? 'aún no hay' : `${e.ok ? '✔ correcto' : '✖ con problemas'} · ${hora(e.fecha)}`))
+    cifra('Último ensayo', !e ? 'aún no hay' : `${e.ok ? 'correcto' : 'con problemas'} · ${hora(e.fecha)}`))
   vaciar($('puntos'), puntos.length ? tabla(['Punto', 'Motivo', 'Vehículos', 'Fotos', 'Tamaño', 'Nuevo', ''], puntos.map((p) => [hora(p.fecha), motivoLegible(p.motivo),
     p.unidades, p.fotos, bytes(p.bytes), p.sinCambios ? 'sin cambios' : bytes(p.nuevos),
     admin ? el('span', {}, el('button', { type: 'button', clase: 'boton chico', onclick: () => verificarPunto(p.id) }, 'Verificar'), ' ',
@@ -255,14 +255,14 @@ async function cargarPuntos() {
 async function crearPunto() {
   const b = $('crear-punto')
   b.disabled = true
-  try { const p = await api('/api/puntos', { method: 'POST' }); alert(`✔ Punto creado: ${p.unidades} vehículos y ${p.fotos} fotos (ocupó ${bytes(p.nuevos)}).`) } catch (e) { alert(e.message) }
+  try { const p = await api('/api/puntos', { method: 'POST' }); alert(`Punto creado: ${p.unidades} vehículos y ${p.fotos} fotos (ocupó ${bytes(p.nuevos)}).`) } catch (e) { alert(e.message) }
   finally { b.disabled = false; cargarPuntos().catch(() => {}); cargarAuditoria() }
 }
 
 async function verificarPunto(id) {
   try {
     const v = await api(`/api/puntos/${encodeURIComponent(id)}/verificar`, { method: 'POST' })
-    alert(v.ok ? `✔ Punto íntegro: sus ${v.archivos} archivos se pueden restaurar.` : `✖ Ese punto tiene problemas:\n${v.problemas.join('\n')}`)
+    alert(v.ok ? `Punto íntegro: sus ${v.archivos} archivos se pueden restaurar.` : `Ese punto tiene problemas:\n${v.problemas.join('\n')}`)
   } catch (e) { alert(e.message) }
 }
 
@@ -292,7 +292,7 @@ async function restaurarVehiculo(p, placa) {
   if (!confirm(`¿Restaurar ${placa} como estaba el ${hora(p.fecha)}?`)) return
   try {
     const r = await api(`/api/puntos/${encodeURIComponent(p.id)}/restaurar`, { method: 'POST', body: JSON.stringify({ placa }) })
-    alert(`✔ ${r.placa} restaurado: ${r.fotos.restauradas} fotos repuestas, ${r.fotos.yaEstaban} ya estaban${r.fotos.fallidas ? `, ${r.fotos.fallidas} no se pudieron` : ''}.`)
+    alert(`${r.placa} restaurado: ${r.fotos.restauradas} fotos repuestas, ${r.fotos.yaEstaban} ya estaban${r.fotos.fallidas ? `, ${r.fotos.fallidas} no se pudieron` : ''}.`)
     $('restaurar-vehiculo').hidden = true
   } catch (e) { alert(e.message) }
   finally { cargarPuntos().catch(() => {}); cargarAuditoria() }

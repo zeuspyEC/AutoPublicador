@@ -37,7 +37,7 @@ from aiohttp import ClientSession, ClientTimeout, web
 
 import respaldos as rp  # puntos de restauración (respaldos incrementales, en esta misma carpeta)
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "admin_web"
 COOKIE = "ap_admin"

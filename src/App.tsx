@@ -1,3 +1,5 @@
+import { ArrowUp, Bell, FileText, Pencil, Search, WifiOff, X } from 'lucide-react'
+import { Ico } from './componentes/Ico'
 import { SELECCION_VACIA, type Seleccion } from './dominio/retoques'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { analizar } from './dominio/analizador'
@@ -152,7 +154,7 @@ export default function App() {
     // Llegaron vehículos nuevos con datos importantes por completar (p. ej., varias placas a la vez): se avisa
     if (avisosListos.current && urgentesAntes.current !== null && nUrgentes > urgentesAntes.current && !verPendientes) {
       const nuevos = urgentes(listaPendientes)
-      setAviso({ texto: `🔔 ${nUrgentes === 1 ? `${nuevos[0].nombre}: falta ${listaCampos(nuevos[0].faltan.filter((c) => CAMPOS_PENDIENTE[c].importante))}` : `${nUrgentes} vehículos con datos importantes por completar`}`, ver: () => setVerPendientes(true) })
+      setAviso({ texto: `${nUrgentes === 1 ? `${nuevos[0].nombre}: falta ${listaCampos(nuevos[0].faltan.filter((c) => CAMPOS_PENDIENTE[c].importante))}` : `${nUrgentes} vehículos con datos importantes por completar`}`, ver: () => setVerPendientes(true) })
     }
     urgentesAntes.current = nUrgentes
   }, [nUrgentes]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -172,7 +174,7 @@ export default function App() {
       if (p.publicacion === idPublicacion) cambiar(r[0], r[1] as never)
       else if (completarPublicacion(p.publicacion, r[0], r[1])) setHistorial(almacen.historial())
     }
-    setAviso({ texto: `✓ ${CAMPOS_PENDIENTE[campo].nombre} de ${p.nombre} guardado en todo el sistema.` })
+    setAviso({ texto: `${CAMPOS_PENDIENTE[campo].nombre} de ${p.nombre} guardado en todo el sistema` })
   }
   useEffect(() => {
     if (!placaConsultada || !editadoAqui.current) return
@@ -497,15 +499,15 @@ export default function App() {
       <nav className="accesos" aria-label="Otras herramientas">
         <button type="button" className={`campana${nUrgentes ? ' con' : ''}`} aria-expanded={verPendientes} onClick={() => setVerPendientes((x) => !x)}
           aria-label={nUrgentes ? `${nUrgentes} vehículos con datos importantes por completar` : 'Avisos: todo al día'}>
-          🔔 {nUrgentes ? <>Por completar <b>{nUrgentes}</b></> : 'Al día'}
+          <Ico i={Bell} /> {nUrgentes ? <>Por completar <b>{nUrgentes}</b></> : 'Al día'}
         </button>
-        <a href="catalogo/">📄 Catálogo PDF para clientes</a>
-        <a href="placas/">🔎 Consulta de placas</a>
+        <a href="catalogo/"><Ico i={FileText} /> Catálogo PDF para clientes</a>
+        <a href="placas/"><Ico i={Search} /> Consulta de placas</a>
       </nav>
       {verPendientes && (
         <div className="panel-pendientes">
           <div className="tarjeta">
-            <button type="button" className="icono cerrar-panel" aria-label="Cerrar avisos" onClick={() => setVerPendientes(false)} style={{ position: 'absolute', top: 4, right: 4 }}>✕</button>
+            <button type="button" className="icono cerrar-panel" aria-label="Cerrar avisos" onClick={() => setVerPendientes(false)} style={{ position: 'absolute', top: 4, right: 4 }}><Ico i={X} /></button>
             <Pendientes lista={listaPendientes} completar={completarPendiente}
               textoAbrir={(p) => (p.publicacion ? 'Abrir publicación' : 'Ver en el catálogo')}
               abrir={(p) => {
@@ -515,7 +517,7 @@ export default function App() {
           </div>
         </div>
       )}
-      {!enLinea && <div className="sin-conexion" role="status">📴 Sin conexión: puedes editar y copiar; la placa y la investigación necesitan internet.</div>}
+      {!enLinea && <div className="sin-conexion" role="status"><Ico i={WifiOff} /> Sin conexión: puedes editar y copiar; la placa y la investigación necesitan internet</div>}
 
       <main className="contenido">
         {vista === 'ajustes' && (
@@ -546,7 +548,7 @@ export default function App() {
                 placeholder="Ej.: Kia Rio 1.4 2016 manual, 85.000 km, aire, pantalla, matrícula 2025, $11.500 negociable" />
               <CampoPlaca placa={placa} valida={placaOk} conocidas={conocidas} cambiar={setPlaca} elegir={elegirSugerencia} />
               <div className="fila">
-                <button type="button" className="boton principal grande" disabled={(!texto.trim() && !placa.trim()) || !placaOk} onClick={generar}>Generar publicación ✨</button>
+                <button type="button" className="boton principal grande" disabled={(!texto.trim() && !placa.trim()) || !placaOk} onClick={generar}>Generar publicación</button>
                 {generado && <button type="button" className="boton secundario" onClick={nuevoConAviso}>Nuevo vehículo</button>}
               </div>
               {!texto && (
@@ -563,12 +565,12 @@ export default function App() {
                   <h2><span className="numero">2</span> Datos del vehículo</h2>
                   {diferencias.length > 0 && (
                     <div className="aviso">
-                      🚗 La placa {placaConsultada} está registrada en el SRI con datos distintos a tu texto; se usaron los del SRI:
+                      La placa {placaConsultada} está registrada en el SRI con datos distintos a tu texto; se usaron los del SRI:
                       <ul>{diferencias.map((d) => <li key={d.campo}>{NOMBRE_CAMPO[d.campo] ?? d.campo}: «{d.anterior}» → {d.oficial ? `«${d.oficial}»` : 'se quitó (era del modelo de tu texto, no de esta placa)'}</li>)}</ul>
                       <button type="button" className="enlace" onClick={usarTexto}>Usar los datos de mi texto</button>
                     </div>
                   )}
-                  {correcciones.map((c) => <p key={c} className="aviso">✏️ {c}. Si no era eso, corrígelo abajo.</p>)}
+                  {correcciones.map((c) => <p key={c} className="aviso"><Ico i={Pencil} /> {c}. Si no era eso, corrígelo abajo.</p>)}
                   {faltantes.length > 0 && (
                     <p className="aviso">Faltan datos importantes: {faltantes.map((f) => NOMBRE_CAMPO[f]).join(', ')}. Complétalos para una publicación más completa.</p>
                   )}
@@ -592,7 +594,7 @@ export default function App() {
           </>
         )}
       </main>
-      {abajo && !aviso && <button type="button" className="ir-arriba" aria-label="Ir arriba" title="Ir arriba" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>↑</button>}
+      {abajo && !aviso && <button type="button" className="ir-arriba" aria-label="Ir arriba" title="Ir arriba" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}><Ico i={ArrowUp} /></button>}
       {aviso && (
         <div className="aviso-flotante" role="status">
           <span>{aviso.texto}</span>

@@ -1,3 +1,5 @@
+import { FileText, Trash2, TrendingDown } from 'lucide-react'
+import { Ico } from './Ico'
 import { useMemo, useState } from 'react'
 import { publicacionVigente } from '../dominio/plantillas'
 import { migrar } from '../dominio/etiquetas'
@@ -56,7 +58,7 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
         {!lista.length && <p className="vacio">Todavía no has guardado publicaciones. Genera una y pulsa «Guardar en el historial».</p>}
         {lista.length > 0 && (
           <div className="buscador">
-            <input type="search" value={consulta} onChange={(e) => setConsulta(e.target.value)} placeholder="🔎 Buscar por placa, marca, modelo, año o color" aria-label="Buscar publicaciones" />
+            <input type="search" value={consulta} onChange={(e) => setConsulta(e.target.value)} placeholder="Buscar por placa, marca, modelo, año o color" aria-label="Buscar publicaciones" />
             <div className="resumen-estados" role="group" aria-label="Filtrar por estado">
               <button type="button" className={`chip ${filtro === 'todos' ? 'activo' : ''}`} aria-pressed={filtro === 'todos'} onClick={() => setFiltro('todos')}>Todas ({lista.length})</button>
               {ESTADOS.map((e) => (
@@ -81,8 +83,8 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
                   <div className="meta-historial">
                     <span className={`estado ${estado}`}>{info.icono} {info.nombre}</span>
                     <span title={fecha(p.fecha)}>Guardada {haceCuanto(p.fecha)}</span>
-                    {+p.vehiculo.precioAnterior > +p.vehiculo.precio && +p.vehiculo.precio > 0 && <span className="insignia rebaja">🔻 Bajó de ${miles(p.vehiculo.precioAnterior)} a ${miles(p.vehiculo.precio)}</span>}
-                    {p.placa && unidadesCatalogo.has(p.placa) && <span className="insignia" title="Misma placa en el catálogo: precio y datos sincronizados">📄 En el catálogo</span>}
+                    {+p.vehiculo.precioAnterior > +p.vehiculo.precio && +p.vehiculo.precio > 0 && <span className="insignia rebaja"><Ico i={TrendingDown} /> Bajó de ${miles(p.vehiculo.precioAnterior)} a ${miles(p.vehiculo.precio)}</span>}
+                    {p.placa && unidadesCatalogo.has(p.placa) && <span className="insignia" title="Misma placa en el catálogo: precio y datos sincronizados"><Ico i={FileText} /> En el catálogo</span>}
                   </div>
                   {estado === 'disponible' && dias >= DIAS_RECORDAR && <span className="recordatorio">⏰ Tiene {dias} días: conviene volver a subirla para que aparezca arriba en Marketplace.</span>}
                 </div>
@@ -98,7 +100,7 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
                   <select className="estado-select" value={estado} aria-label="Estado de la venta" onChange={(e) => cambiarEstado(p.id, e.target.value as EstadoVenta)}>
                     {ESTADOS.map((e) => <option key={e.id} value={e.id}>{e.icono} {e.nombre}</option>)}
                   </select>
-                  <button type="button" className="icono" title="Eliminar" aria-label={`Eliminar ${p.titulo}`} onClick={() => borrar(p.id)}>🗑</button>
+                  <button type="button" className="icono" title="Eliminar" aria-label={`Eliminar ${p.titulo}`} onClick={() => borrar(p.id)}><Ico i={Trash2} /></button>
                 </div>
               </li>
             )
@@ -116,7 +118,7 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
         {!placas.length && <p className="vacio">Aún no has consultado placas.</p>}
         {placas.length > 3 && (
           <div className="buscador">
-            <input type="search" value={consultaPlacas} onChange={(e) => setConsultaPlacas(e.target.value)} placeholder="🔎 Buscar placa o vehículo" aria-label="Buscar placas" />
+            <input type="search" value={consultaPlacas} onChange={(e) => setConsultaPlacas(e.target.value)} placeholder="Buscar placa o vehículo" aria-label="Buscar placas" />
           </div>
         )}
         {placas.length > 0 && !placasVisibles.length && <p className="vacio">Ninguna placa coincide.</p>}
@@ -131,7 +133,7 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
               {p.resultado.avisos.map((a) => <p key={a} className="aviso">{a}</p>)}
               <div className="fila">
                 <button type="button" className="boton secundario" onClick={() => usarPlaca(p)}>{p.sinRespuesta ? 'Corregir o volver a consultar' : 'Crear publicación con esta placa'}</button>
-                <button type="button" className="icono" title="Eliminar" aria-label={`Eliminar la placa ${p.placa}`} onClick={() => borrarPlaca(p.placa)}>🗑</button>
+                <button type="button" className="icono" title="Eliminar" aria-label={`Eliminar la placa ${p.placa}`} onClick={() => borrarPlaca(p.placa)}><Ico i={Trash2} /></button>
               </div>
             </li>
           ))}

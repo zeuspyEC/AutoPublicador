@@ -5,15 +5,26 @@ const MM = { ancho: 210, alto: 297 }
 // Si una foto no carga (servidor apagado, archivo borrado), se dibuja un recuadro gris en vez de fallar todo el PDF
 const SIN_FOTO = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"><rect width="4" height="3" fill="#e3e8f2"/></svg>')
 
-export async function generarPdf(hojas: HTMLElement[], titulo: string, avance?: (hecho: number, total: number) => void): Promise<Blob> {
+/** Fotos de la hoja que NO cargaron (servidor reiniciándose, sin señal, archivo borrado): espera hasta 15 s a las que siguen
+ * cargando. El PDF se genera igual (con un recuadro gris), pero quien lo pide se entera y puede volver a generarlo. */
+async function fotosQueNoCargan(hoja: HTMLElement): Promise<number> {
+  const listas = await Promise.all([...hoja.querySelectorAll('img')].map((img) => (img.complete && img.naturalWidth > 0
+    ? true
+    : Promise.race([img.decode().then(() => true, () => false), new Promise<boolean>((ok) => setTimeout(() => ok(img.naturalWidth > 0), 15000))]))))
+  return listas.filter((x) => !x).length
+}
+
+export async function generarPdf(hojas: HTMLElement[], titulo: string, avance?: (hecho: number, total: number) => void): Promise<{ pdf: Blob; sinCargar: number }> {
   const [{ jsPDF }, { toJpeg, getFontEmbedCSS }] = await Promise.all([import('jspdf'), import('html-to-image')])
   await document.fonts.ready
   // Las fuentes se incrustan una sola vez para todas las hojas
   const fontEmbedCSS = await getFontEmbedCSS(hojas[0]).catch(() => '')
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
   pdf.setProperties({ title: titulo.normalize('NFD').replace(/\p{M}/gu, ''), creator: 'AutoPublicador' }) // los metadatos del PDF no admiten tildes
+  let sinCargar = 0
   for (const [i, hoja] of hojas.entries()) {
     avance?.(i, hojas.length)
+    sinCargar += await fotosQueNoCargan(hoja)
     const imagen = await toJpeg(hoja, {
       quality: 0.9, pixelRatio: 2, backgroundColor: '#ffffff', fontEmbedCSS, cacheBust: false, imagePlaceholder: SIN_FOTO,
       width: HOJA.ancho, height: HOJA.alto, style: { transform: 'none', margin: '0', boxShadow: 'none' },
@@ -29,7 +40,7 @@ export async function generarPdf(hojas: HTMLElement[], titulo: string, avance?: 
     })
   }
   avance?.(hojas.length, hojas.length)
-  return pdf.output('blob')
+  return { pdf: pdf.output('blob'), sinCargar }
 }
 
 interface PuenteApk { compartirArchivo?: (base64: string, nombre: string, tipo: string) => void }

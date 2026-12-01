@@ -1,3 +1,5 @@
+import { Check } from 'lucide-react'
+import { Ico } from './Ico'
 import { useEffect, useRef, useState } from 'react'
 import { copiar } from '../servicios/almacen'
 
@@ -32,7 +34,7 @@ export function Copiar({ texto = '', etiqueta = 'Copiar', principal = false, eti
     >
       <span className="copiar-capas" aria-hidden="true">
         <span className="copiar-normal">{etiqueta}</span>
-        <span className="copiar-ok">✓ {etiquetaOk}</span>
+        <span className="copiar-ok"><Ico i={Check} /> {etiquetaOk}</span>
         {estado === 'error' && <span className="copiar-error">No se pudo</span>}
       </span>
       <span className="solo-lectores">{etiqueta}</span>

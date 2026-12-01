@@ -1,7 +1,7 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-118 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-11-30 (v0.22.0).
+140 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-11-30 (v0.23.0).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
@@ -58,7 +58,7 @@
 | RES-08 | Respaldos sin panel propio | «Respaldos y recuperación» con métricas | Pan | RES-01 | B | pruebas_admin + Chrome 390 px | ✔ 0.22 |
 | RES-09 | Restaurar nunca se había probado | Prueba automática de restauración real | Res | RES-07 | B | pruebas_respaldos | ✔ 0.22 |
 | RES-10 | Unir duplicados no tenía vuelta atrás | Copia de la base antes de unir | Srv | — | B | Srv | ✔ 0.22 |
-| RES-11 | Todo vive en un solo teléfono | Copia independiente fuera del teléfono (tarjeta SD o segundo equipo por Tailscale) | Cmd, Res | RES-01 | M | Restauración desde la copia | ◇ F |
+| RES-11 | Todo vive en un solo teléfono | Copia independiente fuera del teléfono (tarjeta SD o segundo equipo por Tailscale) | Cmd, Res | RES-01 | M | Restauración desde la copia | ◐ 0.23 (copia visible en el almacenamiento compartido; falta fuera del teléfono: decidir destino) |
 | RES-12 | Un objeto dañado se descubre tarde | Verificación automática semanal | Cmd, Res | RES-05 | B | Unitaria | ◇ F |
 | RES-13 | Un respaldo programado fallido pasaba inadvertido | Alerta en el teléfono y aviso en «revisar» y en el panel | Cmd, Pan | RES-03 | B | Manual | ✔ 0.22 |
 | RES-14 | Una copia fuera del teléfono podría leerse | Cifrado de la copia externa | Res | RES-11 | M | Unitaria | ◇ F |
@@ -102,33 +102,33 @@
 
 | ID | Problema | Beneficio | Componentes | Depende de | Riesgo | Prueba | Estado |
 |---|---|---|---|---|---|---|---|
-| SYN-01 | Sin señal no se puede trabajar en lo compartido | Cola persistente de cambios (IndexedDB) | App | — | A | E2E nuevo | ◇ B |
-| SYN-02 | Se descarga todo cada vez | Sincronización incremental desde una versión | Srv, App | SYN-03 | M | Srv + E2E | ◇ B |
-| SYN-03 | En ediciones simultáneas gana el último | Versión por vehículo y detección de conflicto | Srv | — | M | Srv | ◇ B |
-| SYN-04 | Los conflictos no se ven | Pantalla para elegir campo por campo | App | SYN-03 | M | E2E | ◇ B |
-| SYN-05 | Fotos perdidas si se corta la subida | Fotos en cola con reintento | App | SYN-01 | M | E2E | ◇ B |
-| SYN-06 | No se sabe qué falta por subir | Indicador «N cambios pendientes» | App | SYN-01 | B | E2E | ◇ B |
-| SYN-07 | Sin señal no se ve el catálogo compartido | Copia de lectura en el teléfono | App | — | M | E2E | ◇ B |
+| SYN-01 | Sin señal no se puede trabajar en lo compartido | Cola persistente de cambios (IndexedDB) | App | — | A | E2E nuevo | ✔ 0.23 |
+| SYN-02 | Se descarga todo cada vez | Sincronización incremental desde una versión | Srv, App | SYN-03 | M | Srv + E2E | ✔ 0.23 |
+| SYN-03 | En ediciones simultáneas gana el último | Versión por vehículo y detección de conflicto | Srv | — | M | Srv | ✔ 0.23 |
+| SYN-04 | Los conflictos no se ven | Pantalla para elegir campo por campo | App | SYN-03 | M | E2E | ✔ 0.23 |
+| SYN-05 | Fotos perdidas si se corta la subida | Fotos en cola con reintento | App | SYN-01 | M | E2E | ✔ 0.23 |
+| SYN-06 | No se sabe qué falta por subir | Indicador «N cambios pendientes» | App | SYN-01 | B | E2E | ✔ 0.23 |
+| SYN-07 | Sin señal no se ve el catálogo compartido | Copia de lectura en el teléfono | App | — | M | E2E | ✔ 0.23 |
 | SYN-08 | La conexión en tiempo real se cortaba | Reconexión automática | App | — | B | E2E tiempo-real | ✔ (anterior) |
 | SYN-09 | Una clave cambiada parecía «sin conexión» | Estado «clave del negocio no es correcta» | App | — | B | E2E | ✔ 0.21 |
-| SYN-10 | «Gana el último» en general | Nunca gana el último: conservar e informar | Srv, App | SYN-03/04 | M | E2E | ◐ (en el pase sí) |
+| SYN-10 | «Gana el último» en general | Nunca gana el último: conservar e informar | Srv, App | SYN-03/04 | M | E2E | ✔ 0.23 (versión por vehículo y conflicto campo por campo) |
 
 ## UI · Diseño y uso
 
 | ID | Problema | Beneficio | Componentes | Depende de | Riesgo | Prueba | Estado |
 |---|---|---|---|---|---|---|---|
-| UI-01 | AutoPublicador no se parece al PDF | Identidad del PDF (azul marino y amarillo) | App | UI-05 | M | apariencia + capturas | ◇ D |
-| UI-02 | El catálogo no se parece al PDF | Misma identidad | Cat | UI-05 | M | apariencia | ◇ D |
-| UI-03 | Consulta de placas con otro estilo | Misma identidad | App | UI-05 | M | apariencia | ◇ D |
-| UI-04 | El panel tiene otro estilo | Misma identidad | Pan | UI-05 | B | Chrome 390 px | ◇ D |
-| UI-05 | Colores repetidos en cada archivo | Paleta única compartida (tokens) | App, Cat, Pan | — | M | apariencia (contraste) | ◇ D |
+| UI-01 | AutoPublicador no se parece al PDF | Identidad del PDF (azul marino y amarillo) | App | UI-05 | M | apariencia + capturas | ✔ 0.23 |
+| UI-02 | El catálogo no se parece al PDF | Misma identidad | Cat | UI-05 | M | apariencia | ✔ 0.23 |
+| UI-03 | Consulta de placas con otro estilo | Misma identidad | App | UI-05 | M | apariencia | ✔ 0.23 |
+| UI-04 | El panel tiene otro estilo | Misma identidad | Pan | UI-05 | B | Chrome 390 px | ✔ 0.23 |
+| UI-05 | Colores repetidos en cada archivo | Paleta única compartida (tokens) | App, Cat, Pan | — | M | apariencia (contraste) | ✔ 0.23 |
 | UI-06 | Contraste no verificado | Contraste medido en pruebas | App | — | B | apariencia.cjs | ✔ (anterior; repetir tras D) |
 | UI-07 | Informe técnico difícil de leer | Informe del pase en lenguaje claro, en celular | App | MIG-04 | B | E2E 390 px | ✔ 0.22 |
 | UI-08 | Duplicados difíciles de comparar | Fotos lado a lado con «Quitar esta» | App | FOT-05 | B | E2E | ✔ 0.22 |
 | UI-09 | La interfaz mostraba detalles internos | Sin carpetas, puertos ni IP | App | — | B | Revisión de textos | ✔ 0.21 |
 | UI-10 | Opciones de Google confusas | Quitadas | App | — | B | vitest | ✔ 0.22 |
 | UI-11 | Errores crípticos (401, 429, 503) | Mensajes claros en español | App | — | B | Unitaria | ✔ 0.21 |
-| UI-12 | Modo oscuro sin revisar en las vistas nuevas | Revisión y ajustes | App | UI-05 | B | Capturas | ◇ D |
+| UI-12 | Modo oscuro sin revisar en las vistas nuevas | Revisión y ajustes | App | UI-05 | B | Capturas | ✔ 0.23 |
 | UI-13 | Revisión del catálogo con teclado | Foco y orden de tabulación | App | — | B | E2E | ◇ D |
 | UI-14 | Las cifras del informe necesitan explicación | Ayuda breve junto a cada cifra | App | MIG-04 | B | Manual | ◇ E |
 | UI-15 | El historial de cambios solo se ve por la API | Historial por vehículo en la app | App | OBS-01 | B | E2E | ◇ E |
@@ -142,7 +142,7 @@
 | CAT-03 | La portada es siempre la primera foto | Portada elegida por cada vendedor | Cat | FOT-07 | M | E2E | ◇ C |
 | CAT-04 | El PDF lleva siempre el mismo contacto | Contacto del vendedor desde su perfil local | Cat | — | B | E2E | ◐ (perfil local; falta por vendedor en el compartido) |
 | CAT-05 | Elegir qué va al PDF es lento | Filtros rápidos (disponibles, con fotos) | Cat | — | B | E2E | ◇ D |
-| CAT-06 | El PDF no muestra la rebaja | Precio anterior tachado (ahora que el servidor lo guarda) | Cat | MIG-08 | B | E2E | ◇ D |
+| CAT-06 | El PDF no muestra la rebaja | Precio anterior tachado (ahora que el servidor lo guarda) | Cat | MIG-08 | B | E2E | ✔ 0.23 |
 | CAT-07 | Un vehículo con datos de consulta incompletos (p. ej., guardado por una versión anterior) dejaba en blanco todo el catálogo | Se normaliza al leerlo del teléfono, del servidor y del tiempo real: la fuente que falte cuenta como «no encontrada» | App (inventario.ts, repositorio.ts) | — | B | inventario.test + captura real | ✔ 0.22 |
 
 ## OBS · Registros y auditoría
@@ -183,3 +183,32 @@
 ---
 
 **Resumen:** 118 mejoras · 70 hechas · 6 parciales · 4 pendientes de una acción concreta · 38 en plan (fases B a F).
+
+## AUD · Auditoría de punta a punta (v0.23)
+
+Hallazgos de las cuatro revisiones de §0 de [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md), corregidos y con prueba.
+
+| ID | Problema | Beneficio | Componentes | Depende de | Riesgo | Prueba | Estado |
+|---|---|---|---|---|---|---|---|
+| AUD-01 | La cola sin conexión descartaba cambios ante 401/429/5xx/503 | Se conservan y se reintentan; error de un vehículo no frena a los demás | App | SYN-01 | M | E2E sin-conexion (503, 500) | ✔ 0.23 |
+| AUD-02 | Cambios ignorados en vehículos sin edición (anteriores a 1.2.0) | Se guardan o dan conflicto; nunca «ok» con lo viejo | Srv | SYN-03 | M | Srv + real | ✔ 0.23 |
+| AUD-03 | Quitar borraba al instante y se llevaba cambios ajenos | Papelera 30 días + quitar con la versión que la persona veía | Srv, App | SYN-03 | M | Srv + E2E + real | ✔ 0.23 |
+| AUD-04 | Lo no aceptado por el servidor se borraba | «No aceptados»: reintentar (operación nueva) o descartar | App | SYN-01 | B | E2E | ✔ 0.23 |
+| AUD-05 | SRI incompleto mostrado como «sin valores pendientes» y guardado 6 h | Se marca incompleto, no se guarda y nunca dice «sin deudas» | Srv, App, Cat | — | B | SRI simulado + unitarias | ✔ 0.23 |
+| AUD-06 | 403/429 del SRI informado como «la placa no existe» | Prueba el respaldo; «no existe» solo si el SRI lo dijo | Srv | — | B | SRI simulado | ✔ 0.23 |
+| AUD-07 | Borrar foto con «../» salía de la carpeta del vehículo | Identificadores validados (reproducido y cerrado) | Srv | — | B | Srv + real | ✔ 0.23 |
+| AUD-08 | La clave quedaba en registros que ve el rol lector | Tapada en registros, tareas y salidas que no son terminal | Pan, Cmd | — | B | Panel | ✔ 0.23 |
+| AUD-09 | Importar no comprobaba nada (copia cortada, sin espacio) y revertía la clave | Cada paso comprobado, vuelve a lo de antes si falla, conserva la clave | Cmd | — | M | Comando (también en el teléfono) | ✔ 0.23 |
+| AUD-10 | Copia diaria cortada pasaba por buena y se reintentaba cada minuto | Se escribe aparte, se lee de vuelta, reintento cada hora | Cmd | — | B | Real | ✔ 0.23 |
+| AUD-11 | Detener se volvía a encender; túnel sin revivir; puerta «conectada» sin comprobar | Respeta lo pedido; revive el túnel; comprueba con un pedido real | Cmd | — | M | Real (parcial: puerta en producción) | ✔ 0.23 |
+| AUD-12 | Vehículos fantasma tras restaurar el servidor | Generación de los datos: los teléfonos recargan todo | Srv, App, Cmd | SYN-02 | B | Comando + Srv | ✔ 0.23 |
+| AUD-13 | Unir no subía la edición ni respetaba 15 fotos | Sube la edición; lo que sobra a «Quitados» | Srv | MIG-07 | B | Srv | ✔ 0.23 |
+| AUD-14 | El pase resucitaba vehículos quitados y decía «Listo» con errores | No resucita; informe con los problemas | Srv, App | MIG-04 | B | Srv | ✔ 0.23 |
+| AUD-15 | App y servidor se desfasaban al publicar | Contrato único versionado + verificación antes de subir + servidor que sigue a la versión publicada | App, Srv, Cmd | — | M | contrato.test.ts (mutación) + real (2 actualizaciones solas) | ✔ 0.23 |
+| AUD-16 | Pruebas «simuladas» del teléfono | Prueba real en Android en una instalación aparte (32 comprobaciones) | Cmd | — | B | prueba_real.sh | ✔ 0.23 |
+| AUD-17 | Copia visible llevaba la clave a la carpeta compartida | Copias sin la clave ni las contraseñas | Res | RES-11 | B | Respaldos + real | ✔ 0.23 |
+| AUD-18 | PDF con fotos que no cargaron, sin aviso | Aviso de cuántas fotos faltaron para volver a generarlo | Cat | — | B | Revisión | ✔ 0.23 |
+| AUD-19 | «Hacer principal» de una foto en subida no llegaba al servidor | El orden incluye las fotos en cola | App | SYN-05 | B | E2E sin-conexion | ✔ 0.23 |
+| AUD-20 | Motos con «370.0 L», puertas y tracción | Moto o carro: cc, «Tipo», sin puertas ni tracción; sección y PDF de motos | App, Cat | — | B | Unitarias | ✔ 0.23 |
+| AUD-21 | Caja de títulos que se agrandaba al deslizar | Variantes en su propia caja con barra; campos que crecen solos sin manija | App | — | B | Medido a 390 px | ✔ 0.23 |
+| AUD-22 | Emoji como íconos y etiquetas en MAYÚSCULAS en la interfaz | Un solo juego de íconos de línea (pase unslop), mayúscula inicial | App, Cat, Pan | UI-05 | B | E2E apariencia | ✔ 0.23 |

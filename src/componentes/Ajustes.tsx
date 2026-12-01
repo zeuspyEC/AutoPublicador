@@ -1,3 +1,5 @@
+import { X } from 'lucide-react'
+import { Ico } from './Ico'
 import { useState } from 'react'
 import { BENEFICIOS_PREDETERMINADOS, UBICACION_PREDETERMINADA, type Ajustes as TAjustes, type Perfil } from '../dominio/tipos'
 import { SERVIDOR_PLACAS } from '../servicios/placa'
@@ -49,7 +51,7 @@ export function Ajustes({ perfil, ajustes, guardarPerfil, guardarAjustes, borrar
               <input type="checkbox" checked={b.activo} aria-label="Incluir"
                 onChange={(e) => set({ beneficios: ajustes.beneficios.map((x, j) => (j === i ? { ...x, activo: e.target.checked } : x)) })} />
               <input value={b.texto} onChange={(e) => set({ beneficios: ajustes.beneficios.map((x, j) => (j === i ? { ...x, texto: e.target.value } : x)) })} />
-              <button type="button" className="icono" title="Eliminar" onClick={() => set({ beneficios: ajustes.beneficios.filter((_, j) => j !== i) })}>✕</button>
+              <button type="button" className="icono" title="Eliminar" onClick={() => set({ beneficios: ajustes.beneficios.filter((_, j) => j !== i) })} aria-label="Eliminar"><Ico i={X} /></button>
             </li>
           ))}
         </ul>
@@ -84,8 +86,8 @@ export function Ajustes({ perfil, ajustes, guardarPerfil, guardarAjustes, borrar
             setServidorOk('Probando…')
             try {
               const r = await fetch(url + '/salud')
-              setServidorOk(r.ok ? '✅ El servidor responde.' : `❌ El servidor respondió ${r.status}.`)
-            } catch { setServidorOk('❌ No se pudo conectar con el servidor (revisa la dirección).') }
+              setServidorOk(r.ok ? 'El servidor responde' : `El servidor respondió ${r.status}`)
+            } catch { setServidorOk('No se pudo conectar con el servidor (revisa la dirección)') }
           }}>Probar servidor</button>
           {servidorOk && <span>{servidorOk}</span>}
         </div>

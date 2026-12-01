@@ -15,7 +15,15 @@ const AUTO = placa('MCW0516') // en vivo: la real de referencias/privado/placas.
   const espera = (ms) => new Promise((r) => setTimeout(r, ms))
   const esperar = (pg, f, arg, ms = 20000) => pg.waitForFunction(f, { timeout: ms, polling: 200 }, arg).then(() => true, () => false)
   const valorCampo = (etq) => p.evaluate((etq) => [...document.querySelectorAll('.form-vehiculo label.campo')].find((l) => l.querySelector('span')?.textContent.startsWith(etq))?.querySelector('input')?.value ?? '', etq)
-  const escribir = async (pg, selector, texto) => { await pg.bringToFront(); await pg.click(selector, { clickCount: 3 }); await pg.keyboard.press('Backspace'); await pg.type(selector, texto) }
+  // Vacía el campo de verdad antes de escribir (el triple clic a veces no alcanza a seleccionar si la página aún se acomoda,
+  // y lo escrito quedaba pegado a lo anterior: «3790» + «3690»)
+  const escribir = async (pg, selector, texto) => {
+    await pg.bringToFront(); await pg.focus(selector)
+    await pg.$eval(selector, (el) => el.select())
+    await pg.keyboard.press('Backspace')
+    if (await pg.$eval(selector, (el) => el.value) !== '') throw new Error(`no se pudo vaciar ${selector}`)
+    await pg.type(selector, texto)
+  }
   const q = await b.newPage() // Catálogo
   await q.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
   q.on('pageerror', (e) => errores.push('catálogo: ' + e.message))
@@ -75,7 +83,7 @@ const AUTO = placa('MCW0516') // en vivo: la real de referencias/privado/placas.
     // 5) Equipamiento y etiquetas con comas: cada uno por separado; el bloque de etiquetas no queda pegado
     await p.type('input[aria-label="Agregar equipamiento"]', 'aros de lujo,sensores de parqueo; alarma')
     await p.keyboard.press('Enter'); await espera(300)
-    const chips = await p.evaluate(() => [...document.querySelectorAll('.form-vehiculo .chip.activo')].map((x) => x.textContent.replace(' ✕', '')))
+    const chips = await p.evaluate(() => [...document.querySelectorAll('.form-vehiculo .chip.activo')].map((x) => x.textContent.replace(' ✕', '').trim()))
     exigir(['Aros de lujo', 'Sensores de parqueo', 'Alarma'].every((c) => chips.includes(c)), `equipamiento separado en chips: ${chips.join(' | ')}`)
     await p.type('input[aria-label="Nueva etiqueta"]', 'único dueño, recién pintado')
     await p.keyboard.press('Enter'); await espera(300)
@@ -136,7 +144,7 @@ const AUTO = placa('MCW0516') // en vivo: la real de referencias/privado/placas.
     exigir(await esperar(q, () => document.querySelector('.avisos-catalogo summary')?.textContent.includes('datos importantes'), null, 90000), 'catálogo: avisa los vehículos con datos importantes por completar')
     await p.bringToFront()
     exigir(await esperar(p, () => /Por completar/.test(document.querySelector('.campana')?.textContent ?? '')), 'AutoPublicador: la campana muestra cuántos vehículos tienen datos por completar')
-    exigir(await esperar(p, () => /🔔/.test(document.querySelector('.aviso-flotante')?.textContent ?? ''), null, 5000), 'AutoPublicador: aviso flotante al llegar un vehículo con datos faltantes')
+    exigir(await esperar(p, () => /por completar|falta/i.test(document.querySelector('.aviso-flotante')?.textContent ?? ''), null, 5000), 'AutoPublicador: aviso flotante al llegar un vehículo con datos faltantes')
     await p.click('.campana'); await p.waitForSelector('.lista-pendientes')
     const enPanel = await p.evaluate(() => [...document.querySelectorAll('.lista-pendientes > li')].find((l) => l.textContent.includes('XXX0000'))?.textContent ?? '')
     exigir(/cilindraje/.test(enPanel) && /precio/.test(enPanel) === false, 'el aviso de XXX0000 pide cilindraje (y no el precio, que sí tiene)')

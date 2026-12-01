@@ -1,3 +1,5 @@
+import { Copy, FolderOpen, Moon, Plus, Sun, SunMoon, X, type LucideIcon } from 'lucide-react'
+import { Ico } from './Ico'
 import { useRef, useState } from 'react'
 import { CAMPOS_RESPUESTA } from '../dominio/plantillas'
 import { leerRespaldo } from '../dominio/respaldo'
@@ -6,10 +8,10 @@ import { almacen, copiar } from '../servicios/almacen'
 
 type Set = (a: Partial<Ajustes>) => void
 
-const TEMAS: { id: Tema; nombre: string; emoji: string }[] = [
-  { id: 'sistema', nombre: 'Automático', emoji: '📱' },
-  { id: 'claro', nombre: 'Claro', emoji: '☀️' },
-  { id: 'oscuro', nombre: 'Oscuro', emoji: '🌙' },
+const TEMAS: { id: Tema; nombre: string; icono: LucideIcon }[] = [
+  { id: 'sistema', nombre: 'Automático', icono: SunMoon },
+  { id: 'claro', nombre: 'Claro', icono: Sun },
+  { id: 'oscuro', nombre: 'Oscuro', icono: Moon },
 ]
 
 /** Tema (el del teléfono, claro u oscuro) y tamaño de letra: se aplican al instante y se recuerdan. */
@@ -23,7 +25,7 @@ export function Apariencia({ ajustes, set }: { ajustes: Ajustes; set: Set }) {
           {TEMAS.map((t) => (
             <label key={t.id} className={ajustes.tema === t.id ? 'activo' : ''}>
               <input type="radio" name="tema" value={t.id} checked={ajustes.tema === t.id} onChange={() => set({ tema: t.id })} />
-              <span className="emoji" aria-hidden="true">{t.emoji}</span>
+              <Ico i={t.icono} />
               <span>{t.nombre}</span>
             </label>
           ))}
@@ -63,7 +65,7 @@ export function RespuestasPropias({ ajustes, set }: { ajustes: Ajustes; set: Set
           <div key={r.id} className="respuesta-propia">
             <div className="fila" style={{ marginTop: 0 }}>
               <input value={r.nombre} onChange={(e) => cambiar(i, { nombre: e.target.value })} placeholder="Nombre (p. ej., Sí, está disponible)" aria-label="Nombre de la respuesta" />
-              <button type="button" className="icono" title="Eliminar respuesta" aria-label="Eliminar respuesta" onClick={() => set({ respuestas: lista.filter((_, j) => j !== i) })}>✕</button>
+              <button type="button" className="icono" title="Eliminar respuesta" aria-label="Eliminar respuesta" onClick={() => set({ respuestas: lista.filter((_, j) => j !== i) })}><Ico i={X} /></button>
             </div>
             <textarea ref={i === lista.length - 1 ? ultimo : undefined} id={`resp-${r.id}`} value={r.texto} rows={3} aria-label="Texto de la respuesta"
               onChange={(e) => cambiar(i, { texto: e.target.value })} placeholder="Hola 👋 el {vehiculo} sigue disponible en {precio}. Escríbeme al {telefono}." />
@@ -84,7 +86,7 @@ export function RespuestasPropias({ ajustes, set }: { ajustes: Ajustes; set: Set
         <button type="button" className="boton secundario" onClick={() => {
           set({ respuestas: [...lista, { id: `r${Date.now()}`, nombre: '', texto: '' }] })
           setTimeout(() => ultimo.current?.focus(), 50)
-        }}>➕ Nueva respuesta</button>
+        }}><Ico i={Plus} /> Nueva respuesta</button>
       </div>
     </section>
   )
@@ -106,7 +108,7 @@ export function Respaldo({ restaurado }: { restaurado: () => void }) {
     const u = almacen.restaurar(r)
     restaurado()
     setPegado('')
-    setMensaje({ texto: `✓ Respaldo restaurado: ${u.nuevas} ${u.nuevas === 1 ? 'publicación nueva' : 'publicaciones nuevas'} y ${u.nuevasPlacas} ${u.nuevasPlacas === 1 ? 'placa nueva' : 'placas nuevas'}. No se borró nada de lo que ya tenías.` })
+    setMensaje({ texto: `Respaldo restaurado: ${u.nuevas} ${u.nuevas === 1 ? 'publicación nueva' : 'publicaciones nuevas'} y ${u.nuevasPlacas} ${u.nuevasPlacas === 1 ? 'placa nueva' : 'placas nuevas'}. No se borró nada de lo que ya tenías.` })
   }
 
   return (
@@ -118,8 +120,8 @@ export function Respaldo({ restaurado }: { restaurado: () => void }) {
       </p>
       <div className="fila">
         <button type="button" className="boton secundario" onClick={async () => {
-          setMensaje((await copiar(datos())) ? { texto: '✓ Respaldo copiado. Pégalo donde lo quieras guardar (por ejemplo, un chat contigo mismo en WhatsApp) o en «Restaurar» del otro dispositivo.' } : { texto: 'No se pudo copiar.', error: true })
-        }}>📋 Copiar respaldo</button>
+          setMensaje((await copiar(datos())) ? { texto: 'Respaldo copiado. Pégalo donde lo quieras guardar (por ejemplo, un chat contigo mismo en WhatsApp) o en «Restaurar» del otro dispositivo.' } : { texto: 'No se pudo copiar.', error: true })
+        }}><Ico i={Copy} /> Copiar respaldo</button>
         {!enApp() && (
           <button type="button" className="boton secundario" onClick={() => {
             const url = URL.createObjectURL(new Blob([datos()], { type: 'application/json' }))
@@ -127,7 +129,7 @@ export function Respaldo({ restaurado }: { restaurado: () => void }) {
             a.href = url; a.download = `autopublicador-respaldo-${new Date().toISOString().slice(0, 10)}.json`
             document.body.appendChild(a); a.click(); a.remove()
             setTimeout(() => URL.revokeObjectURL(url), 1000)
-            setMensaje({ texto: '✓ Archivo de respaldo descargado.' })
+            setMensaje({ texto: 'Archivo de respaldo descargado' })
           }}>⬇️ Descargar archivo</button>
         )}
       </div>
@@ -136,7 +138,7 @@ export function Respaldo({ restaurado }: { restaurado: () => void }) {
       <textarea rows={3} value={pegado} onChange={(e) => setPegado(e.target.value)} placeholder="Pega aquí el respaldo copiado" aria-label="Respaldo pegado" />
       <div className="fila">
         <button type="button" className="boton secundario" disabled={!pegado.trim()} onClick={() => restaurar(pegado)}>Restaurar lo pegado</button>
-        <button type="button" className="boton secundario" onClick={() => archivo.current?.click()}>📂 Abrir archivo de respaldo</button>
+        <button type="button" className="boton secundario" onClick={() => archivo.current?.click()}><Ico i={FolderOpen} /> Abrir archivo de respaldo</button>
         <input ref={archivo} type="file" accept=".json,application/json,text/plain" hidden onChange={async (e) => {
           const f = e.target.files?.[0]
           if (f) restaurar(await f.text())

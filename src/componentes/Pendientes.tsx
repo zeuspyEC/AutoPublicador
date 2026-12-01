@@ -1,3 +1,5 @@
+import { Bell } from 'lucide-react'
+import { Ico } from './Ico'
 import { useState } from 'react'
 import { CAMPOS_PENDIENTE, listaCampos, type CampoPendiente, type Pendiente } from '../dominio/pendientes'
 
@@ -11,11 +13,11 @@ interface Props {
 }
 
 /** Avisos de datos por completar: cada dato que falta se escribe ahí mismo y se guarda en todo el sistema. */
-export function Pendientes({ lista, completar, abrir, textoAbrir = () => 'Abrir', titulo = 'Datos por completar', vacio = '✓ Todo al día: ningún vehículo tiene datos importantes por completar.' }: Props) {
+export function Pendientes({ lista, completar, abrir, textoAbrir = () => 'Abrir', titulo = 'Datos por completar', vacio = 'Todo al día: ningún vehículo tiene datos importantes por completar' }: Props) {
   const importantes = lista.filter((p) => p.importantes > 0).length
   return (
     <section className="pendientes" aria-label={titulo}>
-      <h3>🔔 {titulo} {lista.length > 0 && <small>({importantes ? `${importantes} con datos importantes` : `${lista.length} con detalles`})</small>}</h3>
+      <h3><Ico i={Bell} /> {titulo} {lista.length > 0 && <small>({importantes ? `${importantes} con datos importantes` : `${lista.length} con detalles`})</small>}</h3>
       {!lista.length ? <p className="aviso ok">{vacio}</p> : (
         <ul className="lista-pendientes">
           {lista.map((p) => (

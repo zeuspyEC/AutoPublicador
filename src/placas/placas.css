@@ -59,7 +59,7 @@
 .tabla { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .tabla caption { text-align: left; color: var(--texto-2); font-size: .85rem; padding-bottom: .3rem; }
 .tabla th, .tabla td { padding: .45rem .5rem; border-bottom: 1px solid var(--borde); text-align: left; vertical-align: top; }
-.tabla thead th { font-size: .8rem; text-transform: uppercase; letter-spacing: .03em; color: var(--texto-2); }
+.tabla thead th { font-size: .82rem; font-weight: 600; color: var(--texto-2); }
 .tabla tbody th { font-weight: 600; }
 .tabla .num { text-align: right; white-space: nowrap; }
 @media (max-width: 420px) { .tabla th, .tabla td { padding: .45rem .3rem; } .tabla thead th { letter-spacing: 0; } }
@@ -72,7 +72,7 @@
 
 .ficha { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: .55rem 1rem; margin: .3rem 0 0; }
 .ficha > div { border-bottom: 1px dashed var(--borde); padding-bottom: .35rem; min-width: 0; }
-.ficha dt { font-size: .78rem; color: var(--texto-2); text-transform: uppercase; letter-spacing: .03em; }
+.ficha dt { font-size: .82rem; color: var(--texto-2); }
 .ficha dd { margin: .1rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
 .ficha.compacta { margin-bottom: .6rem; }
 

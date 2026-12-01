@@ -1,9 +1,59 @@
 # Auditoría, diagnóstico y plan — AutoPublicador / Tu Primer Carro
 
-Versión 0.22.0 (app) · servidor y panel 1.2.0 · fecha: 2026-11-30.
+Versión 0.23.0 (app) · servidor y panel 1.3.0 · contrato app↔servidor 2 · fecha: 2026-11-30.
 Fases: **Auditoría → Diagnóstico → Plan → Respaldo y reversión → Implementación progresiva → Pruebas → Integración → Documentación**.
 El catálogo de mejoras (más de 100, con estado) está en [MEJORAS.md](MEJORAS.md). Este repositorio es público: aquí solo
 hay cifras, nunca placas, precios, claves ni direcciones del inventario real.
+
+---
+
+## 0. Auditoría de punta a punta con herramientas (2026-11-30)
+
+**Cómo se hizo.** Cuatro revisiones independientes, cada una con un agente especializado que leyó el código completo
+(y la de persistencia, además, **ejecutó** el servidor real en carpetas temporales para comprobar sus hallazgos):
+flujos de punta a punta (consulta, catálogo, pase, clave, respaldos, arranque), fallas silenciosas (errores tragados y
+valores «por defecto» que esconden un corte), seguridad y persistencia de datos. Cada hallazgo se verificó contra el
+código antes de corregirlo; los que se pudieron reproducir se reprodujeron primero (p. ej., el borrado con `../`
+**sí** borraba un archivo fuera del vehículo con la versión anterior).
+
+**Dónde se cortaba el flujo o se devolvía algo «por defecto», y cómo quedó:**
+
+| # | Corte encontrado | Efecto real | Estado |
+|---|---|---|---|
+| 1 | La cola sin conexión descartaba un cambio si el servidor respondía 401, 429, 500 o 503 (justo lo que responde la puerta con el teléfono reiniciándose) | Cambios perdidos en silencio | ✔ Se conservan y se reintentan; solo un dato inválido sale de la cola, y va a «No aceptados» (nunca se borra solo) |
+| 2 | Un vehículo guardado antes de v1.2.0 no tenía número de edición: el servidor «completaba» y respondía bien | Cambios de precio y estado ignorados en silencio (los 20 de producción) | ✔ Se guardan; si otro teléfono lo cambió, conflicto para elegir. Probado en el teléfono real |
+| 3 | Un «quitar» que llegaba tarde borraba lo que otro teléfono había cambiado o subido después, y borraba al instante | Pérdida de datos y fotos de otro vendedor | ✔ Quitar lleva la versión que la persona VEÍA; si cambió, no se quita. Lo quitado va a «Quitados» 30 días |
+| 4 | Si el SRI fallaba en los valores pendientes, la respuesta seguía como completa y se guardaba 6 h | El PDF decía «Sin valores pendientes» sin saberlo | ✔ Se marca incompleto, no se guarda y nunca dice «sin deudas» |
+| 5 | Un 403/429 del SRI se informaba como «la placa no existe» | Diagnóstico falso | ✔ Se prueba el respaldo; solo «no existe» si el SRI lo dijo |
+| 6 | La copia visible del teléfono iba a la carpeta compartida con la clave del negocio | Cualquier app con permiso de almacenamiento podía leerla | ✔ Esas copias salen sin la clave ni las contraseñas |
+| 7 | La clave del negocio quedaba en los registros que el rol «lector» del panel puede ver | Un lector podía tomar el control del catálogo | ✔ Tapada en registros, tareas y en lo que no es una terminal |
+| 8 | Importar una copia cortada o sin espacio no comprobaba nada y decía «Datos restaurados» | Datos a medias tras restaurar | ✔ Cada paso se comprueba; si algo falla vuelve solo a lo de antes. Probado en el teléfono |
+| 9 | Importar una copia completa revertía la clave del negocio | Teléfonos desconectados tras restaurar | ✔ Se conserva la vigente (`--con-clave` para traer la suya) |
+| 10 | La copia diaria fallida se reintentaba cada minuto, dejando una copia cortada por intento | Disco lleno de copias inútiles | ✔ Se escribe aparte, se lee de vuelta y se reintenta cada hora |
+| 11 | «Detener» a mano se volvía a encender solo a los 15 min; nadie revivía el túnel; «puerta conectada» se decía sin comprobarla | Servidor «sano» pero inalcanzable para el equipo | ✔ Detener respeta lo pedido; el resucitador revive el túnel; la puerta se comprueba con un pedido real |
+| 12 | Tras restaurar el servidor, los teléfonos mezclaban su copia con lo restaurado | Vehículos «fantasma» | ✔ «Generación» de los datos: cambia al restaurar y los teléfonos recargan todo |
+| 13 | Unir duplicados no subía la edición ni avisaba la baja; podía pasar de 15 fotos | Un teléfono viejo pisaba lo unido | ✔ Sube la edición, respeta las 15 fotos y lo que sobra queda en «Quitados» |
+| 14 | El pase repetido resucitaba vehículos quitados; decía «Listo» con errores | Vehículos vendidos que volvían | ✔ No los resucita y el informe dice los problemas |
+| 15 | La app nueva podía quedar adelante del servidor (se publica al subir, el teléfono se actualizaba a mano) | Cambios que el servidor no entendía | ✔ Contrato único versionado, la cola espera si el servidor quedó atrás y el teléfono se actualiza solo a la versión publicada (probado: se actualizó solo 2 veces) |
+| 16 | «Hacer principal» de una foto que aún se subía no llegaba al servidor; la última edición se perdía al cerrar la app; el alta masiva pisaba ediciones; «Probar servidor» daba por bueno un 404 | Datos y orden que no quedaban | ✔ Corregido y con prueba |
+| 17 | Borrar una foto con un identificador con `../` | Borraba archivos fuera del vehículo (con la clave) | ✔ Identificadores validados; reproducido y cerrado |
+| 18 | El PDF ponía un recuadro gris si una foto no cargaba | PDF incompleto sin aviso | ✔ Avisa cuántas fotos no cargaron |
+
+**Pendiente, con motivo** (no se oculta): copia automática **fuera** del teléfono (necesita decidir dónde: la PC por
+Tailscale o una nube; hoy hay copia visible en el mismo teléfono y descarga desde el panel) · secretos separados y límite
+de consultas en la puerta de Cloudflare (requieren volver a desplegar el Worker) · origen web exclusivo para la clave
+(hoy comparte origen con otras páginas de la misma cuenta de GitHub) · selección de fotos por vendedor · historial
+acumulado de vehículos en el servidor. Detalle en §7 y en MEJORAS.md.
+
+**Prueba real, no simulada.** `servidor-local/prueba_real.sh` corre en el teléfono (Android, Termux) el comando, el
+servidor, el panel y los respaldos de verdad en una instalación aparte (otros puertos y carpeta) y comprueba que
+producción quede intacta: **32/32** en el Galaxy S7 Edge (Android 8). La prueba del comando de respaldos también corre
+en el teléfono: **10/10**.
+
+**Para que no vuelva a pasar.** `src/contrato.json` es el contrato único entre app, servidor, puerta y pruebas
+(cabeceras, rutas, base del teléfono, límites, versión); `src/contrato.test.ts` falla si alguna pieza se desfasa
+(comprobado con una mutación). `npm run verificar` corre todo y el gancho de `git push` no deja subir si algo falla;
+GitHub no publica si fallan las pruebas del servidor.
 
 ---
 
@@ -52,8 +102,10 @@ conexión en cada uno hay que pasarlo al servidor desde ese mismo lugar («Pasar
 | D5 | Un teléfono bueno quedó bloqueado | El freno contaba cada intento, y una app con la clave vieja reintentaba | Freno por claves distintas (v0.21) |
 | D6 | «Se perdieron las fotos» | Estaban solo en el almacenamiento local de cada teléfono, sin pasar | Aviso claro en la app y pase seguro; nada se borra |
 | D7 | Respaldos poco útiles | Una sola copia completa diaria (55 MB cada una), sin verificar ni restaurar por partes | Puntos de restauración incrementales, verificables y por vehículo (v0.22) |
-| D8 | Dos verdades locales | Navegador y app instalada no comparten almacenamiento | Pase desde cada uno, idempotente; plan: cola sin conexión (MEJORAS SYN) |
-| D9 | En ediciones simultáneas gana el último guardado | No hay versión por vehículo | Plan: versión + conflicto visible (MEJORAS SYN-03/04) |
+| D8 | Dos verdades locales | Navegador y app instalada no comparten almacenamiento | Pase desde cada uno, idempotente; con servidor, cola sin conexión persistente y copia de lectura (v0.23) |
+| D9 | En ediciones simultáneas gana el último guardado | No había versión por vehículo | Versión por vehículo, combinación de tres vías y conflicto campo por campo (v0.23) |
+| D10 | Fallas que no se veían (ver §0) | Errores tragados y respuestas «por defecto» en cola, consultas, importación y respaldos | Corregidas con prueba; lo no aceptado queda a la vista |
+| D11 | App, servidor y pruebas se desfasaban al cambiar algo | Cada pieza repetía por su cuenta las mismas definiciones | Contrato único + verificación antes de subir y de publicar + servidor que sigue a la versión publicada |
 
 ## 3. Plan y estado por fases
 
@@ -63,15 +115,14 @@ conexión en cada uno hay que pasarlo al servidor desde ese mismo lugar («Pasar
 | 2. Diagnóstico | ✔ | §2: causas raíz verificadas con los datos del servidor |
 | 3. Plan | ✔ | Este documento + [MEJORAS.md](MEJORAS.md) |
 | 4. Respaldo y reversión | ✔ | Copia completa previa (54,7 MB) guardada en el teléfono y fuera de él; copia de la base antes de cada unión; puntos de restauración antes de restaurar; `autopublicador revertir` para el código |
-| 5. Implementación progresiva | ✔ v0.22 · siguen fases B–G | Pase seguro, revisión de duplicados, historial, puntos de restauración y panel. Pendiente: sin conexión, fotos por vendedor, rediseño |
-| 6. Pruebas | ✔ | App 440 (+8 omitidas), servidor 29, panel 30, respaldos 7, Worker 24, E2E del pase con dos «teléfonos» y del panel en Chrome a 390 px |
-| 7. Integración | ✔ | Teléfono-servidor actualizado (huellas completadas para las 125 fotos; primer punto verificado: 129 archivos), Worker desplegado, página publicada |
-| 8. Documentación | ✔ | Este documento, MEJORAS.md, LEEME del teléfono, CONTEXTO (bitácora v0.22.0) |
+| 5. Implementación progresiva | ✔ v0.22 y v0.23 | v0.22: pase seguro, revisión de duplicados, historial, puntos de restauración y panel. v0.23: sin conexión (fase B), rediseño con la identidad del PDF (fase D), correcciones de la auditoría de punta a punta (§0), motos y carros por separado, papelera, contrato único |
+| 6. Pruebas | ✔ | App 460 (+8 omitidas, incluye la de contrato), servidor 42, SRI simulado 5, panel 31, respaldos 14, comando del teléfono 10, Worker 24, 11 de punta a punta con navegadores reales (la de sin conexión: 10 escenarios con dos teléfonos) y **32 reales en el teléfono** |
+| 7. Integración | ✔ | Teléfono-servidor al día (se actualiza solo a la versión publicada), página publicada, GitHub corre las pruebas del servidor antes de publicar |
+| 8. Documentación | ✔ | Este documento, MEJORAS.md, LEEME del teléfono, CONTEXTO (bitácora v0.23.0) |
 
-**Siguientes fases** (detalle en MEJORAS.md): **B** sin conexión con cola persistente y conflictos visibles · **C**
-repertorio compartido de fotos y selección por vendedor con procedencia · **D** rediseño con la identidad del PDF
-(azul marino y amarillo) · **E** historial de cambios visible en la app · **F** copia independiente fuera del teléfono ·
-**G** pase guiado navegador/app instalada.
+**Siguientes fases** (detalle en MEJORAS.md): **C** selección de fotos por vendedor sobre el repertorio compartido ·
+**E** historial de cambios visible en la app · **F** copia automática fuera del teléfono (decidir dónde) · secretos
+separados y límite de consultas en la puerta (volver a desplegar el Worker).
 
 ## 4. Pase seguro de los teléfonos al servidor
 
@@ -97,70 +148,92 @@ repertorio compartido de fotos y selección por vendedor con procedencia · **D*
 - **Restaurar todo**: verifica el punto, guarda lo actual (punto + copia completa), apaga, aparta los datos de ahora y enciende con los del punto (`autopublicador restaurar ID [--con-ajustes]` o el panel).
 - **Restaurar un vehículo**: por la API del propio servidor (queda en el historial y el equipo lo ve al instante): vuelven sus datos y las fotos que falten; las que ya están no se duplican y las agregadas después se conservan. Antes guarda un punto, así que se puede deshacer.
 - **Pruebas reales**: un vehículo borrado con sus fotos vuelve idéntico byte a byte (`pruebas_respaldos.py`); en el teléfono, el punto se verificó completo (129 archivos).
-- **Pendiente**: una copia independiente **fuera** del teléfono (MEJORAS RES-11).
+- **Ensayo semanal real**: el último punto se restaura en un servidor aparte (otro puerto, otra carpeta) y se comparan vehículos y el sha256 de cada foto; el resultado se ve en el panel.
+- **Copias completas a prueba de cortes**: se escriben aparte, se leen de vuelta antes de llevar su nombre y, si fallan, se reintentan cada hora. Importar comprueba cada paso y el espacio libre, conserva la clave vigente y, si algo falla, vuelve a lo de antes.
+- **Papelera («Quitados»)**: quitar un vehículo no borra; vuelve con sus fotos durante 30 días.
+- **Copia visible en el teléfono** (Almacenamiento interno → AutoPublicador): fotos por vehículo en el orden del catálogo, las 3 copias completas más recientes **sin** la clave ni las contraseñas y la lista de vehículos; se pone al día sola tras cada punto. Sobrevive a desinstalar Termux, **no** a perder el teléfono.
+- **Pendiente**: una copia automática **fuera** del teléfono (MEJORAS RES-11): falta decidir el destino (la PC por Tailscale o una nube). Mientras tanto, «Descargar» en el panel o copiar la carpeta visible a una computadora.
 
-## 6. Escenarios
+## 6. Escenarios (los 18 del §13 de la solicitud)
 
-| # | Escenario | Qué pasa | Qué hacer |
-|---|---|---|---|
-| 1 | Se apaga o reinicia el teléfono-servidor | Arranca solo; el resucitador revisa cada 15 min; el punto programado que faltó se hace al volver | Nada (dejarlo cargando) |
-| 2 | Se cae el internet de la casa | La app muestra «Sin conexión… reintentando»; la dirección fija responde un aviso claro; el túnel se vuelve a registrar solo | Esperar; el equipo puede seguir en modo local |
-| 3 | Un vendedor sin señal | Trabaja en su teléfono (modo local) | Al volver la señal: «Pasar de este teléfono al servidor» (no duplica) |
-| 4 | Dos vendedores editan el mismo vehículo a la vez | Hoy gana el último guardado, pero queda en el historial con el dispositivo | Plan SYN-03/04: versión y conflicto visible |
-| 5 | Se pasa lo mismo dos veces, o desde el navegador y desde la app | Nada se duplica; las diferencias van al informe | Revisar el informe |
-| 6 | La misma placa escrita de dos formas | Aparece en «Revisión del catálogo» | Elegir cuál se queda y «Unir» (con copia previa) |
-| 7 | La misma foto en otro tamaño | No se sube; si ya estaba, aparece en la revisión | «Quitar esta» en la que sobra |
-| 8 | Se borra un vehículo por error | — | Panel → Respaldos y recuperación → «Un vehículo…» (o `autopublicador restaurar ID --placa …`) |
-| 9 | La base se daña | No se crean puntos con una base dañada | Restaurar todo desde el último punto verificado |
-| 10 | Se pierde o se daña el teléfono-servidor | Los datos están en sus respaldos | Hoy: migración desde una copia exportada; plan RES-11: copia fuera del teléfono |
-| 11 | Se filtra la clave del negocio | — | `autopublicador clave-nueva` y compartir el enlace nuevo |
-| 12 | Pasar a un servidor más grande | La dirección fija sigue igual | `exportar` → `importar --con-ajustes` en el nuevo; nadie cambia nada en su teléfono |
-| 13 | Se llena el almacenamiento | Aviso en el panel (<10 % libre); la retención ralea puntos | Revisar las métricas del panel |
-| 14 | Una actualización falla | Vuelve sola a la versión anterior | `autopublicador revertir` si hiciera falta |
-| 15 | La app instalada quedó abierta con la versión anterior | Muestra el botón viejo «Pasar N de este teléfono…» | Cerrarla y abrirla: el botón nuevo dice «Pasar de este teléfono al servidor (N)» |
-| 16 | Cloudflare no responde | La dirección fija no funciona | El equipo con Tailscale sigue entrando; los demás, modo local y pasar después |
-| 17 | Se desinstala la app instalada | Su copia local se pierde | Pasar antes al servidor |
+Para cada uno: el riesgo, lo que hace el sistema, cómo está resuelto y la prueba que lo demuestra. «Real» = probado en
+el teléfono-servidor (Android); «E2E» = navegadores reales contra un servidor de prueba; «servidor»/«respaldos»/
+«comando» = pruebas automáticas de esas partes.
 
-## 7. Criterios de aceptación
+| # | Escenario | Riesgo | Comportamiento | Solución técnica | Prueba |
+|---|---|---|---|---|---|
+| 1 | Dos usuarios registran a la vez la misma placa | Uno pisa al otro | El segundo recibe lo que ya está: lo distinto se combina solo o se elige campo por campo | Versión por vehículo: base 0 contra uno existente = conflicto (409), combinación de tres vías | servidor `test_misma_placa_registrada_en_dos_telefonos`; E2E `sin-conexion` |
+| 2 | Dos usuarios agregan fotos al mismo vehículo | Fotos perdidas o repetidas | Quedan todas, una sola vez cada una; tope de 15 | sha256 por vehículo (la misma foto no se guarda dos veces); avisos en tiempo real | servidor `test_la_misma_foto_no_se_guarda_dos_veces`; E2E `tiempo-real`, `sincronia` |
+| 3 | Una subida se interrumpe a mitad | Foto cortada o perdida | El servidor rechaza la foto incompleta; el teléfono la conserva y reintenta (hasta 3 veces, como operación nueva) | `X-Sha256` + cola persistente + `X-Operacion` | servidor `test_foto_incompleta_se_rechaza`; E2E `sin-conexion` |
+| 4 | El servidor se reinicia durante una transferencia | Cambio perdido o aplicado dos veces | El cambio queda «por subir» y se envía al volver; un reintento no repite nada | Errores 5xx/503 se reintentan; idempotencia por operación | E2E `sin-conexion` (503); real: el vigilante lo enciende en segundos |
+| 5 | El servidor se reinicia mientras se genera un PDF | PDF con fotos faltantes sin saberlo | El PDF se genera en el teléfono; si una foto no carga sale un recuadro gris **y se avisa** para volver a generarlo | Espera hasta 15 s cada foto y cuenta las que no cargaron | revisión de código; generación del PDF en E2E `catalogo` |
+| 6 | Una actualización falla a medias | Servidor roto o desfasado de la app | Vuelve sola a la versión anterior; esa versión no se reintenta; la app espera si el servidor quedó atrás | `actualizar` compila todo, reinicia y comprueba lectura del catálogo y contrato; contrato versionado | real: 4 actualizaciones (2 automáticas); E2E «servidor atrasado» |
+| 7 | Se restaura un respaldo antiguo | Clave vieja, teléfonos con datos fantasma | Se conserva la clave vigente; los teléfonos recargan todo | «Generación» de los datos; `--con-clave` solo a pedido | comando (clave, generación); real (`prueba_real.sh`) |
+| 8 | Un dispositivo pasa días sin internet | Cambios perdidos o que pisan a otros | Trabaja con su copia; al volver se envía todo; lo que chocó se elige; un «quitar» tardío no borra lo ajeno | Cola persistente, copia de lectura, versión por vehículo, quitar con versión | E2E `sin-conexion` (10 escenarios, dos teléfonos) |
+| 9 | El servidor cambia de IP | El equipo pierde el acceso | La dirección fija sigue igual; el túnel se vuelve a registrar solo | Puerta de Cloudflare + registro con reintento cada 2 min + comprobación real | producción; Worker 24 pruebas |
+| 10 | Se agota el almacenamiento | Copias o restauraciones a medias | No se reemplaza nada a medias; avisa; las copias fallidas no ocupan espacio | Copias que se leen de vuelta, importar con chequeo de espacio, retención, métricas del panel (<10 % libre) | comando (copia cortada); respaldos (métricas) |
+| 11 | Una foto o un vehículo se elimina por error | Pérdida | Un vehículo quitado vuelve desde «Quitados» con sus fotos (30 días); cualquier cosa, desde un punto de restauración | Papelera + restauración por vehículo con orden | servidor `test_quitar_va_a_la_papelera_y_se_devuelve`; respaldos (orden y foto principal); real |
+| 12 | Una aplicación antigua intenta conectarse | Datos mezclados o rechazados | Sin las cabeceras nuevas funciona como antes; una app nueva con un servidor viejo espera y lo dice | Contrato versionado en `/salud`; compatibilidad hacia atrás | servidor (sin cabecera = como antes); E2E «servidor atrasado» |
+| 13 | La clave caduca o cambia mientras se trabaja | Cambios perdidos | Los cambios esperan en el teléfono («La clave del negocio no es correcta»); con la clave nueva se envían | 401/429 se reintentan cada 2 min, nunca se descartan | revisión de código; servidor (401 y freno) |
+| 14 | Se repite una operación por un reintento automático | Duplicados | Se responde lo mismo sin repetirla | `X-Operacion` recordada 30 días | servidor `test_operacion_repetida_no_duplica`; real |
+| 15 | Hay datos locales y centrales diferentes | Pisar lo bueno | Lo que no choca se combina solo; lo que choca se elige; tras una restauración se recarga todo | Combinación de tres vías + conflicto campo por campo + generación | E2E `sin-conexion`; app `repositorio.test.ts` |
+| 16 | Se intenta fusionar una placa escrita de dos formas | Unir dos vehículos distintos o perder fotos | Nunca se une sola; se confirma; copia previa; lo que no cabe queda en «Quitados» | Revisión del catálogo + unión confirmada que sube la edición | servidor `test_revision_y_union…`; E2E `migracion` |
+| 17 | Se pierde la conexión durante una migración | Pase a medias o duplicado | Se repite y continúa sin duplicar; el informe dice los problemas | Pase idempotente y reanudable | E2E `migracion` |
+| 18 | El navegador y el APK tienen datos distintos | Dos verdades | Cada uno pasa lo suyo; el servidor es la verdad común | Almacenamientos separados reconocidos; pase por cada entorno | E2E `migracion` (dos «teléfonos») |
+
+Escenarios adicionales que también se cubren: Cloudflare no responde (Tailscale y modo sin conexión), se filtra la clave
+(`autopublicador clave-nueva`; la copia vieja ya no la revierte), migrar a un servidor más grande (`exportar` →
+`importar --con-ajustes`), la base se daña (no se crean puntos con una base dañada; `/salud` lo detecta y el vigilante
+reinicia), se desinstala Termux (copia visible en el almacenamiento compartido).
+
+## 7. Criterios de aceptación (los 25 del §16 de la solicitud)
+
+✔ cumplido y demostrado · ◐ cumplido en parte (se dice qué falta) · ✘ pendiente.
 
 | # | Criterio | Estado | Evidencia |
 |---|---|---|---|
-| CA-01 | Pasar datos nunca borra nada del teléfono | ✔ | `migracion.ts`; E2E `migracion.cjs` |
-| CA-02 | Repetir el pase no duplica vehículos ni fotos | ✔ | E2E: segundo pase sin nada nuevo |
-| CA-03 | El pase se puede retomar si se corta | ✔ | Informe guardado por vehículo; repetible |
-| CA-04 | Informe con vehículos (detectados, nuevos, ya estaban, completados, para revisar), fotos (detectadas, subidas, verificadas, ya estaban, casi iguales, fallidas) y errores | ✔ | `InformeMigracionVista` |
-| CA-05 | Cada foto subida se verifica por su contenido | ✔ | `X-Sha256`; prueba de foto incompleta |
-| CA-06 | La misma foto en otro tamaño no se duplica | ✔ | E2E + medición con 125 fotos reales |
-| CA-07 | Placas equivalentes se marcan y nunca se unen solas | ✔ | Prueba del servidor y E2E |
-| CA-08 | Unir duplicados exige confirmación y guarda antes una copia | ✔ | `/catalogo/unir`; E2E |
-| CA-09 | El servidor conserva precio anterior y correcciones manuales | ✔ | Prueba del servidor y E2E |
-| CA-10 | Ante datos distintos no gana el último: se conserva y se informa | ✔ pase · ◐ edición simultánea | Informe de conflictos; plan SYN-03/04 |
-| CA-11 | Historial de cambios con origen y sin claves | ✔ | `/cambios`; E2E comprueba que no aparece la clave |
-| CA-12 | El perfil del vendedor es local, aparte y se conserva | ✔ | `ap.perfil` no se envía; el pase no lo toca |
-| CA-13 | Se mantiene «Clave del negocio» + «Guardar y reconectar» | ✔ | `Catalogo.tsx`; E2E `catalogo-servidor.cjs` |
-| CA-14 | Ninguna función de Google en la app | ✔ | Código y pruebas |
-| CA-15 | La interfaz no muestra detalles internos (carpetas, puertos, IP) | ✔ | Textos revisados |
-| CA-16 | Puntos de restauración 3 veces al día con deduplicación | ✔ | Teléfono: segundo punto 0 B |
-| CA-17 | Retención 7 días / 4 semanas / 6 meses | ✔ | `Retencion` en `pruebas_respaldos.py` |
-| CA-18 | Restauración completa y por vehículo, con punto previo para deshacer | ✔ | Pruebas de respaldos y del panel |
-| CA-19 | Prueba real de restauración | ✔ | Vehículo borrado vuelve idéntico byte a byte |
-| CA-20 | Métricas de tamaño de los respaldos | ✔ | Panel y `autopublicador puntos` |
-| CA-21 | Las pruebas existentes se conservan y aumentan | ✔ | App 440, servidor 29, panel 30, respaldos 7, Worker 24, E2E |
-| CA-22 | Dirección fija https que oculta la IP y permite migrar sin tocar los teléfonos | ✔ | v0.21; prueba en producción |
-| CA-23 | Todo funciona con la PC apagada | ✔ | Servidor, puerta y página no dependen de la PC |
-| CA-24 | Modo sin conexión con cola persistente y reglas de conflicto | ✘ pendiente | Fase B (MEJORAS SYN) |
-| CA-25 | Identidad visual del PDF (azul marino y amarillo) en todas las apps | ✘ pendiente | Fase D (MEJORAS UI) |
+| 1 | La clave del negocio se introduce y gestiona desde el bloque de conexión del catálogo | ✔ | «Clave del negocio» + «Guardar y reconectar»; «Probar» solo dice conectado si leyó el catálogo; E2E `catalogo-servidor` |
+| 2 | El perfil local del vendedor se conserva | ✔ | `ap.perfil` nunca se envía; conectar, desconectar o pasar datos no lo tocan |
+| 3 | Navegador, APK y servidor se identifican como almacenamientos distintos | ✔ | §1; la app dice «Solo en este teléfono» y el pase es por entorno |
+| 4 | Los datos locales pueden migrarse sin perder información | ✔ | Pase que nunca borra ni pisa y no resucita lo quitado; E2E `migracion` |
+| 5 | Las fotos llegan completas y quedan almacenadas | ✔ | sha256 de cada foto, reintento si llega cortada, copia de lectura, puntos y copia visible; real |
+| 6 | Repetir una migración no genera duplicados | ✔ | E2E `migracion` (segundo pase sin nada nuevo) |
+| 7 | Una placa ya registrada se reconoce y recibe fotos en el mismo vehículo | ✔ | Pase «completar»; fotos solo de vehículos que existen; servidor y E2E |
+| 8 | Las coincidencias ambiguas no se fusionan ni eliminan solas | ✔ | Revisión del catálogo; unir pide confirmación y guarda copia; nada se une solo |
+| 9 | Cada vendedor prepara su selección de fotos sin borrar el repertorio compartido | ◐ | Cada teléfono elige sus vehículos y su PDF sin tocar el catálogo; **falta** elegir fotos por vendedor (fase C) |
+| 10 | Los dispositivos autorizados consultan la misma información central | ✔ | Servidor del negocio + tiempo real + contrato único; E2E `tiempo-real`, `sincronia` |
+| 11 | La app trabaja localmente durante una interrupción | ✔ | Copia de lectura + app guardada en el teléfono; E2E `sin-conexion` |
+| 12 | Los cambios pendientes se sincronizan al volver la conexión | ✔ | Cola persistente e idempotente; conflictos campo por campo; E2E `sin-conexion` |
+| 13 | Reiniciar o trasladar el servidor no pierde datos | ✔ | Vigilante, resucitador, importación que comprueba cada paso, `exportar`/`importar`; real 32/32 |
+| 14 | Las credenciales se renuevan de manera controlada | ✔ | `autopublicador clave-nueva`; los cambios esperan en el teléfono con la clave vieja (nada se pierde); restaurar no revierte la clave; clave tapada en registros |
+| 15 | Los bloqueos no perjudican a dispositivos legítimos que reintentan una clave antigua | ✔ | Solo cuentan claves **distintas**; con la clave correcta se entra aunque la IP esté frenada; la app reintenta cada 2 min; servidor `Proteccion` |
+| 16 | Los respaldos se restauran y verifican, con datos y fotos | ✔ | Puntos verificados, ensayo semanal real, restaurar todo y por vehículo; respaldos 15 y real |
+| 17 | Historial acumulativo sin duplicados por consultas repetidas, con procedencia y cambios | ◐ | Historial de cambios por vehículo con dispositivo de origen y sin ediciones repetidas si nada cambió; «Placas consultadas» por teléfono; **falta** un historial acumulado de vehículos en el servidor |
+| 18 | Desde la app se ven los puntos, su tamaño, contenido y verificación | ✔ | Panel: puntos, métricas reales, «Verificar», ensayo; `autopublicador puntos` |
+| 19 | Restauración completa y selectiva de vehículos y fotos | ✔ | Restaurar todo; un vehículo (con su orden y foto principal); «Quitados» 30 días |
+| 20 | La rotación conserva diarios, semanales y mensuales sin borrar la última copia válida | ✔ | 7 días / 4 semanas / 6 meses; podar verifica el punto más reciente antes de borrar; respaldos `Retencion` |
+| 21 | Existe una copia independiente del servidor o se documenta por qué no | ◐ | Copia visible en el almacenamiento compartido (sobrevive a desinstalar Termux) y descarga desde el panel; **falta** la copia automática fuera del teléfono: hay que decidir el destino (§5) |
+| 22 | Los registros permiten investigar operaciones y errores | ✔ | Historial de cambios con origen; errores inesperados con traza en el registro; auditoría del panel; registros rotados y sin la clave |
+| 23 | Todas las apps tienen identidad coherente con los PDF | ✔ | Marino y amarillo, Barlow, cabecera con logo; pase de pulido unslop (íconos de un solo juego, sin emoji en la interfaz); E2E `apariencia` (contrastes) |
+| 24 | Las pruebas existentes siguen funcionando y la cobertura nueva está documentada | ✔ | §3 (cifras) y §8; `npm run verificar` las corre todas |
+| 25 | No se eliminaron funciones ni datos necesarios | ✔ | Nada se quitó; quitar un vehículo ahora es reversible |
 
 ## 8. Cómo comprobarlo
 
 ```bash
-npx vitest run                                   # app (440)
-npm run build && node pruebas/e2e/migracion.cjs  # pase con dos «teléfonos», revisión y unión
-cd servidor-local
-.venv/Scripts/python pruebas_servidor.py         # servidor (29)
-.venv/Scripts/python pruebas_admin.py            # panel (30)
-.venv/Scripts/python pruebas_respaldos.py        # puntos de restauración (7, con restauración real)
+npm run verificar                    # rápida (2–4 min): tipos, app + contrato, servidor, SRI, panel, respaldos, comando
+npm run verificar -- --completa      # además las 11 de punta a punta con navegadores reales (~10 min)
 ```
 
-En el teléfono-servidor: `autopublicador revisar` · `autopublicador puntos` · `autopublicador restaurar` (sin
-argumentos muestra los puntos y cómo usarlo).
+El gancho de `git push` corre la rápida y no deja subir si algo falla; GitHub corre las de la app y las del servidor antes
+de publicar.
+
+En el teléfono-servidor (de verdad, sin tocar producción):
+
+```bash
+bash ~/autopublicador/codigo/servidor-local/prueba_real.sh      # 32 comprobaciones de punta a punta en Android
+bash ~/autopublicador/codigo/servidor-local/pruebas_comando.sh  # restaurar e importar con datos de prueba (10)
+```
+
+Y para el día a día: `autopublicador revisar` · `autopublicador puntos` · `autopublicador restaurar` (sin argumentos
+muestra los puntos y cómo usarlo) · `autopublicador copia-visible`.

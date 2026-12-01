@@ -60,7 +60,7 @@ form { display: grid; gap: .7rem; }
 .casilla input { width: auto; min-height: 0; }
 .cifras { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: .6rem; }
 .cifra { background: var(--superficie-2); border-radius: 10px; padding: .55rem .7rem; min-width: 0; }
-.cifra small { display: block; color: var(--texto-2); font-size: .78rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+.cifra small { display: block; color: var(--texto-2); font-size: .78rem; font-weight: 600; }
 .cifra strong { display: block; font-size: 1.05rem; overflow-wrap: anywhere; }
 .cifra .barra-uso { height: 6px; border-radius: 3px; background: var(--borde); margin-top: .35rem; overflow: hidden; }
 .cifra .barra-uso span { display: block; height: 100%; background: var(--primario); }
@@ -76,7 +76,7 @@ form { display: grid; gap: .7rem; }
 .tarea p { margin: .6rem 0 0; font-weight: 600; }
 .tabla { width: 100%; border-collapse: collapse; font-size: .88rem; }
 .tabla th, .tabla td { text-align: left; padding: .4rem .45rem; border-bottom: 1px solid var(--borde); vertical-align: top; overflow-wrap: anywhere; }
-.tabla th { color: var(--texto-2); font-size: .78rem; text-transform: uppercase; }
+.tabla th { color: var(--texto-2); font-size: .78rem; }
 .envoltura-tabla { overflow-x: auto; }
 .config { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
 .config .explica { font-weight: 400; font-size: .8rem; color: var(--texto-2); }

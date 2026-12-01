@@ -38,7 +38,7 @@ from typing import Any
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 2  # 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación

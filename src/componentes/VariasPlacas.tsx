@@ -1,3 +1,5 @@
+import { CircleCheck, CircleX } from 'lucide-react'
+import { Ico } from './Ico'
 import { useState } from 'react'
 import type { Ajustes, Perfil } from '../dominio/tipos'
 import { almacen } from '../servicios/almacen'
@@ -52,7 +54,7 @@ export function VariasPlacas({ perfil, ajustes, alGuardar }: Props) {
           {resultados.map((r) => (
             <li key={r.placa}>
               <span className="chapa">{r.placa}</span>{' '}
-              {r.ok ? `✅ ${r.publicacion?.titulo}` : `❌ ${r.error}`}
+              {r.ok ? <><Ico i={CircleCheck} /> {r.publicacion?.titulo}</> : <><Ico i={CircleX} /> {r.error}</>}
             </li>
           ))}
         </ul>

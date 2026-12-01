@@ -1,3 +1,5 @@
+import { TrendingDown, X } from 'lucide-react'
+import { Ico } from './Ico'
 import { useRef, useState } from 'react'
 import { motivoInvalida, partirLista } from '../dominio/etiquetas'
 import { TIPO_MOTO, type Origen, type Origenes, type Vehiculo } from '../dominio/tipos'
@@ -85,7 +87,7 @@ export function FormVehiculo({ v, origenes, faltantes, cambiar, cambiarPrecio, e
       <datalist id="lista-combustible"><option>Gasolina</option><option>Diésel</option><option>Híbrido</option><option>Eléctrico</option></datalist>
       {+v.precioAnterior > +v.precio && +v.precio > 0 ? (
         <p className="aviso ok rebaja" role="status">
-          🔻 Bajó de precio: antes ${miles(v.precioAnterior)} → ahora ${miles(v.precio)}. Los títulos «Nuevo precio», las descripciones y las respuestas lo anuncian.{' '}
+          <Ico i={TrendingDown} /> Bajó de precio: antes ${miles(v.precioAnterior)} → ahora ${miles(v.precio)}. Los títulos «Nuevo precio», las descripciones y las respuestas lo anuncian.{' '}
           <button type="button" className="enlace" onClick={() => cambiar('precioAnterior', '')}>No anunciar la rebaja</button>
         </p>
       ) : !v.precio && <p className="aviso">Escribe el precio: todos los títulos lo llevan junto a tu número.</p>}
@@ -95,7 +97,7 @@ export function FormVehiculo({ v, origenes, faltantes, cambiar, cambiarPrecio, e
         <div className="chips">
           {v.equipamiento.map((e) => (
             <button key={e} type="button" className="chip activo" title="Quitar" onClick={() => cambiar('equipamiento', v.equipamiento.filter((x) => x !== e))}>
-              {e} ✕
+              {e} <Ico i={X} />
             </button>
           ))}
           <form className="agregar" onSubmit={(ev) => { ev.preventDefault(); agregarEquipo() }}>
@@ -126,7 +128,7 @@ export function FormVehiculo({ v, origenes, faltantes, cambiar, cambiarPrecio, e
             <button type="button" className="icono" aria-label={`Eliminar la etiqueta ${e}`} onClick={() => {
               if (!confirm(`¿Eliminar la etiqueta «${e}» de tu lista?`)) return
               guardarEtiquetas(etiquetas.filter((y) => y !== e)); cambiar('etiquetas', v.etiquetas.filter((y) => y !== e))
-            }}>✕</button>
+            }}><Ico i={X} /></button>
           </span>
         ))}
       </div>
