@@ -1,5 +1,11 @@
 // Tipos del dominio: el vendedor (perfil), el vehículo y de dónde salió cada dato.
 
+/** Moto, scooter, cuadrón o tricimoto según su tipo/carrocería (una sola definición para el catálogo y AutoPublicador):
+ * sin puertas ni tracción y con el cilindraje en cc. «Crossover» NO es moto. */
+export const TIPO_MOTO = /\bmoto|scooter|cuadr[oó]n|tricimoto|enduro|motoneta|chopper|pistera/i
+/** Placa de moto en Ecuador: dos letras, tres números y una letra (AB123C). */
+export const PLACA_MOTO = /^[A-Z]{2}\d{3}[A-Z]$/
+
 /** Forma de escribir el teléfono para que Facebook no lo oculte (nunca se publica «limpio»). */
 export type EstiloTelefono = 'guiones' | 'puntos' | 'diagonales' | 'mixto' | 'emoji'
 

@@ -4,7 +4,7 @@
 import { formatearTelefono } from './telefono'
 import { aplicarCambios, type Seleccion } from './retoques'
 import { beneficiosCoherentes, contradice, faltanEn, notasCoherentes, propias, vigentes } from './etiquetas'
-import { UBICACION_PREDETERMINADA, type Beneficio, type Perfil, type RespuestaPropia, type Vehiculo } from './tipos'
+import { TIPO_MOTO, UBICACION_PREDETERMINADA, type Beneficio, type Perfil, type RespuestaPropia, type Vehiculo } from './tipos'
 
 export interface Variante {
   id: string
@@ -48,6 +48,8 @@ function nombreVehiculo(v: Vehiculo, conVersion = true): string {
 /** «1.6» → «1.6L»; en motos el cilindraje va en cc («150 cc») y se deja igual. */
 function motorL(v: Vehiculo) { return v.motor ? (/cc$/i.test(v.motor) ? v.motor : `${v.motor}L`) : '' }
 function anioCorto(v: Vehiculo) { return v.anio ? v.anio.slice(2) : '' }
+/** El ícono del vehículo en títulos y descripciones: 🏍️ si es moto, 🚗 si no. */
+function icono(v: Vehiculo) { return TIPO_MOTO.test(v.carroceria) ? '🏍️' : '🚗' }
 function matriculaCorta(v: Vehiculo) { return v.matricula ? mayus(v.matricula) : '' }
 function transmision(v: Vehiculo) { return v.transmision ? mayus(v.transmision) : '' }
 function equipoTitulo(v: Vehiculo, n = 2) {
@@ -150,7 +152,7 @@ export function titulos(c: Contexto): (Variante & { grupo: string })[] {
   agregar('vendo', 'gancho-cambio', [v.recibeCambio ? 'VENDO//CAMBIO 🔥' : 'VENDO 🔥', fijo(N), fijo(A), M, conP((p) => p), mat, T, prueba, '💯'])
   agregar('vendo', 'explosion', [v.recibeCambio ? 'VENDO//CAMBIO 💥' : 'EN VENTA 💥', fijo(NV), fijo(A), conP((p) => p), v.matricula ? matriculaCorta(v) : '', prueba, '💯✅'])
   agregar('vendo', 'se-vende', ['SE VENDE', fijo(NV), fijo(A), conP((p) => `EN ${p}`), '✅', M, T, km])
-  agregar('vendo', 'vendo-hermoso', ['🚗 VENDO HERMOSO', fijo(N), fijo(A), conP((p) => `· ${p}`), M, T, v.color ? mayus(v.color) : ''], '📞')
+  agregar('vendo', 'vendo-hermoso', [`${icono(v)} VENDO HERMOSO`, fijo(N), fijo(A), conP((p) => `· ${p}`), M, T, v.color ? mayus(v.color) : ''], '📞')
   if (v.recibeCambio) {
     agregar('cambio', 'recibo-auto', ['💥 RECIBO TU AUTO O MOTO 🔄', fijo(N), fijo(A), conP((p) => p), M])
     agregar('cambio', 'cambio-moto', ['CAMBIO POR MOTO O CARRO 🏍️🚗', fijo(N), fijo(A), conP((p) => p), mat])
@@ -167,8 +169,8 @@ export function titulos(c: Contexto): (Variante & { grupo: string })[] {
     agregar('remate', 'precio-remate', ['🔨 PRECIO DE REMATE', fijo(P), fijo(N), fijo(A), M, T])
     agregar('remate', 'remato-ya', ['REMATO YA 🔥', fijo(N), fijo(A), M, fijo(P), prueba], '💬')
     agregar('llevate', 'llevate', ['🔑 LLÉVATE ESTE', fijo(N), fijo(A), fijo(`POR SOLO ${P}`), M, T])
-    agregar('llevate', 'llevalo-hoy', ['¡LLÉVALO HOY! 🚗', fijo(NV), fijo(A), fijo(P), mat])
-    agregar('llevate', 'llevatelo', ['🚗 LLÉVATELO', fijo(`EN ${P}`), fijo(N), fijo(A), M, entrega ? '| ENTREGA INMEDIATA 🔑' : T])
+    agregar('llevate', 'llevalo-hoy', [`¡LLÉVALO HOY! ${icono(v)}`, fijo(NV), fijo(A), fijo(P), mat])
+    agregar('llevate', 'llevatelo', [`${icono(v)} LLÉVATELO`, fijo(`EN ${P}`), fijo(N), fijo(A), M, entrega ? '| ENTREGA INMEDIATA 🔑' : T])
     agregar('llevate', 'manejalo', ['🛞 MANÉJALO HOY', fijo(N), fijo(A), fijo(P), T, prueba], '📞')
     agregar('ganga', 'precio-ocasion', ['💰 PRECIO DE OCASIÓN', fijo(N), fijo(A), fijo(P), M, mat])
     agregar('ganga', 'ganga', ['🤑 GANGA', fijo(NV), fijo(A), fijo(`SOLO ${P}`), T, km])
@@ -192,7 +194,7 @@ export function titulos(c: Contexto): (Variante & { grupo: string })[] {
   agregar('pregunta', 'buscas', [`¿BUSCAS ${carro === 'MOTO' ? 'UNA' : 'UN'} ${carro} CONFIABLE? 👀`, fijo(N), fijo(A), conP((p) => p), M])
   agregar('pregunta', 'primer-carro', [carro === 'MOTO' ? '¿TU PRIMERA MOTO? 🏍️' : '¿TU PRIMER CARRO? 🚗', fijo(N), fijo(A), conP((p) => p), T, prueba])
   if (v.recibeCambio) agregar('pregunta', 'cambias', ['¿QUIERES CAMBIAR DE CARRO? 🔄', fijo(N), fijo(A), conP((p) => p), 'RECIBO EL TUYO'], '💬')
-  agregar('directo', 'directo', ['🚗', fijo(N), fijo(A), M, T, conP((p) => p), v.matricula ? '| MATRÍCULA AL DÍA' : '', v.negociable ? '| NEGOCIABLE ✅' : '| PRECIO FIJO 🔒'])
+  agregar('directo', 'directo', [icono(v), fijo(N), fijo(A), M, T, conP((p) => p), v.matricula ? '| MATRÍCULA AL DÍA' : '', v.negociable ? '| NEGOCIABLE ✅' : '| PRECIO FIJO 🔒'])
   agregar('directo', 'ficha', [fijo([NV, A, M, T].filter(Boolean).join(' · ')), conP((p) => `· ${p}`), km && `· ${km}`])
   agregar('directo', 'precio-primero', [conP((p) => `${p} |`), fijo(N), fijo(A), M, T, v.matricula ? `| ${matriculaCorta(v)}` : ''])
   agregar('directo', 'precio-trato', [fijo(N), fijo(A), conP((p) => p), nego, M], '📞')
@@ -273,7 +275,7 @@ export function descripciones(c: Contexto): Variante[] {
     '¡EL MEJOR PRECIO LO CONSIGUES AQUÍ! ‼️✅',
     ...ben.map((b) => `✅ ${mayus(b)}`),
     '',
-    `🚗 ${mayus(limpiar(`${vehiculo} ${motorL(v)} ${v.anio}`))}`,
+    `${icono(v)} ${mayus(limpiar(`${vehiculo} ${motorL(v)} ${v.anio}`))}`,
     ...detalles(v, '▪️').slice(1),
     '',
     ...pagos(v).map(mayus),
@@ -361,7 +363,7 @@ export function descripciones(c: Contexto): Variante[] {
   )
 
   const fichaEmoji = lineas(
-    `🚗 ${mayus(vehiculo)}`,
+    `${icono(v)} ${mayus(vehiculo)}`,
     '',
     ...bloque(
     v.anio && `📅 Año: ${v.anio}`,
@@ -401,7 +403,7 @@ export function descripciones(c: Contexto): Variante[] {
   )
 
   const cambio = lineas(
-    v.recibeCambio ? '🔄 VENDO O CAMBIO 🔄' : '🚗 EN VENTA 🚗',
+    v.recibeCambio ? '🔄 VENDO O CAMBIO 🔄' : `${icono(v)} EN VENTA ${icono(v)}`,
     `${mayus(limpiar(`${vehiculo} ${v.anio}`))}`,
     '',
     v.recibeCambio && '¿Tienes un auto o moto? ¡Tráelo! 🚗🏍️',

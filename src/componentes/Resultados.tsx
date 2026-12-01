@@ -59,6 +59,7 @@ export function Resultados({ v, titulos, descripciones, seleccion, cambiar, guar
           </button>
         ))}
       </div>
+      <div className="caja-titulos" tabIndex={0} aria-label="Variantes de título: desliza dentro de esta caja para ver todas">
       <ol className="lista-titulos">
         {visibles.map((x) => {
           const texto = textoDe('t', x)
@@ -75,6 +76,7 @@ export function Resultados({ v, titulos, descripciones, seleccion, cambiar, guar
           )
         })}
       </ol>
+      </div>
 
       <h3>Descripciones <small>({descripciones.length} plantillas)</small></h3>
       <div className="pestanas" role="tablist">

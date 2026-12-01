@@ -7,7 +7,7 @@
 //    Una COPIA de lectura del catálogo permite consultarlo sin señal.
 // Migrar = cambiar la dirección del servidor; la app no cambia.
 import contrato from '../contrato.json'
-import { configServidor, idDispositivo, type ConfigServidor } from '../servicios/servidorPropio'
+import { configServidor, idDispositivo, mismaPuertaConOtroNombre, type ConfigServidor } from '../servicios/servidorPropio'
 import { huellaImagen, sha256Hex } from './huellas'
 import { normalizarUnidad, type Unidad } from './inventario'
 
@@ -283,8 +283,10 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   async function fijarFotos(placa: string, fotos: Foto[]) { const e = await espejoActual(); e.fotos[placa] = fotos; await escribirEspejo(e) }
 
   // ── cola ──
+  // También lo que quedó en cola con la dirección ANTERIOR de la misma puerta (la app la renombra sola): no queda varado
+  const deEsteServidor = (o: Operacion) => o.servidor === base || mismaPuertaConOtroNombre(o.servidor)
   const opsDe = async () => (await enAlmacen<Operacion[]>(COLA, 'readonly', (s) => s.getAll()).catch(() => [] as Operacion[]))
-    .filter((o) => o.servidor === base).sort((a, b) => a.orden - b.orden)
+    .filter(deEsteServidor).map((o) => (o.servidor === base ? o : { ...o, servidor: base })).sort((a, b) => a.orden - b.orden)
   const ponerOp = (o: Operacion) => enAlmacen(COLA, 'readwrite', (s) => s.put(o))
   const quitarOp = (id: string) => enAlmacen(COLA, 'readwrite', (s) => s.delete(id))
   const nueva = (placa: string) => ({ id: crypto.randomUUID(), servidor: base, placa, orden: Date.now() * 1000 + (secuencia++ % 1000), intentos: 0 })
@@ -321,6 +323,13 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     for (const q of await opsDe()) {
       if (q.tipo !== 'borrar' || q.placa !== placa) continue
       await ponerOp({ ...q, base: propio.edicion ?? q.base, fotos: propio.foto && q.fotos ? [...q.fotos, propio.foto] : q.fotos })
+    }
+  }
+
+  /** Una foto de la cola ya está en el servidor: en los cambios de orden en cola, su identificador pasa a ser el del servidor. */
+  async function ajustarOrden(placa: string, idCola: string, idServidor: string) {
+    for (const q of await opsDe()) {
+      if (q.tipo === 'ordenar' && q.placa === placa && q.ids.includes(idCola)) await ponerOp({ ...q, ids: q.ids.map((i) => (i === idCola ? idServidor : i)) })
     }
   }
 
@@ -394,7 +403,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       }
       await comprobar(r)
       const subida = await r.clone().json().catch(() => null)
-      if (subida?.id) await ajustarQuitar(o.placa, { foto: String(subida.id) })
+      if (subida?.id) { await ajustarQuitar(o.placa, { foto: String(subida.id) }); await ajustarOrden(o.placa, o.id, String(subida.id)) }
     } else if (o.tipo === 'borrarFoto') {
       const r = await pedirCrudo(`/fotos/${o.placa}/${o.foto}`, { method: 'DELETE', headers: cab })
       await comprobar(r, true)
@@ -428,6 +437,19 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     if (procesando) { otraVez = true; return }
     if (servidorAtrasado) { void avisarCola(); return } // espera guardado, pero la pantalla sabe que hay cambios por subir
     procesando = true
+    // Una sola página a la vez envía la cola (AutoPublicador y el catálogo abiertos comparten la misma): si otra ya la está
+    // enviando, esta no hace nada (no se manda dos veces ni se pisa una combinación); la otra la vacía
+    let soltar: () => void = () => {}
+    if (navigator.locks) {
+      const tengo = await new Promise<boolean>((ok) => {
+        void navigator.locks.request(`ap-cola ${base}`, { ifAvailable: true }, (cerrojo) => {
+          if (!cerrojo) { ok(false); return }
+          ok(true)
+          return new Promise<void>((fin) => { soltar = fin })
+        })
+      })
+      if (!tengo) { procesando = false; return }
+    }
     try {
       // Vehículos cuyo cambio el servidor no pudo atender en esta vuelta (error del servidor con ESE cambio): se reintentan
       // en la próxima, sin frenar los cambios de los demás vehículos
@@ -461,6 +483,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       }
     } finally {
       procesando = false
+      soltar()
       await avisarCola()
       if (otraVez) { otraVez = false; void procesar() }
     }
@@ -546,8 +569,9 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       return fotosVista(placa)
     },
     async ordenarFotos(placa, ids) {
-      const pendientes = new Set((await opsDe()).filter((o) => o.tipo === 'foto').map((o) => o.id))
-      await ponerOp({ ...nueva(placa), tipo: 'ordenar', ids: ids.filter((id) => !pendientes.has(id)) })
+      // También las fotos que aún se están subiendo (p. ej., «Hacer principal» de una recién agregada): al subirse cada
+      // una, su identificador de la cola se cambia por el del servidor en este orden (ajustarOrden)
+      await ponerOp({ ...nueva(placa), tipo: 'ordenar', ids })
       await procesar()
       return fotosVista(placa)
     },

@@ -194,6 +194,25 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
     exigir(((await api('/catalogo')).fotos.EJM0890 ?? []).length === 0, 'el servidor no guardó una foto suelta')
     await tocar(A, '.conflictos', 'Descartar')
     exigir(await hasta(A, () => ![...document.querySelectorAll('.conflictos')].some((x) => /EJM0890/.test(x.textContent))), '«Descartar» la saca (recién ahí se borra del teléfono)')
+    // 10) Sin señal: dos fotos nuevas y la ÚLTIMA se hace principal antes de subirla → al volver, el servidor la tiene primera
+    await A.setOfflineMode(true)
+    await abierto(A, 'TST4567')
+    const subirT = await A.waitForSelector('.item-inventario.abierta .gestor-fotos input[type=file]')
+    await subirT.uploadFile(...(await fotosDistintas(A, 2)))
+    exigir(await hasta(A, () => document.querySelectorAll('.item-inventario.abierta .miniaturas li').length === 3), 'sin señal: 3 fotos en pantalla (2 por subir)')
+    await A.evaluate(() => { const l = document.querySelectorAll('.item-inventario.abierta .miniaturas li'); l[l.length - 1].querySelector('button[aria-label="Hacer principal"]').click() })
+    await A.setOfflineMode(false)
+    await A.evaluate(() => dispatchEvent(new Event('online')))
+    const ordenEnServidor = async () => {
+      for (const fin = Date.now() + 45000; Date.now() < fin; await esperar(500)) {
+        const f = (await api('/catalogo')).fotos.TST4567 ?? []
+        if (f.length === 3 && !(await A.$('.por-subir'))) return f
+      }
+      return []
+    }
+    const fs3 = await ordenEnServidor()
+    const ultima = fs3.map((f) => f.creado).sort().at(-1)
+    exigir(fs3.length === 3 && fs3[0].creado === ultima, '«Hacer principal» de una foto que aún se subía queda en el servidor (es la primera)')
     exigir(!errores.length, `sin errores de página ${errores.join(' | ')}`)
     exigir(Math.max(...await A.evaluate(() => [document.documentElement.scrollWidth, innerWidth])) <= 391, 'sin desborde a 390 px')
   } catch (e) {

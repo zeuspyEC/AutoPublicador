@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { dinero, nivelDeVerificacion } from '../placas/informe'
 import { SRI_PAGINA } from '../servicios/placa'
-import { cuentasDe, fichaDe, FILAS_PORTADA, fuentesDe, listaFuentes, precio, razonesDe, type Unidad } from './inventario'
+import { cuentasDe, esMoto, fichaDe, FILAS_PORTADA, fuentesDe, listaFuentes, precio, razonesDe, type Unidad } from './inventario'
 import { LOGO, type Contacto } from './marca'
 
 export interface Comun { contacto: Contacto; fecha: string; ventajas: string[] }
@@ -41,17 +41,18 @@ function Chapa({ placa, grande }: { placa: string; grande?: boolean }) {
 export function Portada({ unidades, indice, para, comun, total }: { unidades: Unidad[]; indice: number[]; para: string; comun: Comun; total: number }) {
   const precios = unidades.map((u) => u.precio)
   const { contacto } = comun
+  const soloMotos = unidades.length > 0 && unidades.every((u) => esMoto(u))
   const fuentes = [...new Set(unidades.flatMap(fuentesDe))].sort((a, b) => ['SRI', 'ATM', 'AMT'].indexOf(a) - ['SRI', 'ATM', 'AMT'].indexOf(b))
   return (
     <Hoja clase="h-portada" n={1} total={total} contacto={contacto} fecha={comun.fecha} sinPie>
       <div className="h-portada-cabeza">
         <div className="h-franja" aria-hidden="true" />
         <img className="h-logo-portada" src={LOGO} alt={contacto.negocio} />
-        <p className="h-portada-sobre">Catálogo de vehículos</p>
-        <h1 className="h-portada-titulo">{para ? <>Selección para<br /><span>{para}</span></> : <>Vehículos<br /><span>disponibles</span></>}</h1>
+        <p className="h-portada-sobre">{soloMotos ? 'Catálogo de motos' : 'Catálogo de vehículos'}</p>
+        <h1 className="h-portada-titulo">{para ? <>Selección para<br /><span>{para}</span></> : <>{soloMotos ? 'Motos' : 'Vehículos'}<br /><span>disponibles</span></>}</h1>
       </div>
       <div className="h-cifras">
-        <div><strong>{unidades.length}</strong><span>{unidades.length === 1 ? 'vehículo' : 'vehículos'}</span></div>
+        <div><strong>{unidades.length}</strong><span>{soloMotos ? (unidades.length === 1 ? 'moto' : 'motos') : unidades.length === 1 ? 'vehículo' : 'vehículos'}</span></div>
         <div><strong>{precio(Math.min(...precios))}</strong><span>desde</span></div>
         <div><strong>{precio(Math.max(...precios))}</strong><span>hasta</span></div>
         <div className="h-cifra-sello">{Icono.escudo}<span>{fuentes.length ? <>Datos verificados<br />en {listaFuentes(fuentes, true)}</> : <>Datos del<br />vendedor</>}</span></div>

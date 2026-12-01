@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { motivoInvalida, partirLista } from '../dominio/etiquetas'
-import type { Origen, Origenes, Vehiculo } from '../dominio/tipos'
+import { TIPO_MOTO, type Origen, type Origenes, type Vehiculo } from '../dominio/tipos'
 
 const miles = (d: string) => (+d).toLocaleString('es-EC').replace(/,/g, '.')
 const sinTildes = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
@@ -49,6 +49,8 @@ export function FormVehiculo({ v, origenes, faltantes, cambiar, cambiarPrecio, e
     </label>
   )
 
+  // Una moto no tiene puertas ni tracción; su «carrocería» es el tipo (moto, scooter, enduro…) y el motor va en cc
+  const moto = TIPO_MOTO.test(v.carroceria)
   return (
     <div className="form-vehiculo">
       <div className="rejilla">
@@ -56,7 +58,7 @@ export function FormVehiculo({ v, origenes, faltantes, cambiar, cambiarPrecio, e
         {texto('modelo', 'Modelo')}
         {texto('version', 'Versión', { placeholder: 'XT, GLS, LTZ…' })}
         {texto('anio', 'Año', { inputMode: 'numeric', placeholder: '2015' })}
-        {texto('motor', 'Motor', { placeholder: '1.6 o 150 cc' })}
+        {texto('motor', 'Motor', { placeholder: moto ? '150 cc' : '1.6 o 150 cc' })}
         <label className={`campo ${faltantes.includes('transmision') && !v.transmision ? 'faltante' : ''}`}>
           <span>Transmisión {marca('transmision')}</span>
           <select value={v.transmision} onChange={(e) => cambiar('transmision', e.target.value as Vehiculo['transmision'])}>
@@ -65,9 +67,9 @@ export function FormVehiculo({ v, origenes, faltantes, cambiar, cambiarPrecio, e
         </label>
         {texto('combustible', 'Combustible', { lista: 'lista-combustible' })}
         {texto('kilometraje', 'Kilometraje', { inputMode: 'numeric', placeholder: '120000' })}
-        {texto('traccion', 'Tracción', { placeholder: 'Delantera, 4x4…' })}
-        {texto('carroceria', 'Carrocería', { placeholder: 'Sedán, SUV…' })}
-        {texto('puertas', 'Puertas', { inputMode: 'numeric' })}
+        {!moto && texto('traccion', 'Tracción', { placeholder: 'Delantera, 4x4…' })}
+        {texto('carroceria', moto ? 'Tipo' : 'Carrocería', { placeholder: moto ? 'Moto, scooter, enduro…' : 'Sedán, SUV…' })}
+        {!moto && texto('puertas', 'Puertas', { inputMode: 'numeric' })}
         {texto('color', 'Color')}
         {texto('procedencia', 'Procedencia', { placeholder: 'Ecuador, Argentina…' })}
         {texto('matricula', 'Matrícula', { placeholder: 'Al día 2025' })}

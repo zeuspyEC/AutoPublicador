@@ -11,7 +11,7 @@ import { pedirAmt, pedirConsulta } from '../placas/consulta'
 import { registrarConsulta } from '../servicios/registroPlacas'
 import { dinero } from '../placas/informe'
 import {
-  alertasDe, CAMPOS_MANUALES, completarConHistorial, cuentasDe, desdeHistorial, faltantesDe, fechaLarga, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes,
+  alertasDe, camposDe, completarConHistorial, esMoto, cuentasDe, desdeHistorial, faltantesDe, fechaLarga, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes,
   nombreCorto, normalizarUnidad, oficialesDe, ordenar, paginasIndice, precio, precioDeTexto, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
   type Orden, type Unidad,
 } from './inventario'
@@ -73,12 +73,23 @@ export function Catalogo() {
   }, [repo])
 
   // Guardar con una pequeña espera: escribir en un campo no manda una petición por cada tecla
-  const esperas = useRef(new Map<string, number>())
+  const esperas = useRef(new Map<string, { reloj: number; hacer: () => void }>())
   const guardar = useCallback((u: Unidad, inmediato = false) => {
-    clearTimeout(esperas.current.get(u.placa))
-    const hacer = () => repo.guardar({ ...u, actualizado: new Date().toISOString() }).catch((e: Error) => setAviso(`No se guardó ${u.placa}: ${e.message}`))
-    if (inmediato) void hacer(); else esperas.current.set(u.placa, window.setTimeout(hacer, 450))
+    clearTimeout(esperas.current.get(u.placa)?.reloj)
+    const hacer = () => {
+      esperas.current.delete(u.placa)
+      void repo.guardar({ ...u, actualizado: new Date().toISOString() }).catch((e: Error) => setAviso(`No se guardó ${u.placa}: ${e.message}`))
+    }
+    if (inmediato) hacer(); else esperas.current.set(u.placa, { reloj: window.setTimeout(hacer, 450), hacer })
   }, [repo])
+  // Al cerrar o salir de la app, lo que esperaba la pausa de escritura se guarda YA (antes se perdía la última edición)
+  useEffect(() => {
+    const vaciar = () => { for (const { reloj, hacer } of [...esperas.current.values()]) { clearTimeout(reloj); hacer() } }
+    const alOcultar = () => { if (document.visibilityState === 'hidden') vaciar() }
+    addEventListener('pagehide', vaciar)
+    document.addEventListener('visibilitychange', alOcultar)
+    return () => { removeEventListener('pagehide', vaciar); document.removeEventListener('visibilitychange', alOcultar) }
+  }, [])
 
   const cambiar = useCallback((placa: string, cambios: Partial<Unidad>, inmediato = false) => {
     const u = listaRef.current.find((x) => x.placa === placa)
@@ -262,6 +273,8 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
 }) {
   const [texto, setTexto] = useState('')
   const [avance, setAvance] = useState<{ hechos: number; total: number } | null>(null)
+  const listaActual = useRef(lista)
+  listaActual.current = lista // la versión más reciente: los datos oficiales se suman sin pisar lo editado mientras tanto
   const { filas, malas } = leerLista(texto)
   const historial = useMemo(() => desdeHistorial(almacen.historial(), lista), [lista])
 
@@ -271,15 +284,19 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
     setAvance({ hechos: 0, total })
     setLista((l) => [...l.filter((u) => !nuevas.some((n) => n.placa === u.placa)), ...nuevas])
     setSeleccion((s) => [...new Set([...s, ...nuevas.map((u) => u.placa)])])
-    await Promise.all(nuevas.map((u) => repo.guardar(u).catch(() => {})))
+    const noGuardo = (u: Unidad) => (e: Error) => setAviso(`No se guardó ${u.placa}: ${e.message}`)
+    await Promise.all(nuevas.map((u) => repo.guardar(u).catch(noGuardo(u))))
     let hechos = 0, fallas = 0
     const cola = [...nuevas]
     await Promise.all(Array.from({ length: 3 }, async () => {
       for (let u = cola.shift(); u; u = cola.shift()) {
-        let completa: Unidad
-        try { completa = { ...u, ...(await consultarUnidad(u.placa, false)) } } catch (e) { fallas++; completa = { ...u, error: (e as Error).message } }
+        // Los datos oficiales se suman a la versión ACTUAL del vehículo: lo que la persona cambió mientras se consultaba
+        // (precio, estado, kilometraje…) no se pisa con la copia del momento en que se agregó
+        let datos: Partial<Unidad>
+        try { datos = await consultarUnidad(u.placa, false) } catch (e) { fallas++; datos = { error: (e as Error).message } }
+        const completa: Unidad = { ...(listaActual.current.find((x) => x.placa === u.placa) ?? u), ...datos }
         setLista((l) => l.map((x) => (x.placa === completa.placa ? completa : x)))
-        await repo.guardar(completa).catch(() => {})
+        await repo.guardar(completa).catch(noGuardo(completa))
         setAvance({ hechos: ++hechos, total })
       }
     }))
@@ -357,6 +374,14 @@ function Inventario({ total, todas, visibles, fotos, repo, porSubir, seleccion, 
               if (c) { cambiar(p.placa, c, true); setAviso(`✓ ${CAMPOS_PENDIENTE[campo].nombre} de ${p.nombre} guardado (también en AutoPublicador).`) }
             }} />
         </details>
+      )}
+      {/* Carros y motos por separado (el patio vende sobre todo carros): el PDF sale con lo que se ve aquí */}
+      {todas.some((u) => esMoto(u)) && (
+        <div className="pestanas tipo-vehiculo" role="radiogroup" aria-label="Tipo de vehículo">
+          {([['todos', 'Todos', todas.length], ['carros', 'Carros', todas.filter((u) => !esMoto(u)).length], ['motos', 'Motos', todas.filter((u) => esMoto(u)).length]] as const).map(([v, n, c]) => (
+            <button key={v} type="button" role="radio" aria-checked={(filtro.tipo ?? 'todos') === v} className={`pestana${(filtro.tipo ?? 'todos') === v ? ' activa' : ''}`} onClick={() => f({ tipo: v })}>{n} <small>{c}</small></button>
+          ))}
+        </div>
       )}
       <div className="filtros">
         <label className="campo buscar"><span>Buscar marca o modelo</span><input className="entrada" type="search" value={filtro.texto} onChange={(e) => f({ texto: e.target.value })} placeholder="Chevrolet, Corsa…" /></label>
@@ -500,7 +525,7 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
       <fieldset className="campo ficha-unidad">
         <legend>Ficha técnica: revisa, completa o corrige</legend>
         <div className="campos-unidad">
-          {CAMPOS_MANUALES.map((x) => {
+          {camposDe(u, oficiales).map((x) => {
             const valor = valorFicha(u, x.campo, oficiales)
             const tocado = !!u.manual && x.campo in u.manual
             const corregido = !!u.manual?.[x.campo]?.trim()

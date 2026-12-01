@@ -2,6 +2,7 @@
 // la AMT de Quito) y lo que el vendedor completa. De aquí salen la ficha técnica, el resumen del precio con las deudas y el texto para WhatsApp.
 // Solo datos del VEHÍCULO: el servidor ya quita cualquier dato del propietario.
 import { ALIAS_MARCA } from '../dominio/catalogo'
+import { PLACA_MOTO, TIPO_MOTO } from '../dominio/tipos'
 import type { Publicacion } from '../servicios/almacen'
 import { normalizarPlaca, placaValida } from '../servicios/placa'
 import { titulo } from '../placas/consulta'
@@ -36,26 +37,43 @@ export interface Unidad {
 
 /** Datos de la ficha que el vendedor puede completar o corregir a mano (mandan sobre las fuentes oficiales). */
 export type CampoManual = 'marca' | 'modelo' | 'anio' | 'cilindraje' | 'carroceria' | 'puertas' | 'traccion' | 'pais'
-export const CAMPOS_MANUALES: { campo: CampoManual; nombre: string; ayuda: string; numerico?: boolean }[] = [
+export const CAMPOS_MANUALES: { campo: CampoManual; nombre: string; ayuda: string; numerico?: boolean; soloCarro?: boolean }[] = [
   { campo: 'marca', nombre: 'Marca', ayuda: 'Chevrolet' },
   { campo: 'modelo', nombre: 'Modelo', ayuda: 'Aveo Family' },
   { campo: 'anio', nombre: 'Año', ayuda: '2012', numerico: true },
   { campo: 'cilindraje', nombre: 'Cilindraje', ayuda: '1.6 o 150 cc' },
   { campo: 'carroceria', nombre: 'Carrocería', ayuda: 'Sedán, SUV…' },
-  { campo: 'puertas', nombre: 'Puertas', ayuda: '4', numerico: true },
-  { campo: 'traccion', nombre: 'Tracción', ayuda: '4x2, 4x4…' },
+  { campo: 'puertas', nombre: 'Puertas', ayuda: '4', numerico: true, soloCarro: true },
+  { campo: 'traccion', nombre: 'Tracción', ayuda: '4x2, 4x4…', soloCarro: true },
   { campo: 'pais', nombre: 'País de origen', ayuda: 'Ecuador, Japón…' },
 ]
 
-/** «1,6» → «1.6 L»; «1600» → «1.6 L»; «150cc» → «150 cc». Vacío si no parece un cilindraje. */
-export function formatoCilindraje(s: string): string {
+/** ¿Es una moto (o cuadrón, tricimoto)? Lo que escribió el vendedor manda; si no, la clase oficial o el formato de la placa. */
+export function esMoto(u: Unidad, oficiales = oficialesDe(u)): boolean {
+  const escrito = u.manual?.carroceria?.trim()
+  if (escrito) return TIPO_MOTO.test(escrito)
+  return TIPO_MOTO.test(oficiales.carroceria) || PLACA_MOTO.test(u.placa)
+}
+
+/** Los datos que aplican a ese vehículo: una moto no tiene puertas ni tracción, y su «carrocería» es el tipo. */
+export function camposDe(u: Unidad, oficiales = oficialesDe(u)) {
+  const moto = esMoto(u, oficiales)
+  return CAMPOS_MANUALES.filter((x) => !(moto && x.soloCarro))
+    .map((x) => (moto && x.campo === 'carroceria' ? { ...x, nombre: 'Tipo', ayuda: 'Moto, scooter, enduro…' } : moto && x.campo === 'cilindraje' ? { ...x, ayuda: '150 o 370 (cc)' } : x))
+}
+
+/** «1,6» → «1.6 L»; «1600» → «1.6 L»; «150cc» o «150» → «150 cc» (nunca «150.0 L»). En motos, siempre cc: «370» → «370 cc».
+ * Vacío si no parece un cilindraje. */
+export function formatoCilindraje(s: string, moto = false): string {
   const t = s.trim().toLowerCase().replace(',', '.').replace(/\s+/g, '')
   if (!t) return ''
   const cc = t.match(/^(\d{2,4})c\.?c\.?$/)
   if (cc) return `${cc[1]} cc`
   const n = +t.replace(/(l|lts?|litros?)$/, '')
   if (!(n > 0)) return s.trim()
+  if (moto) return `${Math.round(n < 10 ? n * 1000 : n)} cc` // «0.37» o «370» → 370 cc
   if (n >= 600) return `${(Math.round(n / 100) / 10).toFixed(1)} L` // 1600 → 1.6 L
+  if (n >= 50) return `${Math.round(n)} cc` // 50–599: es cc (ningún motor tiene 370 litros)
   return `${n % 1 ? n : n.toFixed(1)} L`
 }
 
@@ -179,6 +197,7 @@ export interface Ficha {
   marca: string
   modelo: string
   anio: string
+  moto: boolean // moto, cuadrón o tricimoto: cilindraje en cc, sin puertas ni tracción
   datos: [string, string][] // ficha técnica en orden, solo lo que hay
 }
 
@@ -207,8 +226,8 @@ export function oficialesDe(u: Unidad): Record<CampoManual, string> {
 /** Valor final de un dato corregible: lo escrito por el vendedor manda; si no escribió nada, el de las fuentes. */
 export function valorFicha(u: Unidad, campo: CampoManual, oficiales = oficialesDe(u)): string {
   const m = u.manual?.[campo]?.trim()
-  if (!m) return oficiales[campo]
-  if (campo === 'cilindraje') return formatoCilindraje(m)
+  if (!m) return campo === 'cilindraje' && oficiales.cilindraje && esMoto(u, oficiales) ? formatoCilindraje(oficiales.cilindraje.replace(/\s*L$/, ''), true) : oficiales[campo]
+  if (campo === 'cilindraje') return formatoCilindraje(m, esMoto(u, oficiales))
   if (campo === 'anio') return m.match(/\d{4}/)?.[0] ?? ''
   return campo === 'marca' || campo === 'modelo' ? m : m.charAt(0).toLocaleUpperCase('es') + m.slice(1)
 }
@@ -240,15 +259,18 @@ export function fichaDe(u: Unidad): Ficha {
   const rev = ultimaRevision(u)
   const rt = resumenRtv(u.amt)
   const uso = kilometraje(u.amt).porAnio
+  const moto = esMoto(u, o)
   const datos: [string, string][] = [
     ['Marca', marca], ['Modelo', modelo], ['Versión', u.version], ['Año', anio], ['Cilindraje', val('cilindraje')],
     ['Kilometraje', km ? kmTexto(+km) : odometro ? `${kmTexto(odometro.km)} (RTV ${odometro.fecha.slice(5, 7)}/${odometro.fecha.slice(0, 4)})` : ''],
     ['Transmisión', u.transmision || de('transmision')], ['Combustible', u.combustible], ['Color', u.color || de('color')], ['Matrícula pagada hasta', pagado],
     ['Revisión técnica', rev ? `${estadoRtv(rev.estado)} · ${fecha(rev.fecha)}` : ''], ['RTV vigente hasta', rt?.vigenteHasta ? fecha(rt.vigenteHasta) : ''],
-    ['Uso promedio', uso ? `${kmTexto(uso)} por año` : ''], ['Carrocería', val('carroceria')], ['Puertas', val('puertas')], ['Tracción', val('traccion')],
+    // Una moto no tiene puertas ni tracción, y su carrocería es el tipo (moto, scooter, enduro…)
+    ['Uso promedio', uso ? `${kmTexto(uso)} por año` : ''], [moto ? 'Tipo' : 'Carrocería', val('carroceria')],
+    ['Puertas', moto ? '' : val('puertas')], ['Tracción', moto ? '' : val('traccion')],
     ['País de origen', val('pais')], ['Placa', u.placa],
   ]
-  return { marca, modelo, anio, datos: datos.filter(([, v]) => v) }
+  return { marca, modelo, anio, moto, datos: datos.filter(([, v]) => v) }
 }
 
 export interface Cuentas {
@@ -297,13 +319,16 @@ export function razonesDe(u: Unidad, c = cuentasDe(u)): string[] {
   return r
 }
 
-export interface Filtro { texto: string; desde: string; hasta: string; anioDesde: string; sinDeudas: boolean; verVendidos: boolean }
-export const FILTRO_VACIO: Filtro = { texto: '', desde: '', hasta: '', anioDesde: '', sinDeudas: false, verVendidos: false }
+export type TipoVehiculo = 'todos' | 'carros' | 'motos'
+export interface Filtro { texto: string; desde: string; hasta: string; anioDesde: string; sinDeudas: boolean; verVendidos: boolean; tipo?: TipoVehiculo }
+export const FILTRO_VACIO: Filtro = { texto: '', desde: '', hasta: '', anioDesde: '', sinDeudas: false, verVendidos: false, tipo: 'todos' }
 
 export function filtrar(lista: Unidad[], f: Filtro): Unidad[] {
   const palabras = sinTildes(f.texto).split(/\s+/).filter(Boolean)
   return lista.filter((u) => {
     if (!f.verVendidos && u.estado === 'vendido') return false
+    if (f.tipo === 'motos' && !esMoto(u)) return false
+    if (f.tipo === 'carros' && esMoto(u)) return false
     if (f.desde && u.precio < precioDeTexto(f.desde)) return false
     if (f.hasta && u.precio > precioDeTexto(f.hasta)) return false
     const ficha = fichaDe(u)

@@ -106,6 +106,9 @@ export async function probarServidor(c: ConfigServidor): Promise<{ salud?: Salud
     if (cat.status === 401) return { salud, error: 'La clave no es correcta. Pídela a quien administra el servidor del negocio.' }
     if (cat.status === 429) return { salud, error: 'Demasiados intentos con una clave incorrecta. Espera unos minutos.' }
     if (cat.status === 503) return { salud, error: 'El servidor del negocio no está disponible en este momento. Intenta en unos minutos.' }
+    // Solo «conectado» si de verdad leyó el catálogo (antes un 404 o un 500 también contaban como conectado)
+    if (cat.status === 404) return { salud, error: 'Esa dirección responde, pero no tiene el catálogo del negocio. Revisa la dirección.' }
+    if (!cat.ok) return { salud, error: `El servidor del negocio respondió con un error (${cat.status}). Intenta en unos minutos.` }
     return { salud }
   } catch {
     // Chrome pide permiso para que una página de internet use un servidor de este equipo o de la red Wi-Fi

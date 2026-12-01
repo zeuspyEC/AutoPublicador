@@ -188,7 +188,10 @@ input, select, textarea {
   min-height: 44px; /* área táctil */
 }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--foco); outline-offset: 1px; border-color: transparent; }
-textarea { resize: vertical; line-height: 1.45; }
+/* Los campos de texto crecen solos con lo escrito y NO tienen manija para arrastrar: al deslizar la página con el dedo se
+   agarraba sin querer y la caja se agrandaba. Navegadores sin field-sizing conservan la manija (y su alto por filas). */
+textarea { resize: none; line-height: 1.45; field-sizing: content; min-height: 4.5em; }
+@supports not (field-sizing: content) { textarea { resize: vertical; } }
 textarea.entrada { font-size: 1.05rem; }
 .faltante input, .faltante select { border-color: var(--naranja); background: var(--alerta-claro); }
 .rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 .75rem; }
@@ -312,6 +315,12 @@ textarea.entrada { font-size: 1.05rem; }
 .precio span { color: var(--marino); font-size: .9rem; font-weight: 700; }
 .precio strong { font-family: var(--letra-titulo); font-weight: 800; font-style: italic; font-size: 2.1rem; line-height: 1; color: var(--marino); flex: 1; }
 .lista-titulos { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: .6rem; }
+/* Todas las variantes en su propia caja con barra: se recorren ahí dentro sin arrastrar la página ni agrandar nada */
+.caja-titulos {
+  max-height: min(62vh, 36rem); overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin; scrollbar-gutter: stable;
+  border: 1px solid var(--borde); border-radius: 14px; padding: .5rem; background: var(--fondo);
+}
+.caja-titulos:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
 .lista-titulos li { border: 2px solid var(--borde); border-radius: 12px; padding: .5rem .6rem; cursor: pointer; }
 .lista-titulos li.elegido { border-color: var(--primario); background: var(--primario-claro); }
 .texto-titulo { font-weight: 700; border: 0; background: transparent; padding: .2rem; min-height: 0; field-sizing: content; /* crece con el texto */ }
@@ -320,7 +329,8 @@ textarea.entrada { font-size: 1.05rem; }
 .insignia.rebaja { background: var(--exito-claro); color: var(--exito); border-color: var(--exito); }
 .tipo-titulo { font-size: .72rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--texto-2); }
 .grupos-titulo { margin-bottom: .6rem; }
-.grupos-titulo .pestana small { opacity: .8; margin-left: .2rem; }
+.grupos-titulo .pestana small, .tipo-vehiculo .pestana small { opacity: .8; margin-left: .2rem; }
+.tipo-vehiculo { margin: 0 0 .75rem; }
 .precio .antes { font-size: 1rem; font-weight: 600; color: var(--marino); text-decoration: line-through; flex: none; }
 .precio .boton { background: #fff; border-color: var(--marino); color: var(--marino); }
 .largo { font-size: .78rem; color: var(--texto-2); }

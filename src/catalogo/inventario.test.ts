@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Publicacion } from '../servicios/almacen'
 import { VEHICULO_VACIO } from '../dominio/tipos'
 import type { AmtConsulta, RespuestaConsulta } from '../placas/informe'
-import { alertasDe, normalizarUnidad, completarConHistorial, cuentasDe, desdeHistorial, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precio, precioDeTexto, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
+import { alertasDe, camposDe, esMoto, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, desdeHistorial, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precio, precioDeTexto, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
 
 // Misma forma que /consulta/PLACA (valores inventados)
 const consulta = (cambios: Partial<RespuestaConsulta['sri']> = {}): RespuestaConsulta => ({
@@ -37,6 +37,40 @@ describe('catálogo: lista de placas con precio', () => {
   it('precios: miles con punto o coma, centavos con 1 o 2 cifras', () => {
     expect([precioDeTexto('3.990'), precioDeTexto('3,990'), precioDeTexto('12.500'), precioDeTexto('3990,5'), precioDeTexto('1.250,75'), precioDeTexto('')]).toEqual([3990, 3990, 12500, 3990.5, 1250.75, 0])
     expect([precio(3990), precio(1250.5)]).toEqual(['$3.990', '$1.250,50'])
+  })
+})
+
+describe('catálogo: motos y carros', () => {
+  const moto = (cambios: Partial<Unidad> = {}): Unidad => ({ ...UNIDAD_VACIA, placa: 'JQ051K', precio: 2500, agregado: '2026-11-28', ...cambios })
+  it('una moto se reconoce por la placa (AB123C), por la clase oficial o por lo que escribió el vendedor', () => {
+    expect(esMoto(moto())).toBe(true)
+    expect(esMoto(unidad())).toBe(false)
+    expect(esMoto(unidad({ manual: { carroceria: 'Scooter' } }))).toBe(true)
+    expect(esMoto(moto({ manual: { carroceria: 'Sedán' } }))).toBe(false) // lo escrito manda
+    expect(esMoto(unidad({ manual: { carroceria: 'Crossover' } }))).toBe(false) // «cross» de crossover no es moto
+  })
+  it('cilindraje: en motos siempre cc («370» → «370 cc», nunca «370.0 L»); en carros litros, pero 50–599 es cc', () => {
+    expect(formatoCilindraje('370', true)).toBe('370 cc')
+    expect(formatoCilindraje('0.37', true)).toBe('370 cc')
+    expect(formatoCilindraje('370')).toBe('370 cc')
+    expect(formatoCilindraje('1.6')).toBe('1.6 L')
+    expect(formatoCilindraje('1600')).toBe('1.6 L')
+    expect(formatoCilindraje('150cc')).toBe('150 cc')
+  })
+  it('una moto no tiene puertas ni tracción; su carrocería es el «Tipo»', () => {
+    const m = moto({ manual: { cilindraje: '370', puertas: '4', traccion: '4x4', carroceria: 'Enduro' } })
+    const f = fichaDe(m)
+    expect(f.moto).toBe(true)
+    expect(Object.fromEntries(f.datos)).toMatchObject({ Cilindraje: '370 cc', Tipo: 'Enduro' })
+    expect(f.datos.map(([k]) => k)).not.toContain('Puertas')
+    expect(f.datos.map(([k]) => k)).not.toContain('Tracción')
+    expect(camposDe(m).map((c) => c.nombre)).toEqual(['Marca', 'Modelo', 'Año', 'Cilindraje', 'Tipo', 'País de origen'])
+  })
+  it('el catálogo separa carros y motos (y el PDF sale con lo que se ve)', () => {
+    const lista = [unidad(), moto()]
+    expect(filtrar(lista, { ...FILTRO_VACIO, tipo: 'motos' }).map((u) => u.placa)).toEqual(['JQ051K'])
+    expect(filtrar(lista, { ...FILTRO_VACIO, tipo: 'carros' }).map((u) => u.placa)).toEqual(['ABC1234'])
+    expect(filtrar(lista, FILTRO_VACIO)).toHaveLength(2)
   })
 })
 
