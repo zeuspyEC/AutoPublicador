@@ -393,7 +393,7 @@ function Inventario({ total, todas, visibles, fotos, repo, porSubir, seleccion, 
         <label className="campo"><span>Año desde</span><input className="entrada" inputMode="numeric" value={filtro.anioDesde} onChange={(e) => f({ anioDesde: e.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="2000" /></label>
         <label className="campo"><span>Ordenar</span>
           <select className="entrada" value={orden} onChange={(e) => setOrden(e.target.value as Orden)}>
-            <option value="precio">Precio: menor primero</option><option value="precio-desc">Precio: mayor primero</option>
+            <option value="precio">Menor precio</option><option value="precio-desc">Mayor precio</option>
             <option value="anio">Más nuevo</option><option value="marca">Marca A–Z</option>
           </select>
         </label>

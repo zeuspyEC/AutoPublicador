@@ -38,4 +38,5 @@ export async function pedirConsulta(placa: string, nuevo: boolean): Promise<Resp
 export const titulo = (s?: unknown) => String(s ?? '').toLowerCase().replace(/(^|\s|-|\/)(\p{L})/gu, (_, a, b) => a + b.toUpperCase())
   .replace(/(?<=\s)(De|Del|La|Las|Los|Y|E|A|En)(?=\s)/g, (m) => m.toLowerCase())
   .replace(/\b(Sri|Ant|Amt|Atm|Cte|Sppat|Iacv|Rtv|Camv|Cpn|Suv|Usa|Gl|Gt|Xt|Std|Tm|Ta|Cvt|Ac|Gls|Gli|Glx|Lx|Ls|Lt|Sx|Abs|Crdi|Tdi|Vvt|Gps)\b/g, (m) => m.toUpperCase())
+  .replace(/\b[b-df-hj-np-tv-z]{2,3}\b/gi, (m) => m.toUpperCase()) // códigos sin vocales: «GN 125», «CX-5», «DR 650»
   .replace(/\S*\d\S*/g, (m) => m.toUpperCase()) // códigos con números: «SC1011BG», «5P», «1.4L»

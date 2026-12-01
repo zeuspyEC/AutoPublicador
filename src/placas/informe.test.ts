@@ -152,3 +152,14 @@ describe('AutoPublicador: la AMT como hallazgos de la placa', () => {
     expect(unirInvestigaciones(sri, null)).toBe(sri)
   })
 })
+
+describe('nombres oficiales legibles', () => {
+  it('los códigos de modelo quedan en mayúsculas (con números o sin vocales); las palabras, con mayúscula inicial', async () => {
+    const { titulo } = await import('./consulta')
+    expect(titulo('GN 125')).toBe('GN 125')
+    expect(titulo('SUZUKI')).toBe('Suzuki')
+    expect(titulo('AVEO FAMILY')).toBe('Aveo Family')
+    expect(titulo('CORSA 5P A/C 1.4L')).toBe('Corsa 5P A/C 1.4L')
+    expect(titulo('REPUBLICA DE CHINA')).toBe('Republica de China')
+  })
+})

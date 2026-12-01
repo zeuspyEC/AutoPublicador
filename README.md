@@ -3,11 +3,11 @@
 Escribe unos pocos datos de un carro y obtén **títulos y descripciones listos para Facebook Marketplace**, con datos
 técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en PDF** para tus clientes.
 
-**👉 Usar ahora:** https://zeuspyec.github.io/AutoPublicador/ (pensada para el celular)
+**Usar ahora:** https://zeuspyec.github.io/AutoPublicador/ (pensada para el celular)
 
-| Publicar en segundos | Consulta de placas | Catálogo para clientes |
-|---|---|---|
-| ![Texto libre a títulos y descripciones](docs/media/publicar.gif) | ![Consulta SRI, ATM y AMT](docs/media/placas.gif) | ![Catálogo y PDF](docs/media/catalogo.gif) |
+| Publicar en segundos | Consulta de placas | Catálogo: carros y motos | Sin señal, sin perder nada |
+|---|---|---|---|
+| ![Texto libre a títulos (en su propia caja) y descripciones](docs/media/publicar.gif) | ![Consulta SRI, ATM y AMT](docs/media/placas.gif) | ![Catálogo con carros y motos por separado y PDF](docs/media/catalogo.gif) | ![Sin conexión: el cambio queda por subir y se envía solo al volver](docs/media/sin-conexion.gif) |
 
 ## Cómo se usa
 
@@ -16,7 +16,8 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
 2. Escribe el vehículo como hablas: `Toyota Corolla 1.8 2015 automático 98000 km matrícula 2026 $13900 negociable`.
    Con la placa, los datos oficiales del SRI mandan sobre el texto.
 3. Toca **Generar publicación**: ≈45 títulos en 14 tipos (todos con precio y número), 12 descripciones, etiquetas
-   para Marketplace y respuestas rápidas. Corrige lo que quieras: todo se actualiza en vivo. **Copiar** y pegar.
+   para Marketplace y respuestas rápidas. Los títulos van en su propia caja (se recorren sin mover la página). Corrige
+   lo que quieras: todo se actualiza en vivo. **Copiar** y pegar.
 
 **2. [Consulta de placas](https://zeuspyec.github.io/AutoPublicador/placas/)**
 1. Escribe la placa (`PBA1234`, motos `IA123B`).
@@ -27,8 +28,11 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
 
 **3. [Catálogo para clientes](https://zeuspyec.github.io/AutoPublicador/catalogo/)**
 1. Pega una lista `PLACA -> PRECIO` (una por línea).
-2. Se consultan las fuentes oficiales, completas lo que falte y agregas fotos.
+2. Se consultan las fuentes oficiales, completas lo que falte y agregas fotos. **Carros y motos por separado**: las
+   motos llevan el cilindraje en cc y no piden puertas ni tracción; el PDF de solo motos sale como «Catálogo de motos».
 3. Descarga o comparte el PDF con la marca de tu negocio, o la lista por WhatsApp.
+4. Con el servidor del negocio, **sin señal se sigue trabajando**: lo cambiado queda «por subir» y se envía solo al volver;
+   si otro teléfono cambió lo mismo, eliges dato por dato. Lo quitado del catálogo queda 30 días en «Quitados».
 
 ## Servidor propio (opcional)
 
