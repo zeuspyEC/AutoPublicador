@@ -1,7 +1,7 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
 140 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-11-30 (v0.23.0).
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-02 (v0.24.0).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
@@ -212,3 +212,12 @@ Hallazgos de las cuatro revisiones de §0 de [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-P
 | AUD-20 | Motos con «370.0 L», puertas y tracción | Moto o carro: cc, «Tipo», sin puertas ni tracción; sección y PDF de motos | App, Cat | — | B | Unitarias | ✔ 0.23 |
 | AUD-21 | Caja de títulos que se agrandaba al deslizar | Variantes en su propia caja con barra; campos que crecen solos sin manija | App | — | B | Medido a 390 px | ✔ 0.23 |
 | AUD-22 | Emoji como íconos y etiquetas en MAYÚSCULAS en la interfaz | Un solo juego de íconos de línea (pase unslop), mayúscula inicial | App, Cat, Pan | UI-05 | B | E2E apariencia | ✔ 0.23 |
+| AUD-23 | La puerta reenviaba con el mismo secreto que sirve para registrarse | Marca derivada (HMAC): filtrarla no permite registrar otro túnel | Puerta, Srv | — | B | Puerta + Srv + producción | ✔ 0.24 |
+| AUD-24 | «Puerta conectada» con solo tener una dirección guardada | Comprueba que el servidor responde por el túnel | Puerta | — | B | Puerta + producción | ✔ 0.24 |
+| AUD-25 | Registro de la puerta sin freno | 10 intentos fallidos en 10 min por IP → 429 | Puerta | — | B | Puerta | ✔ 0.24 |
+| AUD-26 | SRI incompleto o bloqueado en la puerta guardado en caché como «sin deudas» o «no existe» | Marca lo incompleto, no lo guarda y un bloqueo se informa como tal | Puerta | AUD-05 | B | Puerta | ✔ 0.24 |
+| AUD-27 | Ningún vendedor podía armar su PDF sin quitar fotos al equipo | «En mi PDF» por foto, guardado en el teléfono; quitar para todos pide confirmación | Cat | — | B | E2E catalogo-casos | ✔ 0.24 |
+| AUD-28 | Sin historial de placas del equipo | Una fila por placa en el servidor (fechas, veces, vehículo, procedencia) | Srv, App | — | B | Srv + real | ✔ 0.24 |
+| AUD-29 | El autocompletado de placas solo existía en AutoPublicador | También en Consulta de placas y en «Agregar vehículos», con las placas del equipo | App, Cat, Placas | AUD-28 | B | E2E placas y catalogo-casos | ✔ 0.24 |
+| AUD-30 | «Traer del historial» traía todas las publicaciones de golpe | Elegir una, varias o todas; borrar del historial lo que ya no sirve | Cat | — | B | E2E catalogo-historial | ✔ 0.24 |
+| AUD-31 | La fecha de los puntos de restauración se partía a la mitad en el celular | Fecha y hora en dos líneas limpias | Pan | — | B | Visto a 390 px | ✔ 0.24 |

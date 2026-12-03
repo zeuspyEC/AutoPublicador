@@ -25,7 +25,8 @@ const duracion = (s) => {
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60)
   return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`
 }
-const hora = (iso) => (iso ? new Date(iso).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' }) : '—')
+// Fecha y hora: solo se parte la línea entre la fecha y la hora (nunca «2/12/2 | 6» ni «p. | m.»)
+const hora = (iso) => (iso ? new Date(iso).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' }).replace(/(\d) ([ap])\. ?m\./, '$1\u00a0$2.\u00a0m.') : '—')
 function cifra(titulo, valor, clase, uso) {
   let barra = null
   if (uso != null) {

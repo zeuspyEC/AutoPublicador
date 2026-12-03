@@ -20,7 +20,7 @@ const HISTORIAL = [pub('TST4567', 'Kia', 'Rio', '2016', '7500'), pub('PRB0123', 
   const enCatalogo = () => p.$$eval('.item-resumen', (x) => x.map((e) => e.textContent))
 
   try {
-    await p.evaluate((h) => { localStorage.setItem('ap.historial', JSON.stringify(h)); localStorage.removeItem('ap.catalogo.unidades') }, HISTORIAL)
+    await p.evaluate((h) => { localStorage.setItem('ap.historial', JSON.stringify(h)); localStorage.removeItem('ap.catalogo') }, HISTORIAL)
     await p.reload({ waitUntil: 'networkidle0' })
     const boton = () => p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.startsWith('Elegir del historial'))?.textContent ?? '')
     exigir((await boton()).includes('(3)'), 'ofrece elegir entre las 3 publicaciones del historial (no las trae todas de golpe)')

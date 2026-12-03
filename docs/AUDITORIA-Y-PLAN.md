@@ -1,6 +1,6 @@
 # Auditoría, diagnóstico y plan — AutoPublicador / Tu Primer Carro
 
-Versión 0.23.0 (app) · servidor y panel 1.3.0 · contrato app↔servidor 2 · fecha: 2026-11-30.
+Versión 0.24.0 (app) · servidor y panel 1.4.0 · contrato app↔servidor 3 · fecha: 2026-12-02.
 Fases: **Auditoría → Diagnóstico → Plan → Respaldo y reversión → Implementación progresiva → Pruebas → Integración → Documentación**.
 El catálogo de mejoras (más de 100, con estado) está en [MEJORAS.md](MEJORAS.md). Este repositorio es público: aquí solo
 hay cifras, nunca placas, precios, claves ni direcciones del inventario real.
@@ -39,11 +39,11 @@ código antes de corregirlo; los que se pudieron reproducir se reprodujeron prim
 | 17 | Borrar una foto con un identificador con `../` | Borraba archivos fuera del vehículo (con la clave) | ✔ Identificadores validados; reproducido y cerrado |
 | 18 | El PDF ponía un recuadro gris si una foto no cargaba | PDF incompleto sin aviso | ✔ Avisa cuántas fotos no cargaron |
 
-**Pendiente, con motivo** (no se oculta): copia automática **fuera** del teléfono (necesita decidir dónde: la PC por
-Tailscale o una nube; hoy hay copia visible en el mismo teléfono y descarga desde el panel) · secretos separados y límite
-de consultas en la puerta de Cloudflare (requieren volver a desplegar el Worker) · origen web exclusivo para la clave
-(hoy comparte origen con otras páginas de la misma cuenta de GitHub) · selección de fotos por vendedor · historial
-acumulado de vehículos en el servidor. Detalle en §7 y en MEJORAS.md.
+**Pendiente, con motivo** (no se oculta): copia automática **fuera** del teléfono (por decisión del
+dueño, por ahora todo queda en el teléfono: copia visible en su almacenamiento y descarga desde el panel) · origen web
+exclusivo para la clave (hoy comparte origen con otras páginas de la misma cuenta de GitHub). Hecho en v0.24: marca de la
+puerta derivada del secreto, «conectada» comprobada, freno al registro, selección de fotos por vendedor e historial de
+placas del equipo en el servidor. Detalle en §7 y en MEJORAS.md.
 
 **Prueba real, no simulada.** `servidor-local/prueba_real.sh` corre en el teléfono (Android, Termux) el comando, el
 servidor, el panel y los respaldos de verdad en una instalación aparte (otros puertos y carpeta) y comprueba que
@@ -118,11 +118,10 @@ conexión en cada uno hay que pasarlo al servidor desde ese mismo lugar («Pasar
 | 5. Implementación progresiva | ✔ v0.22 y v0.23 | v0.22: pase seguro, revisión de duplicados, historial, puntos de restauración y panel. v0.23: sin conexión (fase B), rediseño con la identidad del PDF (fase D), correcciones de la auditoría de punta a punta (§0), motos y carros por separado, papelera, contrato único |
 | 6. Pruebas | ✔ | App 460 (+8 omitidas, incluye la de contrato), servidor 42, SRI simulado 5, panel 31, respaldos 14, comando del teléfono 10, Worker 24, 11 de punta a punta con navegadores reales (la de sin conexión: 10 escenarios con dos teléfonos) y **32 reales en el teléfono** |
 | 7. Integración | ✔ | Teléfono-servidor al día (se actualiza solo a la versión publicada), página publicada, GitHub corre las pruebas del servidor antes de publicar |
-| 8. Documentación | ✔ | Este documento, MEJORAS.md, LEEME del teléfono, CONTEXTO (bitácora v0.23.0) |
+| 8. Documentación | ✔ | Este documento, MEJORAS.md, LEEME del teléfono, CONTEXTO (bitácora v0.24.0) |
 
-**Siguientes fases** (detalle en MEJORAS.md): **C** selección de fotos por vendedor sobre el repertorio compartido ·
-**E** historial de cambios visible en la app · **F** copia automática fuera del teléfono (decidir dónde) · secretos
-separados y límite de consultas en la puerta (volver a desplegar el Worker).
+**Siguientes fases** (detalle en MEJORAS.md): **E** historial de cambios visible en la app · **F** copia automática fuera
+del teléfono (cuando el dueño decida el destino). Hechas en v0.24: **C** fotos por vendedor y la puerta más segura.
 
 ## 4. Pase seguro de los teléfonos al servidor
 
@@ -200,7 +199,7 @@ reinicia), se desinstala Termux (copia visible en el almacenamiento compartido).
 | 6 | Repetir una migración no genera duplicados | ✔ | E2E `migracion` (segundo pase sin nada nuevo) |
 | 7 | Una placa ya registrada se reconoce y recibe fotos en el mismo vehículo | ✔ | Pase «completar»; fotos solo de vehículos que existen; servidor y E2E |
 | 8 | Las coincidencias ambiguas no se fusionan ni eliminan solas | ✔ | Revisión del catálogo; unir pide confirmación y guarda copia; nada se une solo |
-| 9 | Cada vendedor prepara su selección de fotos sin borrar el repertorio compartido | ◐ | Cada teléfono elige sus vehículos y su PDF sin tocar el catálogo; **falta** elegir fotos por vendedor (fase C) |
+| 9 | Cada vendedor prepara su selección de fotos sin borrar el repertorio compartido | ✔ | El ojo de cada foto la deja fuera o dentro de MI PDF (se guarda en ese teléfono; las fotos nuevas entran solas) y quitar para todos pide confirmación; E2E `catalogo-casos` |
 | 10 | Los dispositivos autorizados consultan la misma información central | ✔ | Servidor del negocio + tiempo real + contrato único; E2E `tiempo-real`, `sincronia` |
 | 11 | La app trabaja localmente durante una interrupción | ✔ | Copia de lectura + app guardada en el teléfono; E2E `sin-conexion` |
 | 12 | Los cambios pendientes se sincronizan al volver la conexión | ✔ | Cola persistente e idempotente; conflictos campo por campo; E2E `sin-conexion` |
@@ -208,11 +207,11 @@ reinicia), se desinstala Termux (copia visible en el almacenamiento compartido).
 | 14 | Las credenciales se renuevan de manera controlada | ✔ | `autopublicador clave-nueva`; los cambios esperan en el teléfono con la clave vieja (nada se pierde); restaurar no revierte la clave; clave tapada en registros |
 | 15 | Los bloqueos no perjudican a dispositivos legítimos que reintentan una clave antigua | ✔ | Solo cuentan claves **distintas**; con la clave correcta se entra aunque la IP esté frenada; la app reintenta cada 2 min; servidor `Proteccion` |
 | 16 | Los respaldos se restauran y verifican, con datos y fotos | ✔ | Puntos verificados, ensayo semanal real, restaurar todo y por vehículo; respaldos 15 y real |
-| 17 | Historial acumulativo sin duplicados por consultas repetidas, con procedencia y cambios | ◐ | Historial de cambios por vehículo con dispositivo de origen y sin ediciones repetidas si nada cambió; «Placas consultadas» por teléfono; **falta** un historial acumulado de vehículos en el servidor |
+| 17 | Historial acumulativo sin duplicados por consultas repetidas, con procedencia y cambios | ✔ | Historial de cambios por vehículo con dispositivo de origen; historial de placas del equipo en el servidor (una fila por placa con primera y última fecha, veces, vehículo y procedencia; una consulta sin respuesta no borra lo sabido); prueba del servidor y real en el teléfono |
 | 18 | Desde la app se ven los puntos, su tamaño, contenido y verificación | ✔ | Panel: puntos, métricas reales, «Verificar», ensayo; `autopublicador puntos` |
 | 19 | Restauración completa y selectiva de vehículos y fotos | ✔ | Restaurar todo; un vehículo (con su orden y foto principal); «Quitados» 30 días |
 | 20 | La rotación conserva diarios, semanales y mensuales sin borrar la última copia válida | ✔ | 7 días / 4 semanas / 6 meses; podar verifica el punto más reciente antes de borrar; respaldos `Retencion` |
-| 21 | Existe una copia independiente del servidor o se documenta por qué no | ◐ | Copia visible en el almacenamiento compartido (sobrevive a desinstalar Termux) y descarga desde el panel; **falta** la copia automática fuera del teléfono: hay que decidir el destino (§5) |
+| 21 | Existe una copia independiente del servidor o se documenta por qué no | ◐ | Copia visible en el almacenamiento compartido (sobrevive a desinstalar Termux) y descarga desde el panel. Por decisión del dueño (2026-12-02) todo queda en el teléfono por ahora; la copia automática fuera se hará cuando elija el destino (§5) |
 | 22 | Los registros permiten investigar operaciones y errores | ✔ | Historial de cambios con origen; errores inesperados con traza en el registro; auditoría del panel; registros rotados y sin la clave |
 | 23 | Todas las apps tienen identidad coherente con los PDF | ✔ | Marino y amarillo, Barlow, cabecera con logo; pase de pulido unslop (íconos de un solo juego, sin emoji en la interfaz); E2E `apariencia` (contrastes) |
 | 24 | Las pruebas existentes siguen funcionando y la cobertura nueva está documentada | ✔ | §3 (cifras) y §8; `npm run verificar` las corre todas |

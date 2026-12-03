@@ -93,3 +93,5 @@ textarea { font-family: ui-monospace, Consolas, monospace; font-size: .85rem; wo
 .tabla .boton.chico { white-space: nowrap; }
 [role=status] { overflow-wrap: anywhere; }
 .tabla th { white-space: nowrap; }
+/* La fecha del punto no se parte por la mitad en el celular */
+#puntos .tabla td:first-child { overflow-wrap: normal; min-width: 4.6em; }
