@@ -67,6 +67,7 @@ y los comprueban **los dos lados**: `src/contrato.test.ts` (app y puerta) y `pru
 | Distancia de huellas de fotos | `distanciaHuellas` | `distancia_huellas` |
 | Marca de la puerta (HMAC) | `marcaPuerta` | `marca_puerta` |
 | Sin datos personales | `sinDatosPersonales` (puerta) | `sin_datos_personales` |
+| Marca, modelo, año y tipo de un vehículo (v0.25.0) | `oficialesDe`, `valorFicha`, `esMoto` (app; `TIPO_MOTO`, `PLACA_MOTO` en `dominio/tipos.ts`) | `datos.ficha` (indicadores y exportación; mismas expresiones, sin paridad automática todavía) |
 
 El resto de la lectura del SRI/ATM/AMT existe en la puerta (`servidor/src/index.js`, respaldo cuando el teléfono no
 responde) y en el teléfono (`servidor.py`); sus pruebas propias (`index.test.js`, `pruebas_sri.py`) cubren los mismos casos.
@@ -100,6 +101,13 @@ del panel (dos acciones distintas con la misma forma de manejar la tarea).
 `devolver`/`resolver`, `limpio`/`limpiar`, `ver_tarea`/`ver_tareas`…) y no comparten trabajo. Única pareja que sí
 confundía: `borrarDelHistorial` (catálogo, pide confirmación) y `almacen.borrarDeHistorial` (lo hace): la primera usa
 a la segunda, un solo camino.
+
+## Después de esta revisión (v0.25.0)
+
+La bitácora y los indicadores (`servidor-local/datos.py`) se escribieron reusando lo que ya había: `resumen_vehiculo` y
+`ahora_iso` de `comun.py` (este último se mudó allí desde `servidor.py` para no copiarlo en `datos.py`), los pedidos con la
+clave de `servidorPropio.ts`, el almacenamiento de `almacen.ts` y los formatos de `formato.ts`. Para entregar el Excel se
+generalizó `entregarPdf` → `entregarArchivo` (`catalogo/pdf.ts`) en vez de escribir otra descarga.
 
 ## Cómo repetir
 
