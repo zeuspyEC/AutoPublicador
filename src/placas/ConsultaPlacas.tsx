@@ -2,7 +2,10 @@ import { Check, CircleCheck, CircleX, Cloud, Moon, Sun, SunMoon, TriangleAlert, 
 import { Ico, Punto } from '../componentes/Ico'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Copiar } from '../componentes/Copiar'
-import { copiar } from '../servicios/almacen'
+import { almacen, copiar } from '../servicios/almacen'
+import { CampoPlaca } from '../componentes/CampoPlaca'
+import { placasConocidas } from '../dominio/sugerencias'
+import { usePlacasEquipo } from '../servicios/placasEquipo'
 import { normalizarPlaca, placaValida } from '../servicios/placa'
 import { pedirAmt, pedirConsulta, titulo } from './consulta'
 import { usaServidorPropio } from '../servicios/servidorPropio'
@@ -45,6 +48,9 @@ export function ConsultaPlacas() {
   const [datos, setDatos] = useState<RespuestaConsulta | null>(null)
   const [error, setError] = useState('')
   const [recientes, setRecientes] = useState<string[]>(() => leer(CLAVE_RECIENTES, []))
+  // Sugerencias al digitar: placas guardadas en este teléfono, de sus publicaciones y las que consultó el equipo
+  const equipo = usePlacasEquipo()
+  const conocidas = useMemo(() => placasConocidas(almacen.placas(), almacen.historial(), equipo), [equipo, recientes])
   const [tema, setTema] = useState<Tema>(() => leer(CLAVE_TEMA, 'sistema'))
   const [estadoAmt, setEstadoAmt] = useState<EstadoAmt>('cargando')
   // Cada placa consultada queda también en «Placas consultadas» de AutoPublicador (se puede apagar aquí o en Historial)
@@ -129,12 +135,9 @@ export function ConsultaPlacas() {
       </header>
 
       <form className="tarjeta buscador-placa" onSubmit={(e) => { e.preventDefault(); void consultar(entrada) }}>
-        <label htmlFor="placa">Placa del vehículo</label>
-        <div className="fila">
-          <input id="placa" className="campo-placa" value={entrada} onChange={(e) => setEntrada(e.target.value.toUpperCase())} placeholder="PBA1234"
-            autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={10} inputMode="text" aria-describedby="ayuda-placa" />
-          <button type="submit" className="boton principal grande" disabled={estado === 'cargando'}>{estado === 'cargando' ? 'Consultando…' : 'Consultar'}</button>
-        </div>
+        <CampoPlaca id="placa" clase="campo-placa" etiqueta="Placa del vehículo" placa={entrada} valida conocidas={conocidas} sinAyuda
+          cambiar={setEntrada} elegir={(s) => { setEntrada(s.placa); void consultar(s.placa) }}
+          despues={<button type="submit" className="boton principal grande" disabled={estado === 'cargando'}>{estado === 'cargando' ? 'Consultando…' : 'Consultar'}</button>} />
         <p id="ayuda-placa" className="ayuda">Autos: PBA1234 o PBA123 · Motos: IA123B. Sin guiones ni espacios (se quitan solos).</p>
         {recientes.length > 0 && (
           <div className="recientes" aria-label="Consultas recientes">

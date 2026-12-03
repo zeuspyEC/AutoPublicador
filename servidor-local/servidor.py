@@ -41,7 +41,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 VERSION = "1.3.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 2  # 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 3  # 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -449,6 +449,9 @@ class Almacen:
             -- Lo quitado del catálogo: el vehículo y la lista de sus fotos (los archivos van a papelera/), 30 días
             CREATE TABLE IF NOT EXISTS papelera (placa TEXT NOT NULL, quitado TEXT NOT NULL, datos TEXT NOT NULL, fotos TEXT NOT NULL,
                                                  origen TEXT, PRIMARY KEY (placa, quitado));
+            -- Historial ACUMULADO de placas consultadas por el equipo: una fila por placa (consultarla otra vez no duplica)
+            CREATE TABLE IF NOT EXISTS placas_vistas (placa TEXT PRIMARY KEY, vehiculo TEXT NOT NULL, primera TEXT NOT NULL,
+                                                      ultima TEXT NOT NULL, veces INTEGER NOT NULL, origen TEXT);
         """)
         self._migrar_esquema()
         self._mantenimiento()
@@ -464,6 +467,22 @@ class Almacen:
         for placa, quitado in self.db.execute("SELECT placa, quitado FROM papelera WHERE quitado < ?", (limite,)).fetchall():
             shutil.rmtree(self.carpeta_papelera(placa, quitado), ignore_errors=True)
             self.db.execute("DELETE FROM papelera WHERE placa=? AND quitado=?", (placa, quitado))
+
+    def placa_vista(self, placa: str, vehiculo: str, origen: str | None = None) -> dict:
+        """Anota que alguien del equipo consultó la placa: la primera vez la crea, después suma una vez y actualiza la
+        fecha (y el vehículo solo si llega uno con datos: una consulta sin respuesta no borra lo que ya se sabía)."""
+        ahora, vehiculo = ahora_iso(), (vehiculo or "").strip()[:120]
+        self.db.execute("""INSERT INTO placas_vistas VALUES (?, ?, ?, ?, 1, ?)
+                           ON CONFLICT(placa) DO UPDATE SET ultima=excluded.ultima, veces=veces+1, origen=excluded.origen,
+                           vehiculo=CASE WHEN excluded.vehiculo <> '' THEN excluded.vehiculo ELSE vehiculo END""",
+                        (placa, vehiculo, ahora, ahora, (origen or "")[:64] or None))
+        self.db.commit()
+        p, v, pr, ul, n, o = self.db.execute("SELECT * FROM placas_vistas WHERE placa=?", (placa,)).fetchone()
+        return {"placa": p, "vehiculo": v, "primera": pr, "ultima": ul, "veces": n, "origen": o}
+
+    def placas_vistas(self, limite: int = 2000) -> list[dict]:
+        filas = self.db.execute("SELECT placa, vehiculo, primera, ultima, veces FROM placas_vistas ORDER BY ultima DESC LIMIT ?", (limite,)).fetchall()
+        return [{"placa": p, "vehiculo": v, "primera": pr, "ultima": ul, "veces": n} for p, v, pr, ul, n in filas]
 
     def generacion(self) -> str:
         return self.db.execute("SELECT valor FROM meta WHERE clave='generacion'").fetchone()[0]
@@ -1233,6 +1252,19 @@ def dispositivo(request: web.Request) -> str | None:
 
 
 @con_clave
+async def ver_placas_vistas(request: web.Request):
+    return json_r(request.app[CLAVE_APP].placas_vistas())
+
+
+@con_clave
+async def anotar_placa_vista(request: web.Request):
+    placa = placa_de(request)
+    cuerpo = await request.json()
+    vehiculo = str(cuerpo.get("vehiculo", "")) if isinstance(cuerpo, dict) else ""
+    return json_r(request.app[CLAVE_APP].placa_vista(placa, vehiculo, dispositivo(request)))
+
+
+@con_clave
 async def ver_papelera(request: web.Request):
     return json_r(request.app[CLAVE_APP].papelera_lista())
 
@@ -1349,6 +1381,8 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None) -> web
     r.add_get("/catalogo/revision", revision_catalogo)
     r.add_get("/catalogo/cambios", catalogo_cambios)
     r.add_get("/catalogo/papelera", ver_papelera)
+    r.add_get("/catalogo/placas", ver_placas_vistas)
+    r.add_put("/catalogo/placas/{placa}", anotar_placa_vista)
     r.add_post("/catalogo/papelera/{placa}", devolver_papelera)
     r.add_post("/catalogo/unir", unir_unidades)
     r.add_get("/cambios", historial_cambios)

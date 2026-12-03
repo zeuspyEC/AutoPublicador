@@ -363,3 +363,6 @@
 /* Foto que este vendedor dejó fuera de SU PDF (sigue en el catálogo del equipo) */
 .miniaturas li.fuera-de-mi-pdf img { opacity: .35; filter: grayscale(1); }
 .acciones-foto button[aria-pressed="false"] { color: var(--texto-2); }
+/* Placas conocidas para la línea que se está escribiendo en «Agregar vehículos» */
+.sugerencias-linea { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }
+.sugerencias-linea .chip { min-height: 40px; text-align: left; }

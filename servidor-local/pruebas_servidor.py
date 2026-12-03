@@ -506,6 +506,20 @@ class SinConexion(Integridad):
         self.assertEqual(c["borradas"], ["PRB123"])  # los teléfonos se enteran de que el duplicado se quitó
         self.assertEqual(c["generacion"], d["generacion"])
 
+    async def test_historial_de_placas_del_equipo_sin_duplicados(self):
+        """Cada placa consultada por cualquiera del equipo queda UNA vez, con primera y última fecha, veces y procedencia."""
+        for v in ("Toyota Crown 1985", "", "Toyota Crown 1985 · Blanco"):
+            r = await self.client.put("/catalogo/placas/PRB0123", json={"vehiculo": v}, headers=self.h())
+            self.assertEqual(r.status, 200)
+        await self.client.put("/catalogo/placas/tst-4567", json={"vehiculo": "Kia Rio 2016"}, headers=self.h())
+        lista = await (await self.client.get("/catalogo/placas", headers=self.h())).json()
+        self.assertEqual([x["placa"] for x in lista], ["TST4567", "PRB0123"])  # la más reciente primero, sin duplicados
+        prb = lista[1]
+        self.assertEqual((prb["veces"], prb["vehiculo"]), (3, "Toyota Crown 1985 · Blanco"))
+        self.assertLessEqual(prb["primera"], prb["ultima"])
+        self.assertEqual(self.alm.placa_vista("PRB0123", "")["vehiculo"], "Toyota Crown 1985 · Blanco")  # sin datos no borra
+        self.assertEqual((await self.client.get("/catalogo/placas")).status, 401)
+
     async def test_quitado_en_otro_telefono(self):
         estado, r = await self.poner(self.unidad("ABC1234"), **{"X-Edicion-Base": "4"})
         self.assertEqual((estado, r["actual"]), (409, None))

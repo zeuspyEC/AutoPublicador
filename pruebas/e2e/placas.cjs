@@ -24,8 +24,10 @@ const MOTO = placa('JQ051K') // moto con valores pendientes (en vivo: la real de
     await p.reload({ waitUntil: 'networkidle0' })
   }
   const consultar = async (placa) => {
-    await p.$eval('#placa', (e) => { e.value = '' })
+    await p.focus('#placa')
+    await p.$eval('#placa', (e) => e.select()) // escribir encima de lo anterior, como una persona
     await p.type('#placa', placa)
+    await p.keyboard.press('Escape') // cierra las sugerencias si las hay
     await p.click('form button[type=submit]')
     // Espera el resultado de ESTA placa (el anterior sigue en pantalla hasta que se reemplaza)
     const normal = placa.toUpperCase().replace(/[^A-Z0-9]/g, '')
@@ -139,6 +141,14 @@ const MOTO = placa('JQ051K') // moto con valores pendientes (en vivo: la real de
     await p.evaluate(() => document.querySelector('.recientes .chip').click())
     await p.waitForSelector('.resultado-placa', { timeout: 90000 })
     exigir((await texto('.titulo-placa .chapa')) === MOTO, 'tocar un reciente lo vuelve a consultar')
+
+    // 7b) Al digitar se sugieren las placas ya consultadas, con su vehículo
+    await p.focus('#placa')
+    await p.$eval('#placa', (e) => e.select())
+    await p.type('#placa', 'GSD')
+    const sug = await p.$$eval('.sugerencias li[role=option]', (x) => x.map((e) => e.textContent))
+    exigir(sug.some((t) => t.includes('GSD5678') && /chevrolet/i.test(t)), `al digitar «GSD» sugiere GSD5678 con su vehículo (${sug.join(' | ')})`)
+    await p.keyboard.press('Escape')
 
     // 8) Impresión: sin buscador ni botones
     await p.emulateMediaType('print')

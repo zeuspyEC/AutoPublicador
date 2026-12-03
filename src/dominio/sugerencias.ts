@@ -1,6 +1,7 @@
-// Sugerencias de placas mientras se digita: salen solo del historial de este dispositivo (placas consultadas y
-// publicaciones guardadas). Se van delimitando con cada carácter; nada se consulta en internet.
+// Sugerencias de placas mientras se digita: salen del historial de este dispositivo (placas consultadas y publicaciones
+// guardadas) y del historial del equipo que guarda el servidor. Se van delimitando con cada carácter.
 import type { PlacaConsultada, Publicacion } from '../servicios/almacen'
+import type { PlacaEquipo } from '../servicios/placasEquipo'
 
 export interface Sugerencia {
   placa: string
@@ -12,14 +13,15 @@ export interface Sugerencia {
   largo: number
   consultada?: PlacaConsultada // con datos del SRI guardados
   publicacion?: Publicacion
+  equipo?: boolean // la conoce el equipo (servidor), no este teléfono
 }
 
 export type PlacaConocida = Omit<Sugerencia, 'tipo' | 'desde' | 'largo'>
 
 const limpia = (s: string) => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
 
-/** Une las placas consultadas y las de publicaciones, sin repetir. */
-export function placasConocidas(placas: PlacaConsultada[], historial: Publicacion[]): PlacaConocida[] {
+/** Une las placas consultadas, las de publicaciones y las del equipo, sin repetir (lo de este teléfono manda). */
+export function placasConocidas(placas: PlacaConsultada[], historial: Publicacion[], equipo: PlacaEquipo[] = []): PlacaConocida[] {
   const m = new Map<string, PlacaConocida>()
   for (const p of placas) {
     m.set(limpia(p.placa), { placa: limpia(p.placa), vehiculo: p.resumen, fecha: p.fecha, consultada: p.sinRespuesta ? undefined : p, usos: 1 })
@@ -36,6 +38,13 @@ export function placasConocidas(placas: PlacaConsultada[], historial: Publicacio
       if (!x.publicacion || p.fecha > x.publicacion.fecha) x.publicacion = p
       if (p.fecha > x.fecha) x.fecha = p.fecha
     }
+  }
+  for (const e of equipo) {
+    const placa = limpia(e.placa)
+    if (!placa) continue
+    const x = m.get(placa)
+    if (!x) m.set(placa, { placa, vehiculo: e.vehiculo, fecha: e.ultima, usos: e.veces, equipo: true })
+    else x.vehiculo ||= e.vehiculo
   }
   return [...m.values()]
 }

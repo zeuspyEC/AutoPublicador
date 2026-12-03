@@ -48,3 +48,15 @@ describe('placas sin respuesta en el historial', () => {
     expect(almacen.placas()).toEqual([pl('PBA1234', 'Kia Rio')])
   })
 })
+
+describe('placas del equipo (servidor)', () => {
+  const eq = [{ placa: 'TST4567', vehiculo: 'Kia Rio 2016', primera: '2026-01-01', ultima: '2026-02-01', veces: 3 }, { placa: 'PCH7999', vehiculo: 'Jeep 2010', primera: '2026-01-01', ultima: '2026-01-02', veces: 1 }]
+  const k = placasConocidas([pl('PCH7999', '')], [], eq)
+  it('suma las del equipo marcadas como tales y sin duplicar las propias', () => {
+    expect(k.map((x) => x.placa).sort()).toEqual(['PCH7999', 'TST4567'])
+    expect(k.find((x) => x.placa === 'TST4567')).toMatchObject({ equipo: true, usos: 3, vehiculo: 'Kia Rio 2016' })
+    const propia = k.find((x) => x.placa === 'PCH7999')!
+    expect([propia.equipo, propia.vehiculo]).toEqual([undefined, 'Jeep 2010']) // la propia sin datos toma el nombre del equipo
+  })
+  it('aparecen al digitar', () => { expect(sugerir('TST', k)[0].placa).toBe('TST4567') })
+})

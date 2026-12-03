@@ -32,6 +32,20 @@ const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // 
   }))
 
   try {
+    // Placas conocidas por línea: con una placa ya consultada en el teléfono, al escribir «TS» se ofrece y se completa
+    await p.evaluate(() => localStorage.setItem('ap.placas', JSON.stringify([{ placa: 'TST4567', fecha: new Date().toISOString(), resumen: 'Kia Rio 2016', resultado: { resumen: '', hallazgos: [], avisos: [], fuentes: [] } }])))
+    await p.reload({ waitUntil: 'networkidle0' })
+    await p.type('#lista-placas', 'ts')
+    const chip = await p.$$eval('.sugerencias-linea .chip', (x) => x.map((e) => e.textContent))
+    exigir(chip.length === 1 && chip[0].includes('TST4567') && chip[0].includes('Kia Rio'), `sugiere la placa conocida para la línea (${chip.join(' | ')})`)
+    await p.click('.sugerencias-linea .chip')
+    await p.waitForFunction(() => { const e = document.querySelector('#lista-placas'); return document.activeElement === e && e.value.endsWith('-> ') && e.selectionStart === e.value.length })
+    await p.keyboard.type('4.200')
+    const linea = await p.$eval('#lista-placas', (e) => e.value)
+    exigir(linea === 'TST4567 -> 4.200', `al tocarla completa la línea y se sigue escribiendo el precio («${linea}»)`)
+    await p.$eval('#lista-placas', (e) => e.select())
+    await p.keyboard.press('Backspace')
+    await p.evaluate(() => localStorage.removeItem('ap.placas'))
     await p.reload({ waitUntil: 'networkidle0' })
     await p.type('#lista-placas', `${AUTO} -> 3.990\n${DOS} -> 2.800\n${MOTO} -> 1.250\nGSD5678 -> 6.500\nAAA0001 -> 999\nXXX0000 -> 500`)
     await p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.startsWith('Agregar 6')).click())

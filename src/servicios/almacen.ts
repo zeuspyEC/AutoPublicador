@@ -3,6 +3,7 @@
 import type { Investigacion } from './investigador'
 import type { Seleccion } from '../dominio/retoques'
 import { unirRespaldo, type Respaldo } from '../dominio/respaldo'
+import { PLACA_CONSULTADA } from './placasEquipo'
 import { hablaDePagos, BENEFICIOS_PREDETERMINADOS, UBICACION_PREDETERMINADA, type Ajustes, type Origenes, type Perfil, type Vehiculo } from '../dominio/tipos'
 
 export interface Publicacion {
@@ -75,7 +76,11 @@ export const almacen = {
   borrarDeHistorial: (id: string) => escribir(CLAVES.historial, almacen.historial().filter((x) => x.id !== id)),
 
   placas: () => leer<PlacaConsultada[]>(CLAVES.placas) ?? [],
-  guardarPlaca: (p: PlacaConsultada) => escribir(CLAVES.placas, [p, ...almacen.placas().filter((x) => x.placa !== p.placa)].slice(0, 300)),
+  guardarPlaca: (p: PlacaConsultada) => {
+    escribir(CLAVES.placas, [p, ...almacen.placas().filter((x) => x.placa !== p.placa)].slice(0, 300))
+    // También al historial del equipo en el servidor (si hay uno configurado)
+    try { window.dispatchEvent(new CustomEvent(PLACA_CONSULTADA, { detail: { placa: p.placa, vehiculo: p.resumen } })) } catch { /* sin ventana */ }
+  },
   /** Placa sin respuesta: se recuerda vacía, sin pisar nunca los datos que ya se hubieran obtenido. */
   guardarPlacaSinRespuesta: (placa: string, motivo: string) => {
     if (almacen.placas().some((x) => x.placa === placa && !x.sinRespuesta)) return

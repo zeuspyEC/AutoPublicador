@@ -13,6 +13,7 @@ import { pedirAmt } from './placas/consulta'
 import { investigacionAmt, unirInvestigaciones } from './placas/informe'
 import { CampoPlaca } from './componentes/CampoPlaca'
 import { placasConocidas, type PlacaConocida } from './dominio/sugerencias'
+import { usePlacasEquipo } from './servicios/placasEquipo'
 import { Ajustes } from './componentes/Ajustes'
 import { FormPerfil } from './componentes/FormPerfil'
 import { FormVehiculo } from './componentes/FormVehiculo'
@@ -258,7 +259,8 @@ export default function App() {
   const descripciones = useMemo(() => (ctx ? generarDescripciones(ctx) : []), [ctx])
   const etiquetasFB = useMemo(() => etiquetasMarketplace(v, ajustes.ubicacion), [v, ajustes.ubicacion])
   const comentarios = useMemo(() => (ctx ? generarComentarios(ctx) : []), [ctx])
-  const conocidas = useMemo(() => placasConocidas(placas, historial), [placas, historial])
+  const equipo = usePlacasEquipo()
+  const conocidas = useMemo(() => placasConocidas(placas, historial, equipo), [placas, historial, equipo])
   const placaNormal = normalizarPlaca(placa)
   const placaOk = !placa.trim() || placaValida(placaNormal)
 

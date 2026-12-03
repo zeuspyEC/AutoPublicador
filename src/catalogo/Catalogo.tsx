@@ -6,6 +6,8 @@ import { Ico, Punto } from '../componentes/Ico'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Copiar } from '../componentes/Copiar'
 import { almacen, SIN_ESPACIO } from '../servicios/almacen'
+import { placasConocidas, sugerir } from '../dominio/sugerencias'
+import { usePlacasEquipo } from '../servicios/placasEquipo'
 import { SERVIDOR_PLACAS } from '../servicios/placa'
 import { configServidor, guardarServidor, probarServidor, servidorDeEstaPagina, usaServidorPropio, type Salud } from '../servicios/servidorPropio'
 import { aplicarApariencia } from '../servicios/tema'
@@ -282,6 +284,32 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
   useEffect(() => { listaActual.current = lista }, [lista])
   const { filas, malas } = leerLista(texto)
   const historial = useMemo(() => desdeHistorial(almacen.historial(), lista), [lista])
+  // Sugerencias para la placa de la línea donde está el cursor (historial propio + equipo; no las que ya están en el catálogo)
+  const caja = useRef<HTMLTextAreaElement>(null)
+  const [cursor, setCursor] = useState(0)
+  const equipo = usePlacasEquipo()
+  const conocidas = useMemo(() => placasConocidas(almacen.placas(), almacen.historial(), equipo).filter((c) => !lista.some((u) => u.placa === c.placa)), [equipo, lista])
+  const inicioLinea = texto.lastIndexOf('\n', cursor - 1) + 1
+  const finLinea = texto.indexOf('\n', cursor) < 0 ? texto.length : texto.indexOf('\n', cursor)
+  const tramo = /^\s*([A-Za-z0-9-]*)/.exec(texto.slice(inicioLinea, finLinea))?.[1] ?? ''
+  const sugeridas = tramo.length >= 2 && cursor - inicioLinea <= tramo.length + (texto.slice(inicioLinea).length - texto.slice(inicioLinea).trimStart().length)
+    ? sugerir(tramo, conocidas, 4).filter((x) => x.placa !== tramo.toUpperCase()) : []
+  function completar(placa: string) {
+    const linea = texto.slice(inicioLinea, finLinea).replace(/^(\s*)[A-Za-z0-9-]*\s*(->)?\s*/, (_m, esp) => `${esp}${placa} -> `)
+    const nuevo = texto.slice(0, inicioLinea) + linea + texto.slice(finLinea)
+    setTexto(nuevo)
+    ponerCursor.current = inicioLinea + linea.length
+  }
+  // El cursor va al final de la línea completada en el mismo pintado (si no, lo que se escribe enseguida cae antes)
+  const ponerCursor = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const pos = ponerCursor.current
+    if (pos === null || !caja.current) return
+    ponerCursor.current = null
+    caja.current.focus()
+    caja.current.setSelectionRange(pos, pos)
+    setCursor(pos)
+  }, [texto])
 
   /** Guarda las unidades con su precio y luego las completa con los datos oficiales, de 3 en 3. */
   async function procesar(nuevas: Unidad[]) {
@@ -328,8 +356,18 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
     <section className="tarjeta" aria-labelledby="t-agregar">
       <h2 id="t-agregar">Agregar vehículos</h2>
       <p className="ayuda">Una placa y su precio por línea, por ejemplo «PBA1234 {'->'} 3.990». Se consultan las fuentes oficiales de cada una.</p>
-      <textarea id="lista-placas" className="entrada" rows={4} value={texto} onChange={(e) => setTexto(e.target.value)} disabled={!!avance}
+      <textarea id="lista-placas" ref={caja} className="entrada" rows={4} value={texto} disabled={!!avance}
+        onChange={(e) => { setTexto(e.target.value); setCursor(e.target.selectionStart) }} onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
         placeholder={'PBA1234 -> 3.990\nPCH7215 -> 4.490'} aria-label="Placas y precios" />
+      {sugeridas.length > 0 && (
+        <div className="sugerencias-linea" role="group" aria-label="Placas conocidas para esta línea">
+          {sugeridas.map((x) => (
+            <button key={x.placa} type="button" className="chip" onMouseDown={(e) => e.preventDefault()} onClick={() => completar(x.placa)}>
+              <strong>{x.placa}</strong>{x.vehiculo ? ` · ${x.vehiculo}` : ''}
+            </button>
+          ))}
+        </div>
+      )}
       {malas.length > 0 && <p className="aviso">No se entendió: {malas.join(' · ')}. Escribe «PLACA {'->'} PRECIO».</p>}
       <div className="fila botones">
         <button type="button" className="boton principal" disabled={!filas.length || !!avance} onClick={() => void agregar()}>

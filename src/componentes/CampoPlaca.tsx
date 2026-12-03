@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import { mismaPlaca, sugerir, type PlacaConocida, type Sugerencia } from '../dominio/sugerencias'
 
 interface Props {
@@ -7,6 +7,12 @@ interface Props {
   conocidas: PlacaConocida[]
   cambiar: (placa: string) => void
   elegir: (s: PlacaConocida) => void
+  /** Para usarlo fuera de AutoPublicador (consulta de placas, catálogo): otra etiqueta, id y ayuda propia */
+  etiqueta?: ReactNode
+  id?: string
+  clase?: string
+  sinAyuda?: boolean
+  despues?: ReactNode // p. ej. el botón «Consultar» en la misma fila
 }
 
 const fecha = (iso: string) => new Date(iso).toLocaleDateString('es-EC', { dateStyle: 'medium' })
@@ -17,7 +23,8 @@ function Resaltada({ s }: { s: Sugerencia }) {
 }
 
 /** Campo de placa que recuerda: sugiere placas del historial con su vehículo a la derecha mientras se digita. */
-export function CampoPlaca({ placa, valida, conocidas, cambiar, elegir }: Props) {
+export function CampoPlaca({ placa, valida, conocidas, cambiar, elegir, etiqueta, id, clase, sinAyuda, despues }: Props) {
+  const base = useId().replace(/:/g, '')
   const [abierta, setAbierta] = useState(false)
   const [activa, setActiva] = useState(-1)
   const lista = useMemo(() => sugerir(placa, conocidas), [placa, conocidas])
@@ -44,34 +51,37 @@ export function CampoPlaca({ placa, valida, conocidas, cambiar, elegir }: Props)
 
   return (
     <div className="campo placa">
-      <span id="etq-placa">Placa (opcional): trae del SRI marca, modelo, año, motor, procedencia, matrícula y valores pendientes</span>
+      {etiqueta === undefined
+        ? <span id={`etq-${base}`}>Placa (opcional): trae del SRI marca, modelo, año, motor, procedencia, matrícula y valores pendientes</span>
+        : <label id={`etq-${base}`} htmlFor={id}>{etiqueta}</label>}
       <div className="placa-fila">
         <div className="placa-caja">
-          <input value={placa} placeholder="PBA1234" maxLength={9} autoCapitalize="characters" autoComplete="off" autoCorrect="off" spellCheck={false}
-            role="combobox" aria-labelledby="etq-placa" aria-expanded={visible} aria-controls="lista-placas" aria-autocomplete="list"
-            aria-activedescendant={visible && activa >= 0 ? `placa-op-${activa}` : undefined}
+          <input id={id} className={clase} value={placa} placeholder="PBA1234" maxLength={10} autoCapitalize="characters" autoComplete="off" autoCorrect="off" spellCheck={false}
+            role="combobox" aria-labelledby={`etq-${base}`} aria-expanded={visible} aria-controls={`lista-${base}`} aria-autocomplete="list"
+            aria-activedescendant={visible && activa >= 0 ? `${base}-op-${activa}` : undefined}
             onChange={(e) => { cambiar(e.target.value.toUpperCase()); setAbierta(true); setActiva(-1) }}
             onFocus={() => setAbierta(true)} onBlur={() => { setAbierta(false); setActiva(-1) }} onKeyDown={tecla} />
         </div>
+        {despues}
         {exacta && (
           <span className="placa-conocida">{exacta.vehiculo ? <strong>{exacta.vehiculo}</strong> : 'Sin datos: esta placa no tuvo respuesta'}</span>
         )}
       </div>
       {visible && (
-        <ul className="sugerencias" id="lista-placas" role="listbox" aria-label="Placas guardadas">
+        <ul className="sugerencias" id={`lista-${base}`} role="listbox" aria-label="Placas guardadas">
           {lista[0].tipo === 'parecida' && <li className="sugerencias-nota" role="presentation">¿Quisiste decir…?</li>}
           {lista.map((s, i) => (
-            <li key={s.placa} id={`placa-op-${i}`} role="option" aria-selected={i === activa} className={i === activa ? 'activa' : ''}
+            <li key={s.placa} id={`${base}-op-${i}`} role="option" aria-selected={i === activa} className={i === activa ? 'activa' : ''}
               onMouseDown={(e) => e.preventDefault() /* el campo no pierde el foco antes del clic */} onClick={() => tomar(s)}>
               <span className="chapa"><Resaltada s={s} /></span>
               <span className={s.vehiculo ? 'vehiculo' : 'vehiculo vacio'}>{s.vehiculo || 'Sin datos (no tuvo respuesta)'}</span>
-              <small>{fecha(s.fecha)}</small>
+              <small>{s.equipo ? `Equipo · ${fecha(s.fecha)}` : fecha(s.fecha)}</small>
             </li>
           ))}
         </ul>
       )}
-      {!valida && !visible && <small className="error">Placa no válida: 3 letras y 3 o 4 números (autos) o 2 letras, 3 números y 1 letra (motos).</small>}
-      {exacta?.consultada && !visible && <small className="ayuda">Datos guardados el {fecha(exacta.consultada.fecha)}. «Generar publicación» vuelve a consultar el SRI.</small>}
+      {!sinAyuda && !valida && !visible && <small className="error">Placa no válida: 3 letras y 3 o 4 números (autos) o 2 letras, 3 números y 1 letra (motos).</small>}
+      {!sinAyuda && exacta?.consultada && !visible && <small className="ayuda">Datos guardados el {fecha(exacta.consultada.fecha)}. «Generar publicación» vuelve a consultar el SRI.</small>}
     </div>
   )
 }
