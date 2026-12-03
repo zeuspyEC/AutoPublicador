@@ -1,8 +1,9 @@
+import { precio } from '../dominio/formato'
 import { describe, expect, it } from 'vitest'
 import type { Publicacion } from '../servicios/almacen'
 import { VEHICULO_VACIO } from '../dominio/tipos'
 import type { AmtConsulta, RespuestaConsulta } from '../placas/informe'
-import { alertasDe, camposDe, esMoto, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, desdeHistorial, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precio, precioDeTexto, problemaPrecio, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
+import { alertasDe, camposDe, esMoto, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, desdeHistorial, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precioDeTexto, problemaPrecio, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
 
 // Misma forma que /consulta/PLACA (valores inventados)
 const consulta = (cambios: Partial<RespuestaConsulta['sri']> = {}): RespuestaConsulta => ({

@@ -35,6 +35,7 @@ from typing import Any, Awaitable, Callable
 
 from aiohttp import ClientSession, ClientTimeout, web
 
+from comun import ip_permitida, json_r  # compartido con servidor.py y respaldos.py
 import respaldos as rp  # puntos de restauración (respaldos incrementales, en esta misma carpeta)
 
 VERSION = "1.4.0"
@@ -62,27 +63,11 @@ def ocultar_secretos(linea: str, base: Path | None = None) -> str:
             linea = linea.replace(clave, "••••")
     return linea
 
-# Redes desde las que se acepta el panel. Tailscale usa 100.64.0.0/10 y fd7a:115c:a1e0::/48.
-REDES_LOCALES = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fe80::/10", "fc00::/7")]
-REDES_TAILSCALE = [ipaddress.ip_network(n) for n in ("100.64.0.0/10", "fd7a:115c:a1e0::/48")]
 CABECERAS_PROXY = ("X-Forwarded-For", "Forwarded", "Cf-Connecting-Ip", "X-Real-Ip", "Cf-Ray")
 
 
 def ahora_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-def ip_permitida(ip: str | None, solo_tailscale: bool) -> bool:
-    """Loopback siempre; Tailscale siempre; la red local solo si no se pidió «solo Tailscale»."""
-    try:
-        d = ipaddress.ip_address((ip or "").split("%")[0])
-    except ValueError:
-        return False
-    if getattr(d, "ipv4_mapped", None):
-        d = d.ipv4_mapped
-    if d.is_loopback or any(d in n for n in REDES_TAILSCALE):
-        return True
-    return not solo_tailscale and any(d in n for n in REDES_LOCALES)
 
 
 # ───────────────────────── configuración (ajustes.conf) ─────────────────────────
@@ -356,10 +341,6 @@ def auditar(e: Entorno, usuario: str, ip: str, accion: str, resultado: str, deta
         os.replace(ruta, ruta.with_suffix(".jsonl.1"))
     with ruta.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"fecha": ahora_iso(), "usuario": usuario, "ip": ip, "accion": accion, "resultado": resultado, "detalle": detalle}, ensure_ascii=False) + "\n")
-
-
-def json_r(cuerpo: Any, estado: int = 200, **cab) -> web.Response:
-    return web.json_response(cuerpo, status=estado, headers=cab, dumps=lambda o: json.dumps(o, ensure_ascii=False))
 
 
 @web.middleware

@@ -37,6 +37,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from comun import ip_permitida, json_r, resumen_vehiculo  # compartido con admin.py y respaldos.py
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 VERSION = "1.4.0"
@@ -361,15 +362,6 @@ def distancia_huellas(a: str, b: str) -> int:
         return bin(int(a, 16) ^ int(b, 16)).count("1")
     except (TypeError, ValueError):
         return 64
-
-
-def resumen_vehiculo(u: dict) -> str:
-    base = ((u.get("consulta") or {}).get("sri") or {}).get("base") or {}
-    atm = ((u.get("consulta") or {}).get("atm") or {})
-    marca = base.get("descripcionMarca") or atm.get("marca") or ""
-    modelo = base.get("descripcionModelo") or atm.get("modelo") or ""
-    anio = base.get("anioAuto") or atm.get("anio") or ""
-    return " ".join(str(x) for x in (marca, modelo, anio) if x).strip() or "sin datos oficiales"
 
 
 def vacio(v: Any) -> bool:
@@ -841,19 +833,12 @@ def origen_permitido(origen: str | None) -> bool:
 # Redes que se atienden. Con AP_SOLO_TAILSCALE=1 (el teléfono-servidor): solo el propio equipo y Tailscale, que va
 # cifrado de punta a punta (WireGuard); el Wi-Fi de casa —HTTP sin cifrar, visible para cualquiera conectado a él— queda
 # fuera. El túnel https opcional (Cloudflare) entra por 127.0.0.1, así que sigue funcionando.
-REDES_TAILSCALE = [ipaddress.ip_network(n) for n in ("100.64.0.0/10", "fd7a:115c:a1e0::/48")]
 
 
 def cliente_permitido(ip: str | None) -> bool:
     if os.environ.get("AP_SOLO_TAILSCALE", "") not in ("1", "si", "sí", "true"):
         return True
-    try:
-        d = ipaddress.ip_address((ip or "").split("%")[0])
-    except ValueError:
-        return False
-    if getattr(d, "ipv4_mapped", None):
-        d = d.ipv4_mapped
-    return d.is_loopback or any(d in n for n in REDES_TAILSCALE)
+    return ip_permitida(ip, solo_tailscale=True)
 
 
 @web.middleware
@@ -915,10 +900,6 @@ async def cors(request: web.Request, handler):
         if request.headers.get("Access-Control-Request-Private-Network") == "true":
             resp.headers["Access-Control-Allow-Private-Network"] = "true"
     return resp
-
-
-def json_r(cuerpo: Any, estado: int = 200, **extra) -> web.Response:
-    return web.json_response(cuerpo, status=estado, headers=extra, dumps=lambda o: json.dumps(o, ensure_ascii=False))
 
 
 # Intentos fallidos con la clave por cliente: 10 en 10 minutos → espera (429). Detrás del túnel de Cloudflare todo llega

@@ -6,7 +6,8 @@ import { PLACA_MOTO, TIPO_MOTO } from '../dominio/tipos'
 import type { Publicacion } from '../servicios/almacen'
 import { normalizarPlaca, placaValida } from '../servicios/placa'
 import { titulo } from '../placas/consulta'
-import { dinero, estadoRtv, fecha, fuentesConDatos, interpretacion, kilometraje, resumenRtv, tipoAmt, km as kmTexto, NOMBRE_FUENTE, nivelDeVerificacion, valoresPendientes, deudasSinConfirmar, type AmtConsulta, type Fuente, type RespuestaConsulta } from '../placas/informe'
+import { estadoRtv, fecha, fuentesConDatos, interpretacion, kilometraje, resumenRtv, tipoAmt, NOMBRE_FUENTE, nivelDeVerificacion, valoresPendientes, deudasSinConfirmar, type AmtConsulta, type Fuente, type RespuestaConsulta } from '../placas/informe'
+import { dinero, km as kmTexto, plano, precio } from '../dominio/formato' // km: aquí «km» es una variable local
 
 /** Los valores pendientes del SRI: los paga el comprador aparte, o el precio ya los incluye. */
 export type Deudas = 'aparte' | 'incluidas'
@@ -201,7 +202,6 @@ export const MAPA_MANUAL: [CampoManual, 'marca' | 'modelo' | 'anio' | 'motor' | 
   ['marca', 'marca'], ['modelo', 'modelo'], ['anio', 'anio'], ['cilindraje', 'motor'], ['carroceria', 'carroceria'], ['puertas', 'puertas'], ['traccion', 'traccion'], ['pais', 'procedencia'],
 ]
 
-const sinTildes = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 export interface Ficha {
   marca: string
@@ -212,13 +212,18 @@ export interface Ficha {
 }
 
 /** Lo que dicen las fuentes oficiales de los datos corregibles (se muestra como sugerencia junto a cada campo). */
+/** Lo que la interpretación del SRI dice de un campo (la primera opción si hay varias), para las funciones de abajo. */
+function datoInterpretado(r: RespuestaConsulta | undefined) {
+  const h = r ? interpretacion(r)?.hallazgos ?? [] : []
+  return (campo: string) => { const x = h.find((y) => y.campo === campo); return x ? x.opciones?.[0] ?? x.valor : '' }
+}
+
 export function oficialesDe(u: Unidad): Record<CampoManual, string> {
   const r = u.consulta
   const b = r?.sri.encontrada ? r.sri.base ?? {} : {}
   const t = r?.atm.encontrada ? r.atm : undefined
   const marcaCruda = String(b.descripcionMarca ?? t?.marca ?? '').trim()
-  const h = r ? interpretacion(r)?.hallazgos ?? [] : []
-  const de = (campo: string) => { const x = h.find((y) => y.campo === campo); return x ? x.opciones?.[0] ?? x.valor : '' }
+  const de = datoInterpretado(r)
   const motor = de('motor')
   const q = u.amt?.encontrada ? u.amt.vehiculo : undefined
   return {
@@ -260,8 +265,7 @@ export function fichaDe(u: Unidad): Ficha {
   const b = r?.sri.encontrada ? r.sri.base ?? {} : {}
   const o = oficialesDe(u)
   const val = (c: CampoManual) => valorFicha(u, c, o)
-  const h = r ? interpretacion(r)?.hallazgos ?? [] : []
-  const de = (campo: string) => { const x = h.find((y) => y.campo === campo); return x ? x.opciones?.[0] ?? x.valor : '' }
+  const de = datoInterpretado(r)
   const marca = val('marca'), modelo = val('modelo'), anio = val('anio')
   const km = u.kilometraje.replace(/\D/g, '')
   const odometro = kilometraje(u.amt).ultima // el de la última revisión técnica, si el vendedor no escribió otro
@@ -334,7 +338,7 @@ export interface Filtro { texto: string; desde: string; hasta: string; anioDesde
 export const FILTRO_VACIO: Filtro = { texto: '', desde: '', hasta: '', anioDesde: '', sinDeudas: false, verVendidos: false, tipo: 'todos' }
 
 export function filtrar(lista: Unidad[], f: Filtro): Unidad[] {
-  const palabras = sinTildes(f.texto).split(/\s+/).filter(Boolean)
+  const palabras = plano(f.texto).split(/\s+/).filter(Boolean)
   return lista.filter((u) => {
     if (!f.verVendidos && u.estado === 'vendido') return false
     if (f.tipo === 'motos' && !esMoto(u)) return false
@@ -344,7 +348,7 @@ export function filtrar(lista: Unidad[], f: Filtro): Unidad[] {
     const ficha = fichaDe(u)
     if (f.anioDesde && +(ficha.anio || 0) < +f.anioDesde) return false
     if (f.sinDeudas) { const c = cuentasDe(u); if (c.pendientes > 0 || !c.consultado || c.sinConfirmar) return false } // solo lo confirmado
-    const texto = sinTildes(`${u.placa} ${ficha.marca} ${ficha.modelo} ${ficha.anio} ${u.version} ${u.color}`)
+    const texto = plano(`${u.placa} ${ficha.marca} ${ficha.modelo} ${ficha.anio} ${u.version} ${u.color}`)
     return palabras.every((p) => texto.includes(p))
   })
 }
@@ -357,8 +361,6 @@ export const ordenar = (lista: Unidad[], por: Orden) => [...lista].sort((a, b) =
   return por === 'anio' ? +(fb.anio || 0) - +(fa.anio || 0) : `${fa.marca} ${fa.modelo}`.localeCompare(`${fb.marca} ${fb.modelo}`)
 })
 
-/** «$3.990» (sin centavos si es redondo). */
-export const precio = (n: number) => `$${n.toLocaleString('es-EC', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`
 
 export const nombreCorto = (u: Unidad) => { const f = fichaDe(u); return [f.marca, f.modelo, f.anio].filter(Boolean).join(' ') || u.placa }
 
@@ -413,4 +415,3 @@ export function paginasIndice(n: number): number[][] {
   return pags
 }
 
-export const fechaLarga = (d = new Date()) => d.toLocaleDateString('es-EC', { day: 'numeric', month: 'long', year: 'numeric' })

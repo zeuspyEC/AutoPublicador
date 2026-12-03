@@ -1,14 +1,17 @@
 // Servidor propio (carpeta /servidor-local, Python): consultas oficiales con la AMT de Quito, catálogo y fotos guardados
 // fuera del teléfono y cambios en tiempo real. Si no está configurado, todo funciona igual con el servidor de Cloudflare
 // (consultas) y con este navegador (catálogo y fotos). Para migrar solo se cambia aquí la dirección.
-import { SERVIDOR_PLACAS } from './placa'
+import { almacen, guardarJson, guardarTexto, leerJson, leerTexto } from './almacen'
+
+/** Dirección fija del negocio (puerta de Cloudflare: reenvía al teléfono-servidor). */
+export const SERVIDOR_PLACAS = 'https://autopublicador-placas.tuprimercarro.workers.dev'
 
 export interface ConfigServidor { url: string; clave: string }
 const CLAVE = 'ap.servidor'
 
 export function configServidor(): ConfigServidor | null {
   try {
-    const c = JSON.parse(localStorage.getItem(CLAVE) ?? 'null') as ConfigServidor | null
+    const c = leerJson<ConfigServidor | null>(CLAVE, null)
     if (!c?.url) return null
     let url = c.url.replace(/\/+$/, '')
     // La dirección fija cambió de nombre (otro subdominio de Cloudflare): los teléfonos ya conectados se actualizan solos
@@ -29,20 +32,17 @@ export function mismaPuertaConOtroNombre(url: string): boolean {
  *  No es el nombre del vendedor ni una clave. */
 export function idDispositivo(): string {
   try {
-    let d = localStorage.getItem('ap.dispositivo')
+    let d = leerTexto('ap.dispositivo')
     if (!d) {
       d = globalThis.crypto?.randomUUID?.() ?? Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
-      localStorage.setItem('ap.dispositivo', d)
+      guardarTexto('ap.dispositivo', d)
     }
     return d
   } catch { return 'sin-almacenamiento' }
 }
 
 export function guardarServidor(c: ConfigServidor | null) {
-  try {
-    if (c?.url) localStorage.setItem(CLAVE, JSON.stringify({ url: c.url.trim().replace(/\/+$/, ''), clave: c.clave.trim() }))
-    else localStorage.removeItem(CLAVE)
-  } catch { /* sin almacenamiento */ }
+  guardarJson(CLAVE, c?.url ? { url: c.url.trim().replace(/\/+$/, ''), clave: c.clave.trim() } : null)
 }
 
 /** Dirección del servidor propio si ESTA página la sirve él (http://IP:8790/AutoPublicador/…); null en GitHub Pages. */
@@ -73,9 +73,21 @@ export function configurarDesdeEnlace(): boolean {
   } catch { return false }
 }
 
-/** Dónde se consultan las placas: el servidor propio si hay, si no el de Cloudflare (`ap.placas.servidor`: pruebas). */
+/** Dónde se consultan las placas, en TODAS las apps: el de Ajustes si se puso uno; si no, el del negocio; si no, la
+ * dirección fija (`ap.placas.servidor`: solo pruebas). */
 export function servidorConsultas(): string {
-  try { return configServidor()?.url || localStorage.getItem('ap.placas.servidor') || SERVIDOR_PLACAS } catch { return SERVIDOR_PLACAS }
+  return almacen.ajustes().servidorPlacas || configServidor()?.url || leerTexto('ap.placas.servidor') || SERVIDOR_PLACAS
+}
+
+/** Cabeceras de TODO pedido al servidor del negocio: la clave y la identidad de este teléfono. */
+export const cabecerasServidor = (c: ConfigServidor): Record<string, string> => ({ 'X-Clave': c.clave, 'X-Dispositivo': idDispositivo() })
+
+/** Pide JSON al servidor del negocio. Si responde error lanza un Error con su mensaje (y su respuesta en `.datos`). */
+export async function pedirJson<T>(c: ConfigServidor, ruta: string, init: RequestInit = {}): Promise<T> {
+  const r = await fetch(c.url.replace(/\/+$/, '') + ruta, { ...init, headers: { ...cabecerasServidor(c), ...(init.headers as Record<string, string>) } })
+  const j = await r.json().catch(() => null)
+  if (!r.ok) throw Object.assign(new Error(j?.error ?? `El servidor respondió ${r.status}`), { datos: j })
+  return j as T
 }
 
 /** Cabecera con la clave si la dirección es la del servidor propio (puede exigirla también en las consultas). */
@@ -102,7 +114,7 @@ export async function probarServidor(c: ConfigServidor): Promise<{ salud?: Salud
     const s = await fetch(`${url}/salud`, { signal: AbortSignal.timeout(8000) })
     const salud = (await s.json()) as Salud
     if (!salud.ok) return { error: 'El servidor respondió con un error.' }
-    const cat = await fetch(`${url}/catalogo`, { headers: { 'X-Clave': c.clave.trim() }, signal: AbortSignal.timeout(8000) })
+    const cat = await fetch(`${url}/catalogo`, { headers: cabecerasServidor({ ...c, clave: c.clave.trim() }), signal: AbortSignal.timeout(8000) })
     if (cat.status === 401) return { salud, error: 'La clave no es correcta. Pídela a quien administra el servidor del negocio.' }
     if (cat.status === 429) return { salud, error: 'Demasiados intentos con una clave incorrecta. Espera unos minutos.' }
     if (cat.status === 503) return { salud, error: 'El servidor del negocio no está disponible en este momento. Intenta en unos minutos.' }

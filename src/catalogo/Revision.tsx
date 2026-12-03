@@ -2,7 +2,7 @@
 // formas) y fotos casi iguales. Nada se une ni se borra solo: cada acción la confirma la persona y, antes de unir, el
 // servidor guarda una copia de la base.
 import { useState } from 'react'
-import { idDispositivo, type ConfigServidor } from '../servicios/servidorPropio'
+import { pedirJson, type ConfigServidor } from '../servicios/servidorPropio'
 import { completarHuellas, type FotoServidor, type InformeMigracion } from './migracion'
 
 interface Duplicado { placas: string[]; mismoVehiculo: boolean; detalle: { placa: string; fotos: number; precio: number; vehiculo: string }[] }
@@ -40,12 +40,7 @@ export function RevisionCatalogo({ c, alCambiar }: { c: ConfigServidor; alCambia
   const [aviso, setAviso] = useState('')
   const [queda, setQueda] = useState<Record<string, string>>({})
   const base = c.url.replace(/\/+$/, '')
-  async function pedir<T>(ruta: string, init: RequestInit = {}): Promise<T> {
-    const r = await fetch(base + ruta, { ...init, headers: { 'X-Clave': c.clave, 'X-Dispositivo': idDispositivo(), ...(init.headers as Record<string, string>) } })
-    const j = await r.json().catch(() => null)
-    if (!r.ok) throw new Error(j?.error ?? `El servidor respondió ${r.status}`)
-    return j as T
-  }
+  const pedir = <T,>(ruta: string, init: RequestInit = {}) => pedirJson<T>(c, ruta, init)
   async function revisar(limpiar = true) {
     if (limpiar) setAviso('')
     try {

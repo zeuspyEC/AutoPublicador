@@ -5,7 +5,7 @@ import { Bell, Camera, CloudUpload, Eye, EyeOff, KeyRound, RotateCcw, Smartphone
 import { Ico, Punto } from '../componentes/Ico'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Copiar } from '../componentes/Copiar'
-import { almacen, SIN_ESPACIO } from '../servicios/almacen'
+import { almacen, guardarJson, leerJson, SIN_ESPACIO } from '../servicios/almacen'
 import { placasConocidas, sugerir } from '../dominio/sugerencias'
 import { usePlacasEquipo } from '../servicios/placasEquipo'
 import { SERVIDOR_PLACAS } from '../servicios/placa'
@@ -13,10 +13,10 @@ import { configServidor, guardarServidor, probarServidor, servidorDeEstaPagina, 
 import { aplicarApariencia } from '../servicios/tema'
 import { pedirAmt, pedirConsulta } from '../placas/consulta'
 import { registrarConsulta } from '../servicios/registroPlacas'
-import { dinero } from '../placas/informe'
+import { dinero, fechaLarga, precio } from '../dominio/formato'
 import {
-  alertasDe, camposDe, candidatosHistorial, completarConHistorial, esMoto, cuentasDe, faltantesDe, fechaLarga, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes,
-  nombreCorto, normalizarUnidad, oficialesDe, ordenar, paginasIndice, precio, precioDeTexto, problemaPrecio, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
+  alertasDe, camposDe, candidatosHistorial, completarConHistorial, esMoto, cuentasDe, faltantesDe, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes,
+  nombreCorto, normalizarUnidad, oficialesDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
   type Orden, type Unidad,
 } from './inventario'
 import { camposCambiados, precioAnteriorTras } from '../dominio/sincronia'
@@ -34,7 +34,7 @@ import { LogoMarca } from '../componentes/LogoMarca'
 
 const CLAVE_SELECCION = 'ap.catalogo.seleccion'
 const COLA_VACIA: EstadoCola = { pendientes: 0, placas: [], conflictos: [], rechazos: [], noAceptados: [] }
-const leerSeleccion = (): string[] => { try { return JSON.parse(localStorage.getItem(CLAVE_SELECCION) ?? '[]') } catch { return [] } }
+const leerSeleccion = (): string[] => leerJson<string[]>(CLAVE_SELECCION, [])
 const conServidor = usaServidorPropio
 
 export function Catalogo() {
@@ -58,7 +58,7 @@ export function Catalogo() {
   useEffect(() => { listaRef.current = lista }, [lista])
 
   useEffect(() => { aplicarApariencia(almacen.ajustes()) }, [])
-  useEffect(() => { try { localStorage.setItem(CLAVE_SELECCION, JSON.stringify(seleccion)) } catch { /* sin almacenamiento */ } }, [seleccion])
+  useEffect(() => { guardarJson(CLAVE_SELECCION, seleccion) }, [seleccion])
 
   // Carga y tiempo real: cada cambio (de esta pestaña, de otra o de otro teléfono) llega aquí
   useEffect(() => {

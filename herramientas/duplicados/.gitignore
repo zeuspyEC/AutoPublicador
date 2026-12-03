@@ -1,0 +1,4 @@
+node_modules/
+package*.json
+inventario.json
+informe.md

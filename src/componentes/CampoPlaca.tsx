@@ -1,5 +1,6 @@
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { mismaPlaca, sugerir, type PlacaConocida, type Sugerencia } from '../dominio/sugerencias'
+import { fechaCorta } from '../dominio/formato'
 
 interface Props {
   placa: string
@@ -15,7 +16,6 @@ interface Props {
   despues?: ReactNode // p. ej. el botón «Consultar» en la misma fila
 }
 
-const fecha = (iso: string) => new Date(iso).toLocaleDateString('es-EC', { dateStyle: 'medium' })
 
 function Resaltada({ s }: { s: Sugerencia }) {
   if (s.desde < 0) return <>{s.placa}</>
@@ -75,13 +75,13 @@ export function CampoPlaca({ placa, valida, conocidas, cambiar, elegir, etiqueta
               onMouseDown={(e) => e.preventDefault() /* el campo no pierde el foco antes del clic */} onClick={() => tomar(s)}>
               <span className="chapa"><Resaltada s={s} /></span>
               <span className={s.vehiculo ? 'vehiculo' : 'vehiculo vacio'}>{s.vehiculo || 'Sin datos (no tuvo respuesta)'}</span>
-              <small>{s.equipo ? `Equipo · ${fecha(s.fecha)}` : fecha(s.fecha)}</small>
+              <small>{s.equipo ? `Equipo · ${fechaCorta(s.fecha)}` : fechaCorta(s.fecha)}</small>
             </li>
           ))}
         </ul>
       )}
       {!sinAyuda && !valida && !visible && <small className="error">Placa no válida: 3 letras y 3 o 4 números (autos) o 2 letras, 3 números y 1 letra (motos).</small>}
-      {!sinAyuda && exacta?.consultada && !visible && <small className="ayuda">Datos guardados el {fecha(exacta.consultada.fecha)}. «Generar publicación» vuelve a consultar el SRI.</small>}
+      {!sinAyuda && exacta?.consultada && !visible && <small className="ayuda">Datos guardados el {fechaCorta(exacta.consultada.fecha)}. «Generar publicación» vuelve a consultar el SRI.</small>}
     </div>
   )
 }

@@ -3,7 +3,7 @@
 // corregir la publicación sin volver a consultar. Se puede apagar en Historial (activado por defecto).
 import type { AmtConsulta } from '../placas/informe'
 import { investigacionAmt, unirInvestigaciones } from '../placas/informe'
-import { almacen } from './almacen'
+import { almacen, guardarTexto, leerTexto } from './almacen'
 import type { Investigacion } from './investigador'
 import { consultarSri, interpretarSri, resumenDePlaca } from './placa'
 import { servidorConsultas } from './servidorPropio'
@@ -13,11 +13,11 @@ const CLAVE = 'ap.placas.guardarConsultas'
 
 /** ¿Se guardan en el historial las placas consultadas fuera de la app (consulta de placas y catálogo)? Sí por defecto. */
 export function guardaConsultas(): boolean {
-  try { return localStorage.getItem(CLAVE) !== '0' } catch { return true }
+  return leerTexto(CLAVE) !== '0'
 }
 
 export function ponerGuardaConsultas(si: boolean) {
-  try { localStorage.setItem(CLAVE, si ? '1' : '0') } catch { /* sin almacenamiento */ }
+  guardarTexto(CLAVE, si ? '1' : '0')
 }
 
 /**
@@ -31,7 +31,7 @@ export async function registrarConsulta(placa: string, amt?: AmtConsulta | null,
     const c = await consultarSri(placa, pedir, 15000, servidorConsultas())
     const sri = interpretarSri(placa, c.base, c.rubros, c.pagos, c.registrada || placa,
       { componentes: c.componentes, detallesPago: c.detallesPago, resumenPagos: c.resumenPagos, impuestoAmbiental: c.impuestoAmbiental, incompleto: c.incompleto })
-    guardar(placa, unirInvestigaciones(sri, investigacionAmt(amt)))
+    guardarConsultaPlaca(placa, unirInvestigaciones(sri, investigacionAmt(amt)))
     return true
   } catch {
     return false
@@ -47,10 +47,11 @@ export function sumarAmt(placa: string, amt?: AmtConsulta | null): boolean {
   const r = previa.resultado
   const base: Investigacion = { ...r, hallazgos: r.hallazgos.filter((h) => !deAmt.has(h.fuente.nombre)),
     avisos: r.avisos.filter((x) => !a.avisos.includes(x)), fuentes: r.fuentes.filter((f) => !deAmt.has(f.nombre)) }
-  guardar(placa, unirInvestigaciones(base, a))
+  guardarConsultaPlaca(placa, unirInvestigaciones(base, a))
   return true
 }
 
-function guardar(placa: string, r: Investigacion) {
+/** La placa consultada al historial de «Placas consultadas» (y por él, al del equipo). Única forma de guardarla. */
+export function guardarConsultaPlaca(placa: string, r: Investigacion) {
   almacen.guardarPlaca({ placa, fecha: new Date().toISOString(), resumen: resumenDePlaca(r), resultado: r })
 }

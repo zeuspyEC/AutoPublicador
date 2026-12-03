@@ -1,9 +1,10 @@
 // Hojas A4 del catálogo (portada, índice y una ficha por vehículo). Lo que se ve aquí es EXACTAMENTE lo que sale en el
 // PDF: pdf.ts dibuja estas mismas hojas. Medidas fijas de 794 × 1123 px (A4 a 96 ppp).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { dinero, nivelDeVerificacion } from '../placas/informe'
+import { nivelDeVerificacion } from '../placas/informe'
+import { dinero, precio } from '../dominio/formato'
 import { SRI_PAGINA } from '../servicios/placa'
-import { cuentasDe, esMoto, fichaDe, FILAS_PORTADA, fuentesDe, listaFuentes, precio, razonesDe, type Unidad } from './inventario'
+import { cuentasDe, esMoto, fichaDe, FILAS_PORTADA, fuentesDe, listaFuentes, razonesDe, type Unidad } from './inventario'
 import { LOGO, type Contacto } from './marca'
 
 export interface Comun { contacto: Contacto; fecha: string; ventajas: string[] }

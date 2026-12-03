@@ -6,8 +6,13 @@ import { analizar } from '../dominio/analizador'
 import { ALIAS_MARCA } from '../dominio/catalogo'
 import { cilindrajeDesdeIacv, litros, type LineaIacv } from '../dominio/impuestoAmbiental'
 import type { Hallazgo, Investigacion } from './investigador'
+import { clavePara, SERVIDOR_PLACAS } from './servidorPropio'
+export { SERVIDOR_PLACAS } // la dirección fija vive en servidorPropio; se reexporta para quien consulta placas
 
 type Pedir = (url: string, init?: RequestInit) => Promise<Response>
+
+/** «S», «Sí», «true»… → verdadero (el SRI responde de varias formas). */
+export const si = (x: unknown) => x === true || /^(s|si|sí|true)$/i.test(String(x ?? '').trim())
 
 export const SRI_REST = 'https://srienlinea.sri.gob.ec/sri-matriculacion-vehicular-recaudacion-servicio-internet/rest'
 export const SRI_PAGINA = 'https://srienlinea.sri.gob.ec/sri-en-linea/SriVehiculosWeb/ConsultaValoresPagarVehiculo/Consultas/consultaRubros'
@@ -57,6 +62,14 @@ const placaDeMoto = (p: string) => /^[A-Z]{2}\d{3}[A-Z]$/.test(p)
 export function normalizarPlaca(p: string): string {
   return (p || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
 }
+/** Placas antiguas de 3 letras y 3 números también se escriben con 0 (ABC123 = ABC0123 en el SRI): la forma con 0.
+ *  En el catálogo solo sirve para DETECTAR posibles duplicados (nunca se unen solas). Igual en servidor.py y la puerta. */
+export const placaCanonica = (p: string) => (/^[A-Z]{3}\d{3}$/.test(p) ? `${p.slice(0, 3)}0${p.slice(3)}` : p)
+/** Las dos formas en que se escribe la misma placa (PVR052 y PVR0052), para buscar mientras se digita. */
+export function formasPlaca(p: string): string[] {
+  const c = placaCanonica(p), corta = /^([A-Z]{3})0(\d{3})$/.exec(c)
+  return corta ? [...new Set([p, c, corta[1] + corta[2]])] : [p]
+}
 /** Autos: 3 letras + 3 o 4 números; motos: 2 letras + 3 números + 1 letra. */
 export function placaValida(p: string): boolean {
   return /^[A-Z]{3}\d{3,4}$/.test(p) || /^[A-Z]{2}\d{3}[A-Z]$/.test(p)
@@ -65,19 +78,12 @@ export function placaValida(p: string): boolean {
 export const urlBaseSri = (placa: string) => `${SRI_REST}/BaseVehiculo/obtenerPorNumeroPlacaOPorNumeroCampvOPorNumeroCpn?numeroPlacaCampvCpn=${placa}`
 const urlRubrosSri = (codigo: number) => `${SRI_REST}/ConsultaRubros/obtenerPorCodigoVehiculo?codigoVehiculo=${codigo}`
 
-/** Clave del servidor propio (`ap.servidor`) si la dirección es la suya: puede exigirla también en las consultas. */
-function claveServidorPropio(url: string): Record<string, string> {
-  try {
-    const c = JSON.parse(localStorage.getItem('ap.servidor') ?? 'null') as { url?: string; clave?: string } | null
-    return c?.url && c.clave && url.startsWith(c.url.replace(/\/+$/, '')) ? { 'X-Clave': c.clave } : {}
-  } catch { return {} }
-}
 
 async function conTiempo(pedir: Pedir, url: string, ms: number, mode: RequestMode = 'cors') {
   const c = new AbortController()
   const t = setTimeout(() => c.abort(), ms)
   try {
-    return await pedir(url, mode === 'cors' ? { signal: c.signal, headers: { Accept: 'application/json', ...claveServidorPropio(url) } } : { signal: c.signal, mode })
+    return await pedir(url, mode === 'cors' ? { signal: c.signal, headers: { Accept: 'application/json', ...clavePara(url) } } : { signal: c.signal, mode })
   } finally { clearTimeout(t) }
 }
 
@@ -91,7 +97,6 @@ export class ErrorPlaca extends Error {
 
 /** Consulta directa al SRI desde el navegador. Lanza ErrorPlaca('sin-acceso') si el navegador no puede llegar. */
 /** Servidor de placas publicado (Cloudflare Worker de la carpeta /servidor). Vacío = aún no desplegado. */
-export const SERVIDOR_PLACAS = 'https://autopublicador-placas.tuprimercarro.workers.dev'
 
 /**
  * Consulta por placa: 1) servidor propio (si está configurado) → 2) SRI directo desde el navegador → 3) error
@@ -292,7 +297,6 @@ export function interpretarSri(placa: string, crudo: BaseSri, rubros: RubroSri[]
   }
   if (base.fechaCaducidadMatricula) add(null, 'Matrícula vigente hasta', base.fechaCaducidadMatricula.slice(0, 10))
   if (base.observacion) add(null, 'Observación del SRI', String(base.observacion).trim())
-  const si = (x: unknown) => x === true || /^(s|si|sí|true)$/i.test(String(x ?? '').trim())
   if (si(base.estadoExoneracion))
     avisos.push('El SRI registra el vehículo como EXONERADO (p. ej., por discapacidad): el traspaso puede tener condiciones o impuestos pendientes. Verifícalo en el SRI antes de publicar.')
   if (si(base.verMensajeElectricos)) add(null, 'Tipo de vehículo según el SRI', 'Eléctrico')

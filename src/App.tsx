@@ -5,9 +5,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { analizar } from './dominio/analizador'
 import { publicacionVigente, comentarios as generarComentarios, descripciones as generarDescripciones, titulos as generarTitulos } from './dominio/plantillas'
 import { VEHICULO_VACIO, type Ajustes as TAjustes, type Origen, type Origenes, type Perfil, type Vehiculo } from './dominio/tipos'
-import { almacen, SIN_ESPACIO, type PlacaConsultada, type Publicacion } from './servicios/almacen'
+import { almacen, guardarTexto, leerTexto, SIN_ESPACIO, type PlacaConsultada, type Publicacion } from './servicios/almacen'
 import { investigarWikipedia, type Hallazgo, type Investigacion } from './servicios/investigador'
-import { consultarSri, ErrorPlaca, interpretarPegado, interpretarSri, normalizarPlaca, placaValida, resumenDePlaca } from './servicios/placa'
+import { consultarSri, ErrorPlaca, interpretarPegado, interpretarSri, normalizarPlaca, placaValida } from './servicios/placa'
+import { guardarConsultaPlaca } from './servicios/registroPlacas'
 import { servidorConsultas, usaServidorPropio } from './servicios/servidorPropio'
 import { pedirAmt } from './placas/consulta'
 import { investigacionAmt, unirInvestigaciones } from './placas/informe'
@@ -36,7 +37,7 @@ import { LogoMarca } from './componentes/LogoMarca'
 type Vista = 'crear' | 'historial' | 'ajustes' | 'respuestas'
 const VISTAS: Vista[] = ['crear', 'historial', 'ajustes', 'respuestas']
 /** La pestaña abierta se recuerda al recargar (o al volver a la app). */
-const vistaGuardada = (): Vista => { try { const x = localStorage.getItem('ap.vista') as Vista; return VISTAS.includes(x) ? x : 'crear' } catch { return 'crear' } }
+const vistaGuardada = (): Vista => { const x = leerTexto('ap.vista') as Vista; return VISTAS.includes(x) ? x : 'crear' }
 
 interface AvisoFlotante { texto: string; deshacer?: () => void; ver?: () => void }
 
@@ -81,7 +82,7 @@ export default function App() {
 
   // Apariencia: tema y letra al instante; con «Automático» sigue al teléfono si cambia de modo
   useEffect(() => { aplicarApariencia(ajustes); return seguirAlSistema(() => aplicarApariencia(ajustes)) }, [ajustes.tema, ajustes.letra]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { try { localStorage.setItem('ap.vista', vista) } catch { /* nada */ } }, [vista])
+  useEffect(() => { guardarTexto('ap.vista', vista) }, [vista])
   useEffect(() => {
     const cambio = () => setEnLinea(navigator.onLine)
     const desplazar = () => setAbajo(window.scrollY > 900)
@@ -307,7 +308,7 @@ export default function App() {
     // Con el servidor propio (en Ecuador) también llega la revisión técnica de la AMT, en paralelo
     const amtPedida = usaServidorPropio() ? pedirAmt(p, false).catch(() => null) : Promise.resolve(null)
     try {
-      const { base, rubros, pagos, registrada, componentes, detallesPago, resumenPagos, impuestoAmbiental, incompleto } = await consultarSri(p, fetch, 15000, ajustes.servidorPlacas || servidorConsultas())
+      const { base, rubros, pagos, registrada, componentes, detallesPago, resumenPagos, impuestoAmbiental, incompleto } = await consultarSri(p, fetch, 15000, servidorConsultas())
       const r = interpretarSri(p, base, rubros, pagos, registrada || p, { componentes, detallesPago, resumenPagos, impuestoAmbiental, incompleto })
       registrarPlaca(p, r) // se recuerda aunque el vendedor ya esté con otro vehículo
       if (n !== ronda.current) return
@@ -359,7 +360,7 @@ export default function App() {
 
   /** Guarda la placa en el historial de placas consultadas (la más reciente primero). */
   function registrarPlaca(p: string, r: Investigacion) {
-    almacen.guardarPlaca({ placa: p, fecha: new Date().toISOString(), resumen: resumenDePlaca(r), resultado: r })
+    guardarConsultaPlaca(p, r)
     setPlacas(almacen.placas())
   }
 

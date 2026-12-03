@@ -1,9 +1,10 @@
 // Fusión de datos investigados con lo que ya hay en el formulario.
-// - Fuentes de referencia (Wikipedia, Google, texto pegado): solo completan campos VACÍOS y solo si hay una única opción.
+// - Fuentes de referencia (Wikipedia; «google» solo en publicaciones guardadas antes de v0.22): solo completan campos VACÍOS y solo si hay una única opción.
 // - Fuente oficial (SRI por placa): sus datos de identidad del vehículo MANDAN sobre lo escrito en el texto, porque
 //   describen el vehículo real de esa placa. Las diferencias se informan para que el vendedor decida.
 import type { Investigacion } from '../servicios/investigador'
 import type { Origen, Origenes, Vehiculo } from './tipos'
+import { plano } from './formato'
 
 /** Datos de identidad que el SRI conoce con certeza para una placa. */
 export const CAMPOS_OFICIALES: (keyof Vehiculo)[] = ['marca', 'modelo', 'anio', 'motor', 'color', 'procedencia', 'matricula', 'carroceria', 'deuda']
@@ -17,7 +18,7 @@ export interface Diferencia {
   oficial: string // lo que registra el SRI ('' = se quitó porque era de otro modelo)
 }
 
-const comparable = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+const comparable = (s: string) => plano(s).replace(/\s+/g, ' ').trim()
 
 /** Valor que se pone en el campo a partir de una opción («Hatchback 3 y 5 puertas» → «Hatchback»). */
 export function valorParaCampo(campo: keyof Vehiculo, opcion: string): string {

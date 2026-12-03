@@ -2,6 +2,7 @@
 // → campos del vehículo. Todo lo que se detecta queda marcado con origen «texto».
 import { ALIAS_MARCA, COLORES, EQUIPAMIENTO, MARCA_POR_MODELO, MODELOS, PROCEDENCIAS, VERSIONES } from './catalogo'
 import { VEHICULO_VACIO, type Origenes, type Vehiculo } from './tipos'
+import { sinMarcas } from './formato'
 
 export interface Analisis {
   vehiculo: Vehiculo
@@ -30,7 +31,6 @@ const AMBIGUOS = new Set(['uno', 'premio', 'rio', 'city', 'fit', 'soul', 'ka', '
   'groove', 'pilot', 'edge', 'tang', 'yuan', 'dolphin', 'seagull', 'spark', 'swift', 'rush', 'ram', 'amigo', 'beat', 'sail',
   'forsa', 'duna', 'polo', 'fox', 'escape', 'explorer', 'ranger', 'journey', 'patrol', 'march', 'versa', 'kicks', 'focus', 'symbol'])
 
-const sinTildes = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '')
 const escapar = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** «4.990», «4,990», «4990» → «4990». */
@@ -51,7 +51,7 @@ export function analizar(texto: string): Analisis {
 
   const original = (texto || '').replace(/\s+/g, ' ').trim()
   let t = original.toLowerCase()
-  const plano = sinTildes(t)
+  const plano = sinMarcas(t)
 
   // --- Precio (antes que el año, para no confundir «$2000» con un año) ---
   const anterior = t.match(/(?:antes|precio anterior|rebajad[oa] de|de)\s*\$\s*([\d.,]{3,})/)
@@ -129,25 +129,25 @@ export function analizar(texto: string): Analisis {
   for (const [, lista] of candidatos)
     for (const mod of lista) {
       // Sin marca escrita, los modelos que son palabras comunes («uno», «premio», «río»…) no cuentan
-      if (!marca && AMBIGUOS.has(sinTildes(mod.toLowerCase()))) continue
-      const re = new RegExp(`(^|[^a-z0-9])${escapar(sinTildes(mod.toLowerCase()))}([^a-z0-9]|$)`)
+      if (!marca && AMBIGUOS.has(sinMarcas(mod.toLowerCase()))) continue
+      const re = new RegExp(`(^|[^a-z0-9])${escapar(sinMarcas(mod.toLowerCase()))}([^a-z0-9]|$)`)
       if (re.test(plano)) encontrados.push(mod)
     }
   // Un modelo numérico igual al año (Peugeot «2008») cede ante otro modelo encontrado («206 … 2008»)
   const utiles = encontrados.length > 1 ? encontrados.filter((m) => m !== v.anio) : encontrados
   for (const mod of utiles) if (mod.length > modelo.length) modelo = mod
   if (modelo && modelo === v.anio) { v.anio = ''; delete o.anio } // «Peugeot 2008» sin otro año: es el modelo
-  if (!marca && modelo) marca = MARCA_POR_MODELO[sinTildes(modelo.toLowerCase())] ??
+  if (!marca && modelo) marca = MARCA_POR_MODELO[sinMarcas(modelo.toLowerCase())] ??
     Object.entries(MODELOS).find(([, l]) => l.includes(modelo))?.[0] ?? ''
   if (marca && !modelo) {
     // Modelo no catalogado: la palabra que sigue a la marca
-    const sig = plano.match(new RegExp(`\\b${escapar(sinTildes(marca.toLowerCase()))}\\s+([a-z0-9-]+)`))
+    const sig = plano.match(new RegExp(`\\b${escapar(sinMarcas(marca.toLowerCase()))}\\s+([a-z0-9-]+)`))
     if (sig && !/^(19|20)\d\d$/.test(sig[1]) && !/^\d[.,]\d$/.test(sig[1])) {
       // ¿Error de tipeo de un modelo conocido de la marca? («alegro» → «Allegro»)
       const escrito = sig[1]
       const tolerancia = escrito.length >= 6 ? 2 : 1
       const parecido = (MODELOS[marca] ?? []).filter((m) => !/\s/.test(m))
-        .map((m) => ({ m, d: distancia(escrito, sinTildes(m.toLowerCase())) }))
+        .map((m) => ({ m, d: distancia(escrito, sinMarcas(m.toLowerCase())) }))
         // Los códigos con números («N200», «F-370») son nombres exactos: nunca se «corrigen» a otro modelo
         .filter((x) => escrito.length >= 4 && !/\d/.test(escrito) && x.d > 0 && x.d <= tolerancia)
         .sort((a, b) => a.d - b.d)[0]
@@ -158,8 +158,8 @@ export function analizar(texto: string): Analisis {
   if (marca) poner('marca', marca)
   if (modelo) poner('modelo', modelo === 'Río' ? 'Rio' : modelo === 'Rav 4' ? 'RAV4' : modelo)
 
-  const versiones = VERSIONES.filter((ver) => new RegExp(`(^|[^a-z0-9])${escapar(sinTildes(ver.toLowerCase()))}([^a-z0-9]|$)`).test(plano))
-    .filter((ver) => !sinTildes(modelo.toLowerCase()).split(' ').includes(sinTildes(ver.toLowerCase())))
+  const versiones = VERSIONES.filter((ver) => new RegExp(`(^|[^a-z0-9])${escapar(sinMarcas(ver.toLowerCase()))}([^a-z0-9]|$)`).test(plano))
+    .filter((ver) => !sinMarcas(modelo.toLowerCase()).split(' ').includes(sinMarcas(ver.toLowerCase())))
     .filter((ver) => ver !== 'Full' || !/full equip/.test(plano))
   // «Sedán»/«Hatchback» son carrocería (ya se tomó arriba), no versión; y sin repetir variantes con o sin tilde
   const ver = [...new Set(versiones.filter((x) => !/^(sedan|sedán|hatchback)$/i.test(x))

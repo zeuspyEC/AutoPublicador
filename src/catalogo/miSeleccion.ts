@@ -2,6 +2,7 @@
 // servidor) y nadie las borra para armar su catálogo. Cada teléfono guarda solo qué fotos deja FUERA de su PDF; así las fotos
 // nuevas entran por defecto y quitar una de «mi PDF» no cambia nada para los demás.
 import { useSyncExternalStore } from 'react'
+import { guardarJson, leerJson } from '../servicios/almacen'
 
 const CLAVE = 'ap.catalogo.fotosFuera'
 type Fuera = Record<string, string[]>
@@ -9,7 +10,8 @@ let actual: Fuera = leer()
 const oyentes = new Set<() => void>()
 
 function leer(): Fuera {
-  try { const v = JSON.parse(localStorage.getItem(CLAVE) ?? '{}'); return v && typeof v === 'object' ? v as Fuera : {} } catch { return {} }
+  const v = leerJson<Fuera>(CLAVE, {})
+  return v && typeof v === 'object' ? v : {}
 }
 
 /** Alterna si una foto va o no en MI PDF. */
@@ -18,7 +20,7 @@ export function alternarEnMiPdf(placa: string, id: string) {
   if (l.has(id)) l.delete(id); else l.add(id)
   actual = { ...actual, [placa]: [...l] }
   if (!actual[placa].length) delete actual[placa]
-  try { localStorage.setItem(CLAVE, JSON.stringify(actual)) } catch { /* sin espacio: vale para esta sesión */ }
+  guardarJson(CLAVE, actual) // si no cabe, vale para esta sesión y la página avisa
   oyentes.forEach((f) => f())
 }
 

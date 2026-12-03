@@ -1,0 +1,118 @@
+# Revisión de duplicados y caminos partidos — 2026-12-02
+
+Primera revisión completa del código buscando funciones repetidas, funciones aisladas que usan el mismo recurso por
+caminos distintos y nombres casi iguales. Todo lo encontrado quedó en **un solo lugar** o tiene aquí el motivo por el que
+sigue separado. Para repetirla: ver «Cómo repetir» al final.
+
+## Método
+
+1. **Inventario automático** (`herramientas/duplicados/analizar.cjs`): lee con el compilador de TypeScript (app, puerta y
+   panel) y con `ast` de Python (servidor, panel, respaldos) **todas** las funciones, también las internas y las flechas.
+2. **Tres comparaciones**: cuerpos parecidos (Jaccard de fragmentos de 4 símbolos ≥ 0,55, con textos y números
+   normalizados: compara la forma del código, no los nombres), mismo nombre en archivos distintos y nombres casi iguales
+   (distancia de edición ≤ 2).
+3. **Búsqueda manual de patrones** que no son funciones con nombre: lectura/escritura del almacenamiento del teléfono,
+   cabeceras con la clave del negocio, formatos de fecha y dinero, limpieza de placas, temporizadores de pedidos.
+4. **Segunda pasada por conceptos** (misma regla escrita distinto): equivalencia de placas, elección del servidor de
+   consultas, código que ninguna pantalla usa.
+
+| | Antes | Después |
+|---|---|---|
+| Funciones inventariadas | 881 (252 Python) | 854 (250 Python) |
+| Pares de cuerpos parecidos | 41 | 9 (todos explicados abajo) |
+| Mismo nombre en archivos distintos | 86 | 79 (clasificados abajo) |
+| Lecturas/escrituras a mano del almacenamiento | 14 | 0 (todas por `almacen.ts`) |
+| Cabeceras con la clave armadas a mano | 7 | 0 (todas por `cabecerasServidor`) |
+
+## Unificado (una sola casa para cada cosa)
+
+| # | Qué estaba repetido | Dónde estaba | Dónde queda | Prueba |
+|---|---|---|---|---|
+| 1 | Quitar tildes / comparar texto: `sinTildes` ×6, `plano` ×2, `comparable` | inventario, historial, FormVehiculo, Historial, analizador, etiquetas, marketplace, investigador, fusion | `src/dominio/formato.ts`: `plano`, `sinMarcas` | `formato.test.ts` |
+| 2 | Miles con punto `miles` ×4, dinero ×2 (plantillas sin «$», informe con «$»), `precio`, `km`, fechas ×7 | FormVehiculo, Historial, Resultados, plantillas, informe, inventario, CampoPlaca, ConsultaPlacas | `src/dominio/formato.ts`: `miles`, `dinero`, `precio`, `km`, `fechaLarga`, `fechaCorta`, `fechaHora` | `formato.test.ts` (mismos resultados que las copias) |
+| 3 | Leer/guardar en el teléfono con try/JSON copiado 14 veces (algunos callaban cuando no había espacio) | App, Catalogo, marca, migracion, miSeleccion, repositorio, Resultados, ConsultaPlacas, placasEquipo, registroPlacas, servidorPropio | `src/servicios/almacen.ts`: `leerJson`, `guardarJson`, `leerTexto`, `guardarTexto` (ahora TODOS avisan si no cabe) | unitarias + E2E |
+| 4 | Cabeceras de la clave y pedidos al servidor: dos `pedir` idénticos (migracion, Revision) + 5 cabeceras a mano | migracion, Revision, repositorio ×2, placasEquipo, servidorPropio, placa | `src/servicios/servidorPropio.ts`: `cabecerasServidor`, `pedirJson` | E2E migracion, catalogo-servidor |
+| 5 | **Copia que además era un error**: `placa.ts` leía la clave por su cuenta (`claveServidorPropio`) para no importar `servidorPropio` (ciclo), y se saltaba la corrección automática del nombre viejo de la puerta | `servicios/placa.ts` | `clavePara` de `servidorPropio`; `SERVIDOR_PLACAS` se mudó allí (rompe el ciclo) | unitarias placa |
+| 6 | Limpieza de placa `limpia` = `normalizarPlaca` | sugerencias | `normalizarPlaca` (`servicios/placa.ts`) | sugerencias.test |
+| 7 | Regla «ABC123 = ABC0123» escrita dos veces (`formas` y `placaCanonica`) | sugerencias, huellas | `servicios/placa.ts`: `placaCanonica`, `formasPlaca`; `mismaPlaca` compara canónicas | huellas.test, sugerencias.test, paridad |
+| 8 | `si(x)` («S», «Sí», «true») | ConsultaPlacas, placa | `servicios/placa.ts` (exportado) | unitarias |
+| 9 | Guardar una placa consultada: `App.registrarPlaca` repetía `registroPlacas.guardar` | App, registroPlacas | `guardarConsultaPlaca` (`registroPlacas.ts`) | E2E placas-historial |
+| 10 | Pedido de consulta y de AMT con su propio temporizador cada uno | placas/consulta | un solo `pedir(ruta, …)` con `AbortSignal.timeout` | E2E placas |
+| 11 | **Camino partido**: el servidor de consultas se elegía distinto en cada app (AutoPublicador miraba Ajustes; Consulta de placas y Catálogo no) | App, Ajustes, consulta | `servidorConsultas()`: Ajustes → servidor del negocio → dirección fija, igual en las tres | unitarias servidorPropio |
+| 12 | Dato interpretado del SRI (`de(campo)`) copiado en dos funciones | inventario (`oficialesDe`, `fichaDe`) | `datoInterpretado(r)` | inventario.test |
+| 13 | Respuesta JSON del Worker armada en dos archivos | puerta.js (`simple`), index.js (`json`) | `respuestaJson` en `puerta.js` (index.js ya lo importaba) | 27 de la puerta |
+| 14 | Python: redes de Tailscale ×2, revisión de IP ×2 (`ip_permitida`, `cliente_permitido`), `json_r` ×2, `resumen_vehiculo` ×2 («igual que en servidor.py», decía el comentario) | admin.py, servidor.py, respaldos.py | `servidor-local/comun.py` (solo biblioteca estándar) | 95 del servidor, panel y respaldos |
+
+## Código aislado que se quitó
+
+| Qué | Por qué estaba aislado | Qué se hizo |
+|---|---|---|
+| `servicios/google.ts` (investigación con Gemini, 201 líneas) + `investigarGoogle` + su prueba | Ninguna pantalla lo llamaba desde que el negocio decidió no usar Google (v0.22) | Borrado. El ajuste `claveGemini` también; si quedó guardado de antes, el respaldo lo quita (E2E apariencia lo comprueba) |
+| `investigarTextoPegado` (texto copiado de Google) | Sin ninguna llamada | Borrado (era además la segunda copia de `add`) |
+
+El origen `'google'` sigue en el tipo `Origen` solo porque puede aparecer en publicaciones guardadas antes de v0.22.
+
+## Gemelos entre lenguajes: ahora con prueba de paridad
+
+Hay funciones que **deben** existir dos veces porque corren en sitios distintos (navegador, Worker de Cloudflare,
+teléfono con Python). Antes nada garantizaba que dijeran lo mismo. Ahora `src/contrato.json` → `paridad` tiene los casos
+y los comprueban **los dos lados**: `src/contrato.test.ts` (app y puerta) y `pruebas_servidor.py`
+(`test_paridad_con_la_app_y_la_puerta`). Si una copia cambia y la otra no, falla antes de subir.
+
+| Regla | TypeScript / JS | Python |
+|---|---|---|
+| Placa válida | `placaValida` (app y puerta) | `placa_valida` |
+| Variantes con 0 | `variantesPlaca` (puerta) | `variantes_placa` |
+| Placa canónica | `placaCanonica` (app) | `placa_canonica` |
+| Distancia de huellas de fotos | `distanciaHuellas` | `distancia_huellas` |
+| Marca de la puerta (HMAC) | `marcaPuerta` | `marca_puerta` |
+| Sin datos personales | `sinDatosPersonales` (puerta) | `sin_datos_personales` |
+
+El resto de la lectura del SRI/ATM/AMT existe en la puerta (`servidor/src/index.js`, respaldo cuando el teléfono no
+responde) y en el teléfono (`servidor.py`); sus pruebas propias (`index.test.js`, `pruebas_sri.py`) cubren los mismos casos.
+
+## Se mantienen separados a propósito (lo que el analizador todavía marca)
+
+**Cuerpos parecidos (9):** `placaValida` app ⇄ puerta (gemelo con paridad) · decoradores y su función interna
+(`idempotente`/`envuelto`, `con_clave`/`envuelto`, `requiere_admin`/`envuelto`: son la misma función vista por fuera y
+por dentro) · `armarTitulo`/`armar` (igual: función e interna) · `generacion`/`ultimo_cambio` (consultas SQL distintas)
+· `comparable` (sin tildes) ⇄ `min` de marketplace (conserva tildes: las etiquetas de Facebook se escriben con ellas) ·
+`precio` ⇄ `dinero` en `formato.ts` (formatos distintos a propósito: sin y con centavos) · `crear_punto`/`verificar_punto`
+del panel (dos acciones distintas con la misma forma de manejar la tarea).
+
+**Mismo nombre en archivos distintos (79), por grupos:**
+- *Botón de la pantalla → función del repositorio con su mismo nombre* (un solo camino, no copia): `reintentar`,
+  `papelera`, `devolver`, `cargar`, `conectar`, `quitar`, `procesar`, `guardar`, `borrar`, `borrarFoto`, `ordenarFotos`.
+- *Panel web → ruta del panel con su nombre* (cliente y servidor del mismo pedido): `crearPunto`, `verificarPunto`,
+  `restaurarPunto`, `guardarConfig`, `revertirConfig`, `agregarLlave`, `restaurarVehiculo`, `cambiarClave`.
+- *Gemelos entre lenguajes de la lectura de fuentes* (puerta ⇄ teléfono): `sinDatosPersonales`, `variantesPlaca`,
+  `resumirPagos`, `leerAtm`, `medicionAmt`, `leerDetalleAmt`, `fechaValida`, `marcaPuerta`, `placaValida`, `opcional`,
+  `detalle`, `dato`, `sinEtiquetas`, `pedirAmt`, `placaCanonica`, `distanciaHuellas`, `completarUnidad`.
+- *Nombres genéricos con funciones distintas* (`aplicar`, `cambiar`, `agregar`, `lista`, `fecha` de informe —convierte
+  «aaaa-mm-dd» del SRI—, `titulo`, `valor`, `json`, `buscar`, `init`, `verificar`, `resumen`, `pagina`, `servir`…).
+- *Dos procesos Python separados* que comparten nombre por convención aiohttp: `crear_app`, `al_iniciar`, `al_cerrar`,
+  `servir`, `pagina`. `ahora_iso` es distinto a propósito: el panel anota hora local con segundos (auditoría), el servidor
+  UTC con milésimas (orden de cambios entre teléfonos).
+- *Panel sin compilador* (`admin_web/panel.js` se sirve tal cual, con CSP estricta): su `hora()` y `vaciar()` no pueden
+  importar los de la app.
+
+**Nombres casi iguales (60):** revisados uno por uno; son palabras distintas que se parecen (`cambiar`/`combinar`,
+`devolver`/`resolver`, `limpio`/`limpiar`, `ver_tarea`/`ver_tareas`…) y no comparten trabajo. Única pareja que sí
+confundía: `borrarDelHistorial` (catálogo, pide confirmación) y `almacen.borrarDeHistorial` (lo hace): la primera usa
+a la segunda, un solo camino.
+
+## Cómo repetir
+
+```bash
+npm i --prefix herramientas/duplicados typescript@5.9.3   # una vez (TypeScript 7 del proyecto no trae la interfaz para JS)
+node herramientas/duplicados/analizar.cjs                  # → herramientas/duplicados/informe.md
+```
+
+Comparar sus tres listas con las de arriba: todo lo nuevo debe unificarse o sumarse aquí con su motivo.
+
+## Verificación
+
+Unitarias de la app 466 · puerta y contrato 37 (con paridad) · servidor, panel, respaldos y SRI 95 (con paridad) ·
+punta a punta 16 de 18 aquí: `amt-app` y `catalogo-servidor` fallan solo en la AMT, que hoy responde **403 a esta PC**
+(bloqueo de la AMT a esta IP tras muchas consultas de prueba; el código de la AMT no se tocó y desde el teléfono responde
+normal). No se intentó esquivar el bloqueo. Se repiten cuando la AMT vuelva a atender a esta PC.

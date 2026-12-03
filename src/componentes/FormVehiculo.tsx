@@ -3,9 +3,8 @@ import { Ico } from './Ico'
 import { useRef, useState } from 'react'
 import { motivoInvalida, partirLista } from '../dominio/etiquetas'
 import { TIPO_MOTO, type Origen, type Origenes, type Vehiculo } from '../dominio/tipos'
+import { miles, plano } from '../dominio/formato'
 
-const miles = (d: string) => (+d).toLocaleString('es-EC').replace(/,/g, '.')
-const sinTildes = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
 
 const ETIQUETA_ORIGEN: Record<Origen, string> = { texto: 'de tu texto', sri: 'SRI', amt: 'revisión técnica (AMT)', wikipedia: 'Wikipedia', google: 'búsqueda anterior', manual: 'editado', catalogo: 'catálogo', auto: 'automático' }
 
@@ -28,7 +27,7 @@ export function FormVehiculo({ v, origenes, faltantes, cambiar, cambiarPrecio, e
   const precioBase = useRef(0) // precio al empezar a editarlo (el que estaba publicado)
   /** Agrega cada característica escrita (separadas por coma, «y» o «+»), sin repetir ninguna. */
   function agregarEquipo() {
-    const nuevos = partirLista(nuevoEquipo).filter((n, i, a) => !v.equipamiento.some((e) => sinTildes(e) === sinTildes(n)) && a.findIndex((x) => sinTildes(x) === sinTildes(n)) === i)
+    const nuevos = partirLista(nuevoEquipo).filter((n, i, a) => !v.equipamiento.some((e) => plano(e.trim()) === plano(n.trim())) && a.findIndex((x) => plano(x.trim()) === plano(n.trim())) === i)
     if (nuevos.length) cambiar('equipamiento', [...v.equipamiento, ...nuevos])
     setNuevoEquipo('')
   }

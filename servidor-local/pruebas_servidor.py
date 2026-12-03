@@ -506,6 +506,21 @@ class SinConexion(Integridad):
         self.assertEqual(c["borradas"], ["PRB123"])  # los teléfonos se enteran de que el duplicado se quitó
         self.assertEqual(c["generacion"], d["generacion"])
 
+    def test_paridad_con_la_app_y_la_puerta(self):
+        """Los mismos casos de src/contrato.json que comprueba src/contrato.test.ts para la app y la puerta."""
+        import json as _json
+        P = _json.loads((Path(__file__).resolve().parent.parent / "src" / "contrato.json").read_text(encoding="utf-8"))["paridad"]
+        for p, ok in P["placaValida"].items():
+            self.assertEqual(s.placa_valida(p), ok, p)
+        for p, v in P["variantesPlaca"].items():
+            self.assertEqual(s.variantes_placa(p), v, p)
+        for p, v in P["placaCanonica"].items():
+            self.assertEqual(s.placa_canonica(p), v, p)
+        for a, b, d in P["distanciaHuellas"]:
+            self.assertEqual(s.distancia_huellas(a, b), d, (a, b))
+        self.assertEqual(s.marca_puerta(P["marcaPuerta"]["secreto"]), P["marcaPuerta"]["marca"])
+        self.assertEqual(s.sin_datos_personales(P["sinDatosPersonales"]["entrada"]), P["sinDatosPersonales"]["salida"])
+
     async def test_precio_que_no_es_un_monto_no_entra(self):
         for malo in (-5, True, "4500"):
             r = await self.client.put("/catalogo/PRB0123", json={"placa": "PRB0123", "precio": malo}, headers=self.h())

@@ -1,0 +1,42 @@
+"""Lo que comparten servidor.py, admin.py y respaldos.py (antes cada uno tenía su copia).
+
+Solo biblioteca estándar: respaldos.py lo importa sin cargar el servidor entero. aiohttp se importa dentro de json_r,
+que solo usan el servidor y el panel.
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+from typing import Any
+
+# Tailscale usa 100.64.0.0/10 y fd7a:115c:a1e0::/48 (cifrado de punta a punta con WireGuard).
+REDES_TAILSCALE = [ipaddress.ip_network(n) for n in ("100.64.0.0/10", "fd7a:115c:a1e0::/48")]
+REDES_LOCALES = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fe80::/10", "fc00::/7")]
+
+
+def ip_permitida(ip: str | None, solo_tailscale: bool) -> bool:
+    """Loopback y Tailscale siempre; la red local (Wi-Fi de casa, sin cifrar) solo si no se pidió «solo Tailscale»."""
+    try:
+        d = ipaddress.ip_address((ip or "").split("%")[0])
+    except ValueError:
+        return False
+    if getattr(d, "ipv4_mapped", None):
+        d = d.ipv4_mapped
+    if d.is_loopback or any(d in n for n in REDES_TAILSCALE):
+        return True
+    return not solo_tailscale and any(d in n for n in REDES_LOCALES)
+
+
+def resumen_vehiculo(u: dict) -> str:
+    """«CHEVROLET AVEO 2012» con los datos oficiales del SRI o, si no los hay, los de la ATM."""
+    base = ((u.get("consulta") or {}).get("sri") or {}).get("base") or {}
+    atm = (u.get("consulta") or {}).get("atm") or {}
+    partes = (base.get("descripcionMarca") or atm.get("marca") or "", base.get("descripcionModelo") or atm.get("modelo") or "",
+              base.get("anioAuto") or atm.get("anio") or "")
+    return " ".join(str(x) for x in partes if x).strip() or "sin datos oficiales"
+
+
+def json_r(cuerpo: Any, estado: int = 200, **cabeceras):
+    """Respuesta JSON con tildes legibles (no \\u00f1)."""
+    from aiohttp import web
+    return web.json_response(cuerpo, status=estado, headers=cabeceras, dumps=lambda o: json.dumps(o, ensure_ascii=False))

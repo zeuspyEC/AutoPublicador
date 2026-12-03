@@ -5,6 +5,7 @@ import { ALIAS_MARCA } from '../dominio/catalogo'
 import { interpretarSri, SRI_PAGINA, type BaseSri, type ComponentesSri, type DetallePagoSri, type PagoSri, type ResumenPagosSri, type RubroSri } from '../servicios/placa'
 import type { LineaIacv } from '../dominio/impuestoAmbiental'
 import type { Hallazgo, Investigacion } from '../servicios/investigador'
+import { dinero, km } from '../dominio/formato'
 
 export interface SriConsulta {
   encontrada: boolean
@@ -202,7 +203,6 @@ export function kilometraje(amt?: AmtConsulta) {
   return { lecturas, retrocesos, ultima, porAnio }
 }
 
-export const km = (n: number) => `${n.toLocaleString('es-EC')} km`
 
 const valor = (n?: number) => +(n ?? 0) || 0
 const esTraspaso = (x: RubroSri) => /TRANSF/i.test(`${x.codigoTipoDeuda ?? ''} ${x.descripcionRubro ?? ''}`)
@@ -228,7 +228,6 @@ export function interpretacion(r: RespuestaConsulta): Investigacion | null {
     { componentes: s.componentes, detallesPago: s.detallesPago, resumenPagos: s.resumenPagos, impuestoAmbiental: s.impuestoAmbiental, incompleto: s.incompleto })
 }
 
-export const dinero = (n: number) => `$${n.toLocaleString('es-EC', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 export const fecha = (s?: string | null) => {
   const m = String(s ?? '').match(/^(\d{4})-(\d{2})-(\d{2})/)
   return m ? `${m[3]}/${m[2]}/${m[1]}` : String(s ?? '')

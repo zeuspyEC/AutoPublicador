@@ -55,7 +55,7 @@ configurar nada.
 ## Documentación
 
 Todo el proyecto (requisitos, arquitectura, flujo, decisiones y bitácora) está en [`CONTEXTO.md`](CONTEXTO.md).
-Auditoría, plan, escenarios y criterios de aceptación: [`docs/AUDITORIA-Y-PLAN.md`](docs/AUDITORIA-Y-PLAN.md) · auditoría de uso: [`docs/AUDITORIA-UX.md`](docs/AUDITORIA-UX.md) ·
+Auditoría, plan, escenarios y criterios de aceptación: [`docs/AUDITORIA-Y-PLAN.md`](docs/AUDITORIA-Y-PLAN.md) · auditoría de uso: [`docs/AUDITORIA-UX.md`](docs/AUDITORIA-UX.md) · revisión de duplicados: [`docs/REVISION-DUPLICADOS.md`](docs/REVISION-DUPLICADOS.md) ·
 catálogo de 118 mejoras con estado: [`docs/MEJORAS.md`](docs/MEJORAS.md).
 
 ## Desarrollo

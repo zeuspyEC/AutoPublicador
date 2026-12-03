@@ -7,6 +7,8 @@ import type { Seleccion } from '../dominio/retoques'
 import type { Vehiculo } from '../dominio/tipos'
 import { Copiar } from './Copiar'
 import { EtiquetasFB } from './EtiquetasFB'
+import { miles } from '../dominio/formato'
+import { guardarTexto, leerTexto } from '../servicios/almacen'
 
 interface Props {
   v: Vehiculo
@@ -19,7 +21,6 @@ interface Props {
   etiquetas: string[]
 }
 
-const miles = (d: string) => (+d).toLocaleString('es-EC').replace(/,/g, '.')
 
 /** Variantes listas para copiar: el vendedor elige un título y una descripción (y puede retocarlos). */
 export function Resultados({ v, titulos, descripciones, seleccion, cambiar, guardada, alGuardar, etiquetas }: Props) {
@@ -30,8 +31,8 @@ export function Resultados({ v, titulos, descripciones, seleccion, cambiar, guar
   /** Título y descripción juntos: para enviarlos a otro vendedor o guardarlos en un chat. */
   const completo = [textoDe('t', t), d ? textoDe('d', d) : ''].filter(Boolean).join('\n\n')
   // Tipo de título que se está viendo (se recuerda en este teléfono)
-  const [grupo, setGrupoEstado] = useState(() => { try { return localStorage.getItem('ap.grupoTitulo') ?? '' } catch { return '' } })
-  const setGrupo = (g: string) => { setGrupoEstado(g); try { localStorage.setItem('ap.grupoTitulo', g) } catch { /* sin almacenamiento */ } }
+  const [grupo, setGrupoEstado] = useState(() => leerTexto('ap.grupoTitulo') ?? '')
+  const setGrupo = (g: string) => { setGrupoEstado(g); guardarTexto('ap.grupoTitulo', g) }
   const grupos = GRUPOS_TITULO.map((g) => ({ ...g, n: titulos.filter((x) => x.grupo === g.id).length })).filter((g) => g.n)
   const grupoVisible = grupos.some((g) => g.id === grupo) ? grupo : ''
   const visibles = grupoVisible ? titulos.filter((x) => x.grupo === grupoVisible) : titulos

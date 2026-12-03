@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { distanciaHuellas, placaCanonica, UMBRAL_PARECIDA } from './huellas'
+import { distanciaHuellas, UMBRAL_PARECIDA } from './huellas'
+import { placaCanonica } from '../servicios/placa'
 
 describe('huellas y placas para no duplicar', () => {
   it('distancia entre huellas visuales (bits distintos de 64)', () => {

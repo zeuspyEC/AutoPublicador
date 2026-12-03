@@ -55,8 +55,10 @@ function patron(env) {
   try { return env.ORIGENES_PUERTA ? new RegExp(env.ORIGENES_PUERTA) : ORIGEN_DEFECTO } catch { return ORIGEN_DEFECTO }
 }
 
-const simple = (cuerpo, estado = 200, extra = {}) =>
-  new Response(JSON.stringify(cuerpo), { status: estado, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra } })
+/** Respuesta JSON de todo el Worker (la puerta y las consultas de index.js). */
+export const respuestaJson = (cuerpo, estado = 200, cabeceras = {}) =>
+  new Response(JSON.stringify(cuerpo), { status: estado, headers: { 'Content-Type': 'application/json; charset=utf-8', ...cabeceras } })
+const simple = (cuerpo, estado = 200, extra = {}) => respuestaJson(cuerpo, estado, { 'Cache-Control': 'no-store', ...extra })
 
 async function origen(env) {
   if (Date.now() < memo.hasta) return memo.valor

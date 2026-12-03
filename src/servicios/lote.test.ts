@@ -3,7 +3,7 @@ import { BENEFICIOS_PREDETERMINADOS, UBICACION_PREDETERMINADA } from '../dominio
 import { placasDeTexto, procesarLote } from './lote'
 
 const PERFIL = { nombre: 'Vendedor Prueba', telefono: '0987654321', estiloTelefono: 'puntos', horario: '' } as never
-const AJUSTES = { beneficios: BENEFICIOS_PREDETERMINADOS, claveGemini: '', ubicacion: UBICACION_PREDETERMINADA, servidorPlacas: 'https://s.dev' }
+const AJUSTES = { beneficios: BENEFICIOS_PREDETERMINADOS, ubicacion: UBICACION_PREDETERMINADA, servidorPlacas: 'https://s.dev' }
 
 describe('varias placas', () => {
   it('extrae placas válidas de cualquier separador, sin repetir, y avisa las inválidas', () => {

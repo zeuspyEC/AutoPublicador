@@ -2,20 +2,21 @@
 // se anota en el servidor (una fila por placa, sin duplicados) y la lista vuelve a cada teléfono para autocompletar la
 // placa en las tres apps. Sin servidor configurado no hace nada (queda el historial propio del teléfono).
 import { useEffect, useState } from 'react'
-import { configServidor, idDispositivo } from './servidorPropio'
+import { guardarJson, leerJson, PLACA_CONSULTADA } from './almacen'
+import { cabecerasServidor, configServidor } from './servidorPropio'
 
 export interface PlacaEquipo { placa: string; vehiculo: string; primera: string; ultima: string; veces: number }
 const CLAVE = 'ap.placas.equipo'
-export const PLACA_CONSULTADA = 'ap-placa-consultada' // lo dispara almacen.guardarPlaca
 const CAMBIO = 'ap-placas-equipo'
 
 export function placasEquipoGuardadas(): PlacaEquipo[] {
-  try { const v = JSON.parse(localStorage.getItem(CLAVE) ?? '[]'); return Array.isArray(v) ? v as PlacaEquipo[] : [] } catch { return [] }
+  const v = leerJson<PlacaEquipo[]>(CLAVE, [])
+  return Array.isArray(v) ? v : []
 }
 
 function conexion() {
   const c = configServidor()
-  return c ? { base: c.url, cab: { 'X-Clave': c.clave, 'X-Dispositivo': idDispositivo() } } : null
+  return c ? { base: c.url, cab: cabecerasServidor(c) } : null
 }
 
 /** Trae la lista del equipo (y la deja guardada para usarla sin señal). */
@@ -27,7 +28,7 @@ export async function actualizarPlacasEquipo(): Promise<PlacaEquipo[]> {
     if (!r.ok) return placasEquipoGuardadas()
     const lista = (await r.json()) as PlacaEquipo[]
     if (!Array.isArray(lista)) return placasEquipoGuardadas()
-    try { localStorage.setItem(CLAVE, JSON.stringify(lista)) } catch { /* sin espacio: queda en memoria */ }
+    guardarJson(CLAVE, lista)
     window.dispatchEvent(new Event(CAMBIO))
     return lista
   } catch { return placasEquipoGuardadas() }

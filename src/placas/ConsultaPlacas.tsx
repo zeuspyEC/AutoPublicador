@@ -2,20 +2,21 @@ import { Check, CircleCheck, CircleX, Cloud, Moon, Sun, SunMoon, TriangleAlert, 
 import { Ico, Punto } from '../componentes/Ico'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Copiar } from '../componentes/Copiar'
-import { almacen, copiar } from '../servicios/almacen'
+import { almacen, copiar, guardarJson, leerJson } from '../servicios/almacen'
+import { dinero, fechaLarga, km, precio as precioTexto } from '../dominio/formato' // precioTexto: «precio» es estado local
 import { CampoPlaca } from '../componentes/CampoPlaca'
 import { placasConocidas } from '../dominio/sugerencias'
 import { usePlacasEquipo } from '../servicios/placasEquipo'
-import { normalizarPlaca, placaValida } from '../servicios/placa'
+import { normalizarPlaca, placaValida, si } from '../servicios/placa'
 import { pedirAmt, pedirConsulta, titulo } from './consulta'
 import { usaServidorPropio } from '../servicios/servidorPropio'
 import { guardaConsultas, ponerGuardaConsultas, registrarConsulta, sumarAmt } from '../servicios/registroPlacas'
-import { precio as precioTexto, precioDeTexto, recortar, recortarAmt, UNIDAD_VACIA, type Unidad } from '../catalogo/inventario'
+import { precioDeTexto, recortar, recortarAmt, UNIDAD_VACIA, type Unidad } from '../catalogo/inventario'
 import { crearRepositorio } from '../catalogo/repositorio'
 import { contacto as contactoNegocio, LOGO } from '../catalogo/marca'
 import { LogoMarca } from '../componentes/LogoMarca'
 import {
-  avisosDe, centroRtv, compararFuentes, estadoRtv, resumenRtv, tipoAmt, dinero, fecha, FUENTES_MANUALES, informeTexto, interpretacion, km, kilometraje, NOMBRE_FUENTE, nivelDeVerificacion,
+  avisosDe, centroRtv, compararFuentes, estadoRtv, resumenRtv, tipoAmt, fecha, FUENTES_MANUALES, informeTexto, interpretacion, kilometraje, NOMBRE_FUENTE, nivelDeVerificacion,
   textoNivel, valoresPendientes, deudasSinConfirmar, type AmtConsulta, type Fuente, type MedicionAmt, type RespuestaConsulta, type SriConsulta,
 } from './informe'
 
@@ -30,9 +31,6 @@ const TEMAS: Record<Tema, { icono: LucideIcon; nombre: string; siguiente: Tema }
   oscuro: { icono: Moon, nombre: 'Oscuro', siguiente: 'sistema' },
 }
 
-const leer = <T,>(clave: string, defecto: T): T => { try { return (JSON.parse(localStorage.getItem(clave) ?? 'null') as T) ?? defecto } catch { return defecto } }
-const guardar = (clave: string, v: unknown) => { try { localStorage.setItem(clave, JSON.stringify(v)) } catch { /* sin almacenamiento */ } }
-const si = (x: unknown) => x === true || /^(s|si|sí|true)$/i.test(String(x ?? '').trim())
 
 function aplicarTema(t: Tema) {
   const r = document.documentElement
@@ -47,11 +45,11 @@ export function ConsultaPlacas() {
   const [estado, setEstado] = useState<'inicio' | 'cargando' | 'listo' | 'error'>('inicio')
   const [datos, setDatos] = useState<RespuestaConsulta | null>(null)
   const [error, setError] = useState('')
-  const [recientes, setRecientes] = useState<string[]>(() => leer(CLAVE_RECIENTES, []))
+  const [recientes, setRecientes] = useState<string[]>(() => leerJson(CLAVE_RECIENTES, []))
   // Sugerencias al digitar: placas guardadas en este teléfono, de sus publicaciones y las que consultó el equipo
   const equipo = usePlacasEquipo()
   const conocidas = useMemo(() => placasConocidas(almacen.placas(), almacen.historial(), equipo), [equipo, recientes])
-  const [tema, setTema] = useState<Tema>(() => leer(CLAVE_TEMA, 'sistema'))
+  const [tema, setTema] = useState<Tema>(() => leerJson(CLAVE_TEMA, 'sistema'))
   const [estadoAmt, setEstadoAmt] = useState<EstadoAmt>('cargando')
   // Cada placa consultada queda también en «Placas consultadas» de AutoPublicador (se puede apagar aquí o en Historial)
   const [guardarEnHistorial, setGuardarEnHistorial] = useState(guardaConsultas)
@@ -60,7 +58,7 @@ export function ConsultaPlacas() {
 
   useEffect(() => {
     aplicarTema(tema)
-    guardar(CLAVE_TEMA, tema)
+    guardarJson(CLAVE_TEMA, tema)
     if (tema !== 'sistema') return
     const m = matchMedia('(prefers-color-scheme: dark)')
     const cb = () => aplicarTema('sistema')
@@ -91,7 +89,7 @@ export function ConsultaPlacas() {
       amtLlego = { valor: a ?? undefined }
       setDatos((d) => (d && d.placa === placa ? { ...d, amt: a ?? undefined } : d))
       setEstadoAmt(a ? 'listo' : 'sin-respuesta')
-      if (a?.encontrada) setRecientes((l) => { const n = [placa, ...l.filter((x) => x !== placa)].slice(0, 8); guardar(CLAVE_RECIENTES, n); return n })
+      if (a?.encontrada) setRecientes((l) => { const n = [placa, ...l.filter((x) => x !== placa)].slice(0, 8); guardarJson(CLAVE_RECIENTES, n); return n })
       if (enHistorial) sumarAmt(placa, a)
     })
     try {
@@ -100,7 +98,7 @@ export function ConsultaPlacas() {
       const amtYa = amtLlego as { valor: AmtConsulta | undefined } | null
       setDatos({ ...r, amt: amtYa?.valor })
       setEstado('listo')
-      if (r.sri.encontrada || r.atm.encontrada) setRecientes((l) => { const n = [placa, ...l.filter((x) => x !== placa)].slice(0, 8); guardar(CLAVE_RECIENTES, n); return n })
+      if (r.sri.encontrada || r.atm.encontrada) setRecientes((l) => { const n = [placa, ...l.filter((x) => x !== placa)].slice(0, 8); guardarJson(CLAVE_RECIENTES, n); return n })
       if (r.sri.encontrada && guardaConsultas()) {
         setGuardado('guardando')
         void registrarConsulta(placa, amtYa?.valor).then((ok) => {
@@ -599,7 +597,7 @@ function AlCatalogo({ datos }: { datos: RespuestaConsulta }) {
 /** Cabecera y marca de agua del negocio: solo al imprimir o guardar el informe en PDF. */
 function MarcaImpresion() {
   const [c] = useState(contactoNegocio)
-  const [hoy] = useState(() => new Date().toLocaleDateString('es-EC', { day: 'numeric', month: 'long', year: 'numeric' }))
+  const [hoy] = useState(() => fechaLarga())
   return (
     <div className="marca-impresion" aria-hidden="true">
       <img className="marca-impresion-agua" src={LOGO} alt="" />

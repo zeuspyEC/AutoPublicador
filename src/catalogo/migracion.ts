@@ -6,8 +6,10 @@
 //    cual está guardada (sin volver a comprimirla) y el servidor comprueba que llegó completa.
 //  · Placas escritas de otra forma (ABC123 / ABC0123) no se unen solas: quedan en «revisar».
 //  · Repetirlo no crea duplicados (idempotente) y se puede retomar si se corta. Lo local NO se borra.
-import { idDispositivo, type ConfigServidor } from '../servicios/servidorPropio'
-import { distanciaHuellas, huellaImagen, placaCanonica, sha256Hex, UMBRAL_PARECIDA } from './huellas'
+import { pedirJson, type ConfigServidor } from '../servicios/servidorPropio'
+import { guardarJson, leerJson } from '../servicios/almacen'
+import { distanciaHuellas, huellaImagen, sha256Hex, UMBRAL_PARECIDA } from './huellas'
+import { placaCanonica } from '../servicios/placa'
 import type { Unidad } from './inventario'
 import { imagenesLocales, leerUnidadesLocales } from './repositorio'
 
@@ -26,17 +28,12 @@ export interface InformeMigracion {
 const CLAVE_INFORME = 'ap.migracion.ultima'
 
 export function ultimoInforme(): InformeMigracion | null {
-  try { return JSON.parse(localStorage.getItem(CLAVE_INFORME) ?? 'null') as InformeMigracion | null } catch { return null }
+  return leerJson<InformeMigracion | null>(CLAVE_INFORME, null)
 }
 
 function cliente(c: ConfigServidor) {
   const base = c.url.replace(/\/+$/, '')
-  async function pedir<T>(ruta: string, init: RequestInit = {}): Promise<T> {
-    const r = await fetch(base + ruta, { ...init, headers: { 'X-Clave': c.clave, 'X-Dispositivo': idDispositivo(), ...(init.headers as Record<string, string>) } })
-    const j = await r.json().catch(() => null)
-    if (!r.ok) throw Object.assign(new Error(j?.error ?? `El servidor respondió ${r.status}`), { datos: j })
-    return j as T
-  }
+  const pedir = <T,>(ruta: string, init: RequestInit = {}) => pedirJson<T>(c, ruta, init)
   return { base, pedir }
 }
 
@@ -68,7 +65,7 @@ export async function migrarAlServidor(c: ConfigServidor, avance?: (texto: strin
     fotos: { detectadas: 0, subidas: 0, verificadas: 0, yaEstaban: 0, parecidas: 0, fallidas: 0 },
     errores: [],
   }
-  const guardarInforme = () => { try { localStorage.setItem(CLAVE_INFORME, JSON.stringify(inf)) } catch { /* sin espacio */ } }
+  const guardarInforme = () => guardarJson(CLAVE_INFORME, inf)
   avance?.('Revisando lo que ya tiene el servidor…')
   const servidor = await pedir<{ unidades: Unidad[]; fotos: Record<string, FotoServidor[]> }>('/catalogo')
   const placasServidor = new Set(servidor.unidades.map((u) => u.placa))

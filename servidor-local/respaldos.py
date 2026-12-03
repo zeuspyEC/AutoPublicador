@@ -41,6 +41,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent
+sys.path.insert(0, str(RAIZ))  # comun.py está junto a este archivo (también si se llama desde otra carpeta)
+from comun import resumen_vehiculo  # noqa: E402
 VERSION_MANIFIESTO = 1
 ID_PUNTO = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{6}(-\d{1,3})?$")
 MOTIVO = re.compile(r"^[A-Za-z0-9-]{1,60}$")
@@ -344,14 +346,6 @@ def contenido(r: Rutas, ident: str) -> list[dict]:
             u = {}
         lista.append({"placa": placa, "vehiculo": resumen_vehiculo(u), "fotos": fotos.get(placa, 0), "precio": u.get("precio")})
     return lista
-
-
-def resumen_vehiculo(u: dict) -> str:  # igual que en servidor.py (sin importar el servidor entero)
-    base = ((u.get("consulta") or {}).get("sri") or {}).get("base") or {}
-    atm = (u.get("consulta") or {}).get("atm") or {}
-    partes = (base.get("descripcionMarca") or atm.get("marca") or "", base.get("descripcionModelo") or atm.get("modelo") or "",
-              base.get("anioAuto") or atm.get("anio") or "")
-    return " ".join(str(x) for x in partes if x).strip() or "sin datos oficiales"
 
 
 # ───────────────────────── restaurar ─────────────────────────

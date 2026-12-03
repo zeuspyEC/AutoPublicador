@@ -1,6 +1,7 @@
 // Etiquetas del vehículo: única fuente de lo que cada casilla permite decir. Si una etiqueta se quita, ninguna plantilla
 // (título, descripción ni respuesta) puede seguir mencionándola; si se marca, todas las descripciones la llevan.
 import { hablaDePagos, type Beneficio, type Vehiculo } from './tipos'
+import { plano } from './formato'
 
 type Casilla = 'negociable' | 'recibeCambio' | 'ceroMultas' | 'aTodaPrueba' | 'fullEquipo'
 
@@ -21,7 +22,6 @@ export const ETIQUETAS: EtiquetaFija[] = [
   { campo: 'fullEquipo', nombre: 'Full equipo', linea: '⭐ Full equipo.', menciona: /full (?:equipo|extras)/i },
 ]
 
-const plano = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
 /** ¿Esta frase (beneficio, nota o etiqueta propia) afirma algo que el vendedor NO marcó? */
 export const contradice = (v: Vehiculo, frase: string) => ETIQUETAS.some((e) => v[e.campo]

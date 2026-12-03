@@ -1,5 +1,6 @@
 // Ayudas del historial: buscar, contar por estado de venta y saber hace cuánto se guardó cada publicación.
 import type { EstadoVenta, Publicacion } from '../servicios/almacen'
+import { plano } from './formato'
 
 export const ESTADOS: { id: EstadoVenta; nombre: string; icono: string }[] = [
   { id: 'disponible', nombre: 'Disponible', icono: '🚗' },
@@ -9,16 +10,15 @@ export const ESTADOS: { id: EstadoVenta; nombre: string; icono: string }[] = [
 
 export const estadoDe = (p: Publicacion): EstadoVenta => p.estado ?? 'disponible'
 
-const sinTildes = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 /** Busca por placa, marca, modelo, versión, año, color o título; cada palabra escrita debe aparecer. */
 export function buscarEnHistorial(lista: Publicacion[], consulta: string, estado: EstadoVenta | 'todos' = 'todos'): Publicacion[] {
-  const palabras = sinTildes(consulta).split(/\s+/).filter(Boolean).map((w) => w.replace(/[^a-z0-9]/g, '')).filter(Boolean)
+  const palabras = plano(consulta).split(/\s+/).filter(Boolean).map((w) => w.replace(/[^a-z0-9]/g, '')).filter(Boolean)
   return lista.filter((p) => {
     if (estado !== 'todos' && estadoDe(p) !== estado) return false
     if (!palabras.length) return true
     const v = p.vehiculo
-    const pajar = sinTildes([p.placa, v.marca, v.modelo, v.version, v.anio, v.color, v.motor, p.titulo].filter(Boolean).join(' ')).replace(/[^a-z0-9 ]/g, '')
+    const pajar = plano([p.placa, v.marca, v.modelo, v.version, v.anio, v.color, v.motor, p.titulo].filter(Boolean).join(' ')).replace(/[^a-z0-9 ]/g, '')
     return palabras.every((w) => pajar.includes(w))
   })
 }

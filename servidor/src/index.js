@@ -5,7 +5,7 @@
 //   GET /placa/PBA1234  →  { placa, base: {...}, rubros: [...] }
 //   GET /salud          →  { ok: true }
 
-import { puerta } from './puerta.js'
+import { puerta, respuestaJson } from './puerta.js'
 
 const SRI = 'https://srienlinea.sri.gob.ec/sri-matriculacion-vehicular-recaudacion-servicio-internet/rest'
 const ORIGENES = [/^https:\/\/zeuspyec\.github\.io$/, /^http:\/\/localhost(:\d+)?$/, /^http:\/\/127\.0\.0\.1(:\d+)?$/]
@@ -35,9 +35,7 @@ function cabecerasCors(origen) {
   return permitido ? { 'Access-Control-Allow-Origin': origen, 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Clave, X-Cliente', Vary: 'Origin' } : { Vary: 'Origin' }
 }
 
-function json(cuerpo, estado, origen, extra = {}) {
-  return new Response(JSON.stringify(cuerpo), { status: estado, headers: { 'Content-Type': 'application/json; charset=utf-8', ...cabecerasCors(origen), ...extra } })
-}
+const json = (cuerpo, estado, origen, extra = {}) => respuestaJson(cuerpo, estado, { ...cabecerasCors(origen), ...extra })
 
 async function pedirSri(url, ms, pedir) {
   const c = new AbortController()

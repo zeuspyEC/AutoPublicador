@@ -77,3 +77,26 @@ describe('contrato único (src/contrato.json)', () => {
     expect(bytes?.split('*').reduce((a, x) => a * Number(x.trim()), 1)).toBe(contrato.limites.bytesPorFoto)
   })
 })
+
+// Paridad entre lenguajes: lo que corre en la app, en la puerta y en el teléfono da lo mismo con los mismos casos
+describe('paridad app ↔ puerta ↔ servidor (casos de src/contrato.json)', async () => {
+  const P = contrato.paridad
+  const puerta = await import('../servidor/src/index.js')
+  const { marcaPuerta } = await import('../servidor/src/puerta.js')
+  const { placaCanonica, placaValida } = await import('./servicios/placa')
+  const { distanciaHuellas } = await import('./catalogo/huellas')
+  it('placa válida: app y puerta', () => {
+    for (const [p, ok] of Object.entries(P.placaValida)) expect([placaValida(p), puerta.placaValida(p)], p).toEqual([ok, ok])
+  })
+  it('variantes de placa (puerta) y placa canónica (catálogo)', () => {
+    for (const [p, v] of Object.entries(P.variantesPlaca)) expect(puerta.variantesPlaca(p)).toEqual(v)
+    for (const [p, v] of Object.entries(P.placaCanonica)) expect(placaCanonica(p)).toBe(v)
+  })
+  it('distancia entre huellas de fotos', () => {
+    for (const [a, b, d] of P.distanciaHuellas) expect(distanciaHuellas(String(a), String(b))).toBe(d)
+  })
+  it('marca de la puerta y datos personales fuera', async () => {
+    expect(await marcaPuerta(P.marcaPuerta.secreto)).toBe(P.marcaPuerta.marca)
+    expect(puerta.sinDatosPersonales(P.sinDatosPersonales.entrada)).toEqual(P.sinDatosPersonales.salida)
+  })
+})

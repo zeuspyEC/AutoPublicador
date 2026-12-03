@@ -2,6 +2,7 @@
 // guardadas) y del historial del equipo que guarda el servidor. Se van delimitando con cada carácter.
 import type { PlacaConsultada, Publicacion } from '../servicios/almacen'
 import type { PlacaEquipo } from '../servicios/placasEquipo'
+import { formasPlaca, normalizarPlaca, placaCanonica } from '../servicios/placa'
 
 export interface Sugerencia {
   placa: string
@@ -18,16 +19,15 @@ export interface Sugerencia {
 
 export type PlacaConocida = Omit<Sugerencia, 'tipo' | 'desde' | 'largo'>
 
-const limpia = (s: string) => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
 
 /** Une las placas consultadas, las de publicaciones y las del equipo, sin repetir (lo de este teléfono manda). */
 export function placasConocidas(placas: PlacaConsultada[], historial: Publicacion[], equipo: PlacaEquipo[] = []): PlacaConocida[] {
   const m = new Map<string, PlacaConocida>()
   for (const p of placas) {
-    m.set(limpia(p.placa), { placa: limpia(p.placa), vehiculo: p.resumen, fecha: p.fecha, consultada: p.sinRespuesta ? undefined : p, usos: 1 })
+    m.set(normalizarPlaca(p.placa), { placa: normalizarPlaca(p.placa), vehiculo: p.resumen, fecha: p.fecha, consultada: p.sinRespuesta ? undefined : p, usos: 1 })
   }
   for (const p of historial) {
-    const placa = limpia(p.placa ?? '')
+    const placa = normalizarPlaca(p.placa ?? '')
     if (!placa) continue
     const nombre = [p.vehiculo.marca, p.vehiculo.modelo, p.vehiculo.anio].filter(Boolean).join(' ')
     const x = m.get(placa)
@@ -40,7 +40,7 @@ export function placasConocidas(placas: PlacaConsultada[], historial: Publicacio
     }
   }
   for (const e of equipo) {
-    const placa = limpia(e.placa)
+    const placa = normalizarPlaca(e.placa)
     if (!placa) continue
     const x = m.get(placa)
     if (!x) m.set(placa, { placa, vehiculo: e.vehiculo, fecha: e.ultima, usos: e.veces, equipo: true })
@@ -49,12 +49,8 @@ export function placasConocidas(placas: PlacaConsultada[], historial: Publicacio
   return [...m.values()]
 }
 
-/** PVR052 y PVR0052 son la misma placa: se comparan las dos formas. */
-function formas(p: string): string[] {
-  const tres = /^([A-Z]{3})(\d{3})$/.exec(p), cuatro = /^([A-Z]{3})0(\d{3})$/.exec(p)
-  return tres ? [p, `${tres[1]}0${tres[2]}`] : cuatro ? [p, cuatro[1] + cuatro[2]] : [p]
-}
-export const mismaPlaca = (a: string, b: string) => formas(limpia(a)).includes(limpia(b))
+/** PVR052 y PVR0052 son la misma placa. */
+export const mismaPlaca = (a: string, b: string) => placaCanonica(normalizarPlaca(a)) === placaCanonica(normalizarPlaca(b))
 
 /** ¿«a» y «b» difieren en un solo error de digitación? (cambiar, faltar, sobrar o intercambiar vecinos) */
 function unError(a: string, b: string): boolean {
@@ -70,17 +66,17 @@ function unError(a: string, b: string): boolean {
 const parecida = (p: string, q: string) => [q.length - 1, q.length, q.length + 1].some((n) => unError(p.slice(0, n), q))
 
 export function sugerir(entrada: string, conocidas: PlacaConocida[], max = 6): Sugerencia[] {
-  const q = limpia(entrada)
+  const q = normalizarPlaca(entrada)
   if (!q) return []
   const r: (Sugerencia & { orden: number })[] = []
   for (const c of conocidas) {
     const enPropia = c.placa.indexOf(q)
-    if (enPropia === 0 || formas(c.placa).some((f) => f.startsWith(q))) r.push({ ...c, tipo: 'empieza', orden: 0, desde: enPropia === 0 ? 0 : -1, largo: q.length })
+    if (enPropia === 0 || formasPlaca(c.placa).some((f) => f.startsWith(q))) r.push({ ...c, tipo: 'empieza', orden: 0, desde: enPropia === 0 ? 0 : -1, largo: q.length })
     // Un fragmento de un solo carácter en medio coincide con casi todo: se exige al menos dos
     else if (q.length >= 2 && enPropia > 0) r.push({ ...c, tipo: 'contiene', orden: 1, desde: enPropia, largo: q.length })
   }
   if (!r.length && q.length >= 4) {
-    for (const c of conocidas) if (formas(c.placa).some((f) => parecida(f, q))) r.push({ ...c, tipo: 'parecida', orden: 2, desde: -1, largo: 0 })
+    for (const c of conocidas) if (formasPlaca(c.placa).some((f) => parecida(f, q))) r.push({ ...c, tipo: 'parecida', orden: 2, desde: -1, largo: 0 })
   }
   // Primero la forma de coincidir; luego las que tienen vehículo; luego las más recientes
   return r.sort((a, b) => a.orden - b.orden || +!a.vehiculo - +!b.vehiculo || b.fecha.localeCompare(a.fecha) || b.usos - a.usos).slice(0, max)

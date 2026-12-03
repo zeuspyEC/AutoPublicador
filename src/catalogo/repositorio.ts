@@ -7,8 +7,8 @@
 //    Una COPIA de lectura del catálogo permite consultarlo sin señal.
 // Migrar = cambiar la dirección del servidor; la app no cambia.
 import contrato from '../contrato.json'
-import { avisarSinEspacio } from '../servicios/almacen'
-import { configServidor, idDispositivo, mismaPuertaConOtroNombre, type ConfigServidor } from '../servicios/servidorPropio'
+import { guardarJson, leerJson } from '../servicios/almacen'
+import { cabecerasServidor, configServidor, mismaPuertaConOtroNombre, type ConfigServidor } from '../servicios/servidorPropio'
 import { huellaImagen, sha256Hex } from './huellas'
 import { normalizarUnidad, type Unidad } from './inventario'
 
@@ -72,9 +72,10 @@ const BASE = BD.nombre, VIEJO = 'fotos', IMAGENES = 'imagenes', COLA = 'cola', E
 interface Imagen { id: string; placa: string; orden: number; blob: Blob }
 
 export const leerUnidadesLocales = (): Unidad[] => {
-  try { return (JSON.parse(localStorage.getItem(CLAVE_UNIDADES) ?? '[]') as Unidad[]).map(normalizarUnidad) } catch { return [] }
+  const l = leerJson<Unidad[]>(CLAVE_UNIDADES, [])
+  return Array.isArray(l) ? l.map(normalizarUnidad) : []
 }
-const escribirUnidades = (l: Unidad[]) => { try { localStorage.setItem(CLAVE_UNIDADES, JSON.stringify(l)) } catch { avisarSinEspacio() } }
+const escribirUnidades = (l: Unidad[]) => guardarJson(CLAVE_UNIDADES, l)
 
 function abrirBase(): Promise<IDBDatabase> {
   return new Promise((ok, mal) => {
@@ -265,7 +266,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     const corte = new AbortController()
     const reloj = setTimeout(() => corte.abort(), ms)
     try {
-      return await fetch(base + ruta, { ...init, signal: corte.signal, headers: { 'X-Clave': c.clave, 'X-Cliente': cliente, 'X-Dispositivo': idDispositivo(), ...(init.headers as Record<string, string>) } })
+      return await fetch(base + ruta, { ...init, signal: corte.signal, headers: { ...cabecerasServidor(c), 'X-Cliente': cliente, ...(init.headers as Record<string, string>) } })
     } catch {
       throw new ErrorRed('Sin conexión con el servidor del negocio.')
     } finally { clearTimeout(reloj) }
@@ -650,7 +651,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
           if (cerrado) return
           // ¿Se cerró porque el servidor no acepta la clave (401, o 429 tras varios intentos)? Se dice claro y se espera
           // más entre intentos; si no, es la red: se reintenta cada vez más espaciado, hasta 15 s
-          void fetch(base + '/catalogo/cambios?desde=2147483647', { headers: { 'X-Clave': c.clave } }) // liviano: solo el estado
+          void fetch(base + '/catalogo/cambios?desde=2147483647', { headers: cabecerasServidor(c) }) // liviano: solo el estado
             .then((r) => (r.status === 401 || r.status === 429 ? 'clave-incorrecta' as const : 'sin-conexion' as const), () => 'sin-conexion' as const)
             .then((e) => {
               if (cerrado) return

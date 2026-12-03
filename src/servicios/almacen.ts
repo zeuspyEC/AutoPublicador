@@ -3,7 +3,6 @@
 import type { Investigacion } from './investigador'
 import type { Seleccion } from '../dominio/retoques'
 import { unirRespaldo, type Respaldo } from '../dominio/respaldo'
-import { PLACA_CONSULTADA } from './placasEquipo'
 import { hablaDePagos, BENEFICIOS_PREDETERMINADOS, UBICACION_PREDETERMINADA, type Ajustes, type Origenes, type Perfil, type Vehiculo } from '../dominio/tipos'
 
 export interface Publicacion {
@@ -34,9 +33,20 @@ export interface Borrador { texto: string; vehiculo: Vehiculo; origenes: Origene
 
 const CLAVES = { perfil: 'ap.perfil', ajustes: 'ap.ajustes', historial: 'ap.historial', borrador: 'ap.borrador', placas: 'ap.placas' }
 
-function leer<T>(clave: string): T | null {
-  try { const s = localStorage.getItem(clave); return s ? (JSON.parse(s) as T) : null } catch { return null }
+/** Lee un dato JSON guardado en este teléfono (o el valor por defecto si no hay, está dañado o no hay almacenamiento). */
+export function leerJson<T>(clave: string, defecto: T): T {
+  try { const s = localStorage.getItem(clave); return s ? ((JSON.parse(s) as T) ?? defecto) : defecto } catch { return defecto }
 }
+/** Texto tal cual (marcas sencillas: pestaña abierta, sí/no). */
+export function leerTexto(clave: string): string | null {
+  try { return localStorage.getItem(clave) } catch { return null }
+}
+export function guardarTexto(clave: string, valor: string) {
+  try { localStorage.setItem(clave, valor) } catch { avisarSinEspacio() }
+}
+const leer = <T,>(clave: string): T | null => leerJson<T | null>(clave, null)
+/** Lo dispara guardarPlaca: la placa también va al historial del equipo (servicios/placasEquipo.ts escucha). */
+export const PLACA_CONSULTADA = 'ap-placa-consultada'
 /** Evento que avisa que algo NO se pudo guardar en el teléfono (sin espacio o modo privado): las páginas lo muestran. */
 export const SIN_ESPACIO = 'ap-sin-espacio'
 let ultimoAviso = 0
@@ -45,12 +55,14 @@ export function avisarSinEspacio() {
   ultimoAviso = Date.now()
   try { window.dispatchEvent(new Event(SIN_ESPACIO)) } catch { /* sin ventana (pruebas) */ }
 }
-function escribir(clave: string, valor: unknown) {
-  try { localStorage.setItem(clave, JSON.stringify(valor)) } catch { avisarSinEspacio() }
+/** Guarda un dato JSON en este teléfono (null lo borra). Si no cabe, avisa a la página (SIN_ESPACIO). */
+export function guardarJson(clave: string, valor: unknown) {
+  try { if (valor === null) localStorage.removeItem(clave); else localStorage.setItem(clave, JSON.stringify(valor)) } catch { avisarSinEspacio() }
 }
+const escribir = guardarJson
 
-/** La clave de Google no viaja en los respaldos (se pegan en chats o se guardan en archivos). */
-const sinClave = (a: Ajustes | null) => (a ? { ...a, claveGemini: '' } : null)
+/** Si quedó guardada una clave de Gemini de versiones viejas, no viaja en los respaldos (se pegan en chats o archivos). */
+const sinClave = (a: Ajustes | null) => { if (!a) return null; const { claveGemini: _vieja, ...resto } = a as Ajustes & { claveGemini?: string }; return resto as Ajustes }
 
 export const almacen = {
   perfil: () => leer<Perfil>(CLAVES.perfil),
@@ -58,7 +70,7 @@ export const almacen = {
 
   ajustes: (): Ajustes => {
     const a = leer<Partial<Ajustes>>(CLAVES.ajustes) ?? {}
-    return { beneficios: (a.beneficios ?? BENEFICIOS_PREDETERMINADOS).filter((b) => !hablaDePagos(b.texto)), claveGemini: a.claveGemini ?? '', ubicacion: a.ubicacion || UBICACION_PREDETERMINADA, servidorPlacas: a.servidorPlacas ?? '', etiquetas: a.etiquetas ?? [], tema: a.tema ?? 'sistema', letra: a.letra ?? 'normal', respuestas: a.respuestas ?? [] }
+    return { beneficios: (a.beneficios ?? BENEFICIOS_PREDETERMINADOS).filter((b) => !hablaDePagos(b.texto)), ubicacion: a.ubicacion || UBICACION_PREDETERMINADA, servidorPlacas: a.servidorPlacas ?? '', etiquetas: a.etiquetas ?? [], tema: a.tema ?? 'sistema', letra: a.letra ?? 'normal', respuestas: a.respuestas ?? [] }
   },
   guardarAjustes: (a: Ajustes) => escribir(CLAVES.ajustes, a),
 

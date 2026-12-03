@@ -3,6 +3,7 @@
 // primero lo que más se busca (marca, modelo, año), luego el tipo de vehículo y la ciudad, y al final los atributos.
 import { propias } from './etiquetas'
 import { UBICACION_PREDETERMINADA, type Vehiculo } from './tipos'
+import { plano } from './formato'
 
 /** Facebook permite hasta 20 etiquetas; las primeras se recomiendan como las más útiles. */
 export const LIMITE_ETIQUETAS_FB = 20
@@ -13,7 +14,6 @@ const CIUDADES = ['Quito', 'Guayaquil', 'Cuenca', 'Ambato', 'Riobamba', 'Ibarra'
 // Cuando la carrocería no se conoce, el modelo dice si es camioneta o SUV
 const CAMIONETAS = /^(hilux|d-?max|luv|ranger|l200|bt-?50|navara|frontier|amarok|wingle|strada|saveiro|oroch|t6|t8|colorado|f-?150|ram|poer|b2200|b2600|d21|courier|glory 500|c31|c35)\b/i
 const SUVS = /^(sportage|tucson|grand vitara|vitara|rav ?4|cr-?v|hr-?v|tiggo|x-?trail|kicks|qashqai|captiva|tracker|trailblazer|duster|ecosport|jimny|fortuner|montero|pajero|land cruiser|4runner|santa fe|creta|sorento|seltos|stonic|sonet|soul|haval|forester|xv|outlander|asx|explorer|escape|edge|bronco|tiguan|t-?cross|pilot|wr-?v|cx-?\d+|equinox|blazer|wrangler|grand cherokee|cherokee|compass|renegade|liberty|koleos|captur|journey|durango|trooper|s2|s3|s4|js2|js4|glory|rush|kodiaq|kamiq|samurai|song|tang|yuan|venue|patrol|pathfinder|rodeo|amigo|ertiga|s-?presso)\b/i
-const plano = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 const min = (s: string) => s.toLocaleLowerCase('es').replace(/\s+/g, ' ').trim()
 
 type Tipo = 'moto' | 'camioneta' | 'suv' | 'carro'

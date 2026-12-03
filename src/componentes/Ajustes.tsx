@@ -81,7 +81,7 @@ export function Ajustes({ perfil, ajustes, guardarPerfil, guardarAjustes, borrar
         </form>
         <div className="fila">
           <button type="button" className="boton secundario" onClick={async () => {
-            const url = (ajustes.servidorPlacas || servidorConsultas()).replace(/\/+$/, '')
+            const url = servidorConsultas().replace(/\/+$/, '')
             if (!url) { setServidorOk('No hay servidor configurado.'); return }
             setServidorOk('Probando…')
             try {

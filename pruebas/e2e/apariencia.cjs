@@ -113,10 +113,12 @@ const { abrirApp, navegador, clic, medirContraste, SALIDA } = require('./comun.c
     // ---------- copia de seguridad ----------
     await ir('Ajustes')
     await p.evaluate(() => { window.__c = ''; navigator.clipboard.writeText = async (t) => { window.__c = t } })
+    // Una clave de Gemini de versiones viejas que quedó guardada nunca viaja en el respaldo
+    await p.evaluate(() => { const a = JSON.parse(localStorage.getItem('ap.ajustes') ?? '{}'); localStorage.setItem('ap.ajustes', JSON.stringify({ ...a, claveGemini: 'CLAVE-VIEJA-DE-PRUEBA' })) })
     await clic(p, 'button', 'Copiar respaldo'); await espera(200)
     const respaldo = await p.evaluate(() => window.__c)
     const r = JSON.parse(respaldo)
-    exigir(r.app === 'AutoPublicador' && r.historial.length === antes && r.ajustes.claveGemini === '', 'el respaldo lleva todo menos la clave de Google')
+    exigir(r.app === 'AutoPublicador' && r.historial.length === antes && !('claveGemini' in r.ajustes) && !respaldo.includes('CLAVE-VIEJA-DE-PRUEBA'), 'el respaldo lleva todo menos una clave vieja de Gemini que haya quedado guardada')
     await p.evaluate(() => { localStorage.setItem('ap.historial', '[]'); localStorage.setItem('ap.placas', '[]') })
     await p.reload({ waitUntil: 'networkidle0' }); await p.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.__c = t } })
     await ir('Ajustes')

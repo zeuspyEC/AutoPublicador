@@ -5,6 +5,7 @@ import { formatearTelefono } from './telefono'
 import { aplicarCambios, type Seleccion } from './retoques'
 import { beneficiosCoherentes, contradice, faltanEn, notasCoherentes, propias, vigentes } from './etiquetas'
 import { TIPO_MOTO, UBICACION_PREDETERMINADA, type Beneficio, type Perfil, type RespuestaPropia, type Vehiculo } from './tipos'
+import { dinero, miles } from './formato'
 
 export interface Variante {
   id: string
@@ -29,14 +30,11 @@ const limpiar = (s: string) => s.replace(/[ \t]+/g, ' ').replace(/ ([,.;:])/g, '
 const lineas = (...ls: (string | false | undefined | null)[]) => ls.filter((l) => typeof l === 'string').join('\n')
 const bloque = (...ls: (string | false | undefined | null)[]) => ls.filter(Boolean) as string[]
 const mayus = (s: string) => s.toLocaleUpperCase('es')
-const miles = (d: string) => (d ? (+d).toLocaleString('es-EC').replace(/,/g, '.') : '')
-/** «83.78» → «83,78»; «1707.17» → «1.707,17» (formato de Ecuador). */
-const dinero = (d: string) => { const [e, c = '00'] = (+d).toFixed(2).split('.'); return `${e.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${c}` }
 /** El vendedor eligió mencionar los valores pendientes del SRI. */
 export const conDeuda = (v: Vehiculo) => !!v.mostrarDeuda && +(v.deuda || 0) > 0
 /** Sufijo del precio: con la deuda visible, el precio es negociable por ella; si no, el «negociable» de siempre. */
 export function sufijoPrecio(v: Vehiculo, normal: string): string {
-  if (conDeuda(v)) return ` (${v.negociable ? 'negociable' : 'precio fijo'} · valores pendientes de matrícula: $${dinero(v.deuda)})`
+  if (conDeuda(v)) return ` (${v.negociable ? 'negociable' : 'precio fijo'} · valores pendientes de matrícula: ${dinero(+v.deuda)})`
   return v.negociable ? normal : ' — precio fijo'
 }
 const minusculaInicial = (s: string) => (/^[A-ZÁÉÍÓÚÑ]{2}/.test(s) ? s : s.charAt(0).toLocaleLowerCase('es') + s.slice(1))
@@ -526,7 +524,7 @@ export function comentarios(c: Contexto): Variante[] {
   const lista: (Variante | false)[] = [
     { id: 'disponible', nombre: 'Sigue disponible', texto: `✅ ¡Sigue disponible! Escríbeme al 📲 ${telefono} y te envío más fotos y detalles del ${vehiculo}.` },
     { id: 'cita', nombre: 'Agendar cita', texto: `Hola 👋 Sí, el ${vehiculo} está disponible. ¿Te gustaría agendar una cita para verlo? Estamos en ${ubic(c)} 📍. Pide la cita a nombre de ${nombre}.` },
-    { id: 'precio', nombre: 'Sobre el precio', texto: `💬 ${bajoDePrecio(v) ? `¡Bajó de precio! Antes $${miles(v.precioAnterior)}, ahora $${miles(v.precio)}, y ${v.negociable ? 'aún es conversable en el patio 🤝' : 'es precio fijo 🔒'}` : `El precio${v.precio ? ` de $${miles(v.precio)}` : ''} ${v.negociable ? 'es conversable en el patio 🤝' : 'es fijo 🔒'}`}${conDeuda(v) ? `, considerando los $${dinero(v.deuda)} pendientes de matrícula` : ''}. Escríbeme al 📲 ${telefono} y lo vemos.` },
+    { id: 'precio', nombre: 'Sobre el precio', texto: `💬 ${bajoDePrecio(v) ? `¡Bajó de precio! Antes $${miles(v.precioAnterior)}, ahora $${miles(v.precio)}, y ${v.negociable ? 'aún es conversable en el patio 🤝' : 'es precio fijo 🔒'}` : `El precio${v.precio ? ` de $${miles(v.precio)}` : ''} ${v.negociable ? 'es conversable en el patio 🤝' : 'es fijo 🔒'}`}${conDeuda(v) ? `, considerando los ${dinero(+v.deuda)} pendientes de matrícula` : ''}. Escríbeme al 📲 ${telefono} y lo vemos.` },
     v.recibeCambio && { id: 'cambio', nombre: 'Recibo cambio', texto: `🔄 Sí recibimos tu auto o moto como parte de pago (la diferencia es de contado: efectivo o tarjeta). Mándame fotos y el año de tu vehículo al 📲 ${telefono}.` },
     { id: 'pagos', nombre: '¿Dan financiamiento?', texto: `🚫 No damos financiamiento. 💵 La venta es solo de contado: efectivo o tarjeta${v.recibeCambio ? ', y 🔄 recibimos tu auto o moto como parte de pago' : ''}. Escríbeme al 📲 ${telefono}.` },
     { id: 'papeles', nombre: 'Papeles y mecánico', texto: [v.matricula ? `Tiene la matrícula ${v.matricula.toLowerCase()}${v.ceroMultas ? ' y cero multas' : ''}.` : v.ceroMultas ? 'Tiene cero multas.' : '', ofrece(c, /mec[aá]nico/i) ? 'Puedes traer a tu mecánico de confianza 🔧.' : '', `Escríbeme al 📲 ${telefono} y te paso los detalles.`].filter(Boolean).map((x, i) => (i ? x : `📄 ${x}`)).join(' ') },

@@ -12,8 +12,8 @@ import { VariasPlacas } from './VariasPlacas'
 import { unidadesCatalogo } from '../servicios/sincronizar'
 import { guardaConsultas, ponerGuardaConsultas } from '../servicios/registroPlacas'
 
-const miles = (d: string) => (+d).toLocaleString('es-EC').replace(/,/g, '.')
 import type { Ajustes, Perfil } from '../dominio/tipos'
+import { fechaHora, miles, plano } from '../dominio/formato'
 
 interface Props {
   lista: Publicacion[]
@@ -29,10 +29,8 @@ interface Props {
   refrescar: () => void
 }
 
-const fecha = (iso: string) => new Date(iso).toLocaleString('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
 /** Pasada una semana conviene volver a subir la publicación en Marketplace para que aparezca otra vez arriba. */
 const DIAS_RECORDAR = 7
-const sinTildes = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase()
 
 export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstado, usarPlaca, borrarPlaca, perfil, ajustes, refrescar }: Props) {
   const [consulta, setConsulta] = useState('')
@@ -46,8 +44,8 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
   }), [lista, perfil, ajustes, consulta, filtro])
   const cuenta = useMemo(() => contarEstados(lista), [lista])
   const placasVisibles = useMemo(() => {
-    const palabras = sinTildes(consultaPlacas).replace(/[^A-Z0-9 ]/g, '').split(/\s+/).filter(Boolean)
-    return palabras.length ? placas.filter((p) => palabras.every((w) => sinTildes(`${p.placa} ${p.resumen}`).includes(w))) : placas
+    const palabras = plano(consultaPlacas).replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(Boolean)
+    return palabras.length ? placas.filter((p) => palabras.every((w) => plano(`${p.placa} ${p.resumen}`).includes(w))) : placas
   }, [placas, consultaPlacas])
 
   return (
@@ -82,7 +80,7 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
                   <strong>{p.placa && <><span className="chapa">{p.placa}</span> </>}{p.titulo}</strong>
                   <div className="meta-historial">
                     <span className={`estado ${estado}`}>{info.icono} {info.nombre}</span>
-                    <span title={fecha(p.fecha)}>Guardada {haceCuanto(p.fecha)}</span>
+                    <span title={fechaHora(p.fecha)}>Guardada {haceCuanto(p.fecha)}</span>
                     {+p.vehiculo.precioAnterior > +p.vehiculo.precio && +p.vehiculo.precio > 0 && <span className="insignia rebaja"><Ico i={TrendingDown} /> Bajó de ${miles(p.vehiculo.precioAnterior)} a ${miles(p.vehiculo.precio)}</span>}
                     {p.placa && unidadesCatalogo.has(p.placa) && <span className="insignia" title="Misma placa en el catálogo: precio y datos sincronizados"><Ico i={FileText} /> En el catálogo</span>}
                   </div>
@@ -127,7 +125,7 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
             <li key={p.placa} className="tarjeta">
               <div className="cabecera-historial">
                 <strong><span className="chapa">{p.placa}</span> {p.resumen || <em className="vacio">Sin datos</em>}</strong>
-                <small title={fecha(p.fecha)}>Consultada {haceCuanto(p.fecha)}</small>
+                <small title={fechaHora(p.fecha)}>Consultada {haceCuanto(p.fecha)}</small>
               </div>
               {p.sinRespuesta && <p className="aviso">Sin respuesta: {p.sinRespuesta}</p>}
               {p.resultado.avisos.map((a) => <p key={a} className="aviso">{a}</p>)}

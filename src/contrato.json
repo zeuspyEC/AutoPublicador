@@ -73,5 +73,79 @@
     "GET /consulta/{placa}",
     "GET /amt/{placa}",
     "GET /placa/{placa}"
-  ]
+  ],
+  "paridad": {
+    "_que_es": "Funciones que existen en dos lenguajes (app TypeScript, puerta JavaScript, servidor Python) porque corren en lugares distintos. Estos casos los comprueban src/contrato.test.ts y servidor-local/pruebas_servidor.py: si una copia cambia y la otra no, falla la prueba.",
+    "placaValida": {
+      "PBA1234": true,
+      "PBA123": true,
+      "IA123B": true,
+      "PB1234": false,
+      "PBA12345": false,
+      "pba1234": false,
+      "": false
+    },
+    "variantesPlaca": {
+      "PJT512": [
+        "PJT0512",
+        "PJT512"
+      ],
+      "PBA1234": [
+        "PBA1234"
+      ],
+      "IA123B": [
+        "IA123B"
+      ]
+    },
+    "placaCanonica": {
+      "ABC123": "ABC0123",
+      "ABC0123": "ABC0123",
+      "IA123B": "IA123B"
+    },
+    "distanciaHuellas": [
+      [
+        "ffff000000000000",
+        "ffff000000000001",
+        1
+      ],
+      [
+        "0000000000000000",
+        "ffffffffffffffff",
+        64
+      ],
+      [
+        "zz",
+        "00",
+        64
+      ]
+    ],
+    "marcaPuerta": {
+      "secreto": "secreto-de-prueba-paridad",
+      "marca": "bc15787155082c3a940850515c1d36f25ec130f5f002ca54f05e7d702ee11d81"
+    },
+    "sinDatosPersonales": {
+      "entrada": {
+        "descripcionMarca": "KIA",
+        "nombrePropietario": "X",
+        "cedulaPropietario": "1",
+        "propietario": {
+          "telefono": "0"
+        },
+        "rubros": [
+          {
+            "valor": 5,
+            "nombrePropietario": "Y"
+          }
+        ]
+      },
+      "salida": {
+        "descripcionMarca": "KIA",
+        "rubros": [
+          {
+            "valor": 5
+          }
+        ]
+      }
+    }
+  }
 }

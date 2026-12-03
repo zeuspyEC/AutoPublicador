@@ -1,6 +1,6 @@
 // Identidad del negocio en los PDF: nombre, logo y contacto. El teléfono y la ubicación salen del perfil y los ajustes
 // guardados en ESTE teléfono (nunca se escriben en el código): cada vendedor exporta con sus propios datos.
-import { almacen } from '../servicios/almacen'
+import { almacen, guardarJson, leerJson } from '../servicios/almacen'
 import { normalizarTelefono, telefonoValido } from '../dominio/telefono'
 import logo from './marca/logo.png'
 
@@ -26,7 +26,7 @@ export function contacto(): Contacto {
   const perfil = almacen.perfil()
   const ajustes = almacen.ajustes()
   let negocio = NEGOCIO_PREDETERMINADO
-  try { negocio = (JSON.parse(localStorage.getItem(CLAVE) ?? '{}') as { negocio?: string }).negocio || negocio } catch { /* predeterminado */ }
+  negocio = leerJson<{ negocio?: string }>(CLAVE, {}).negocio || negocio
   const t = perfil?.telefono ?? ''
   return {
     negocio,
@@ -49,5 +49,5 @@ export function guardarUbicacion(ubicacion: string) {
 }
 
 export function guardarNegocio(negocio: string) {
-  try { localStorage.setItem(CLAVE, JSON.stringify({ negocio })) } catch { /* sin almacenamiento */ }
+  guardarJson(CLAVE, { negocio })
 }
