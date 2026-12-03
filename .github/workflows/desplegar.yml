@@ -31,7 +31,7 @@ jobs:
       - run: pip install -r servidor-local/requisitos.txt
       - name: Servidor del teléfono (servidor, panel y respaldos)
         working-directory: servidor-local
-        run: python -m unittest pruebas_servidor pruebas_sri pruebas_admin pruebas_respaldos
+        run: python -m unittest pruebas_servidor pruebas_sri pruebas_admin pruebas_respaldos pruebas_datos
       - name: Comandos del teléfono (sintaxis; restaurar e importar con datos de prueba)
         run: |
           bash -n servidor-local/android/autopublicador servidor-local/android/arranque.sh servidor-local/android/instalar.sh

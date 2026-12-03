@@ -37,13 +37,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from comun import ip_permitida, json_r, resumen_vehiculo  # compartido con admin.py y respaldos.py
+from comun import ahora_iso, ip_permitida, json_r, resumen_vehiculo  # compartido con admin.py y respaldos.py
+import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 3  # 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 4  # 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -71,10 +72,6 @@ TIPOS_DEFECTO = {"defectosMecatronicos": "Mecatrónico", "defectosVisuales": "Vi
 
 # Campos con datos personales que nunca se devuelven, vengan donde vengan
 PERSONALES = re.compile(r"propietari|nombre(?!clase)|cedula|c[eé]dula|identificaci|ruc|direcci|telefon|correo|email|razonsocial|contribuyente", re.I)
-
-
-def ahora_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def placa_valida(p: str) -> bool:
@@ -447,6 +444,7 @@ class Almacen:
                                                       ultima TEXT NOT NULL, veces INTEGER NOT NULL, origen TEXT);
         """)
         self._migrar_esquema()
+        datos.crear(self.db)  # bitácora permanente (la primera vez se reconstruye con lo que había)
         self._mantenimiento()
         self.db.commit()
 
@@ -469,9 +467,18 @@ class Almacen:
                            ON CONFLICT(placa) DO UPDATE SET ultima=excluded.ultima, veces=veces+1, origen=excluded.origen,
                            vehiculo=CASE WHEN excluded.vehiculo <> '' THEN excluded.vehiculo ELSE vehiculo END""",
                         (placa, vehiculo, ahora, ahora, (origen or "")[:64] or None))
+        datos.registrar(self.db, "consulta", placa=placa, vehiculo=vehiculo or None, valor=1.0, dispositivo=origen)
         self.db.commit()
         p, v, pr, ul, n, o = self.db.execute("SELECT * FROM placas_vistas WHERE placa=?", (placa,)).fetchone()
         return {"placa": p, "vehiculo": v, "primera": pr, "ultima": ul, "veces": n, "origen": o}
+
+    def anotar_fuente(self, placa: str, fuente: str, r: dict, ms: float):
+        """Bitácora: cómo respondió una fuente oficial (para medir su salud: éxito y tiempo de respuesta)."""
+        error = str(r.get("error") or "")
+        resultado = "encontrada" if r.get("encontrada") else "no registrada" if re.search(r"no (tiene|est|encontr|registr)", error, re.I) else "falló"
+        datos.registrar(self.db, "fuente", placa=placa, campo=fuente, despues=resultado, valor=round(ms),
+                        detalle={"incompleto": True} if r.get("incompleto") else None)
+        self.db.commit()
 
     def placas_vistas(self, limite: int = 2000) -> list[dict]:
         filas = self.db.execute("SELECT placa, vehiculo, primera, ultima, veces FROM placas_vistas ORDER BY ultima DESC LIMIT ?", (limite,)).fetchall()
@@ -498,10 +505,12 @@ class Almacen:
             if ruta.exists():
                 self.db.execute("UPDATE fotos SET sha256=? WHERE id=?", (hashlib.sha256(ruta.read_bytes()).hexdigest(), ident))
 
-    def anotar_cambio(self, placa: str | None, tipo: str, detalle: Any = None, origen: str | None = None):
-        """Historial de lo que cambió (precio, datos, fotos, uniones…) con el dispositivo de origen. Sin claves ni secretos."""
+    def anotar_cambio(self, placa: str | None, tipo: str, detalle: Any = None, origen: str | None = None, unidad: dict | None = None):
+        """Historial de lo que cambió (precio, datos, fotos, uniones…) con el dispositivo de origen. Sin claves ni secretos.
+        Además pasa a la bitácora de auditoría (datos.py), que no se recorta. «unidad»: el vehículo cuando ya no está en la base."""
         self.db.execute("INSERT INTO cambios (momento, placa, tipo, detalle, origen) VALUES (?, ?, ?, ?, ?)",
                         (ahora_iso(), placa, tipo, json.dumps(detalle, ensure_ascii=False) if detalle is not None else None, (origen or "")[:64] or None))
+        datos.desde_cambio(self.db, placa, tipo, detalle, origen, unidad if unidad is not None else (self.unidad(placa) if placa else None))
         # Retención: los 20 000 cambios más recientes (unos pocos MB)
         self.db.execute("DELETE FROM cambios WHERE id <= (SELECT MAX(id) FROM cambios) - 20000")
 
@@ -619,7 +628,7 @@ class Almacen:
                              (origen or "")[:64] or None))
             self.db.execute("DELETE FROM fotos WHERE placa=?", (placa,))
         self.db.execute("DELETE FROM unidades WHERE placa=?", (placa,))
-        self.anotar_cambio(placa, "baja", {**(motivo or {}), "papelera": bool(u is not None or fotos)}, origen)
+        self.anotar_cambio(placa, "baja", {**(motivo or {}), "papelera": bool(u is not None or fotos)}, origen, unidad=u)
         self.db.commit()
         try:
             (self.carpeta / "fotos" / placa).rmdir()
@@ -1011,7 +1020,9 @@ async def consulta(request: web.Request):
     clave = f"consulta/{placa}"
     if not pide_nuevo(request) and (c := alm.cache_leer(clave)):
         return json_r(c, **{"X-Cache": "HIT"})
-    sri, atm = await asyncio.gather(f.sri(placa), f.atm(placa))
+    (sri, ms_sri), (atm, ms_atm) = await asyncio.gather(medido(f.sri(placa)), medido(f.atm(placa)))
+    alm.anotar_fuente(placa, "SRI", sri, ms_sri)
+    alm.anotar_fuente(placa, "ATM", atm, ms_atm)
     cuerpo = {"placa": placa, "consultado": ahora_iso(), "sri": sri, "atm": atm}
     # Solo se guarda 6 h lo que el SRI respondió completo: si falló o faltó una parte, la próxima consulta vuelve a intentar
     if sri.get("encontrada") and not sri.get("incompleto"):
@@ -1024,10 +1035,19 @@ async def amt(request: web.Request):
     clave = f"amt/{placa}"
     if not pide_nuevo(request) and (c := alm.cache_leer(clave)):
         return json_r(c, **{"X-Cache": "HIT"})
-    cuerpo = {"placa": placa, "consultado": ahora_iso(), "amt": await f.amt(placa)}
+    resultado, ms = await medido(f.amt(placa))
+    alm.anotar_fuente(placa, "AMT", resultado, ms)
+    cuerpo = {"placa": placa, "consultado": ahora_iso(), "amt": resultado}
     if cuerpo["amt"].get("encontrada"):
         alm.cache_guardar(clave, cuerpo)
     return json_r(cuerpo, **{"X-Cache": "MISS"})
+
+
+async def medido(corrutina) -> tuple[Any, float]:
+    """(resultado, milisegundos que tardó)."""
+    t = time.monotonic()
+    r = await corrutina
+    return r, (time.monotonic() - t) * 1000
 
 
 async def placa_sri(request: web.Request):
@@ -1287,6 +1307,56 @@ async def unir_unidades(request: web.Request):
     return json_r(informe)
 
 
+# Bitácora, indicadores y exportación (datos.py) ───────────────────────────
+
+def fechas_pedidas(request: web.Request) -> tuple[str | None, str | None]:
+    """«desde» y «hasta» (AAAA-MM-DD, fechas de Ecuador). ValueError si vienen mal escritas."""
+    d, h = request.query.get("desde") or None, request.query.get("hasta") or None
+    for x in (d, h):
+        if x is not None and datos.fecha_dia(x) is None:
+            raise ValueError(x)
+    return d, h
+
+
+@con_clave
+async def anotar_uso(request: web.Request):
+    """Lo que hacen las apps (abrir, generar una publicación o un PDF…), en lotes. Un reintento no duplica nada."""
+    try:
+        cuerpo = await request.json()
+    except ValueError:
+        return json_r({"error": "Pedido no válido."}, 400)
+    eventos = cuerpo.get("eventos") if isinstance(cuerpo, dict) else None
+    if not isinstance(eventos, list) or len(eventos) > 200:
+        return json_r({"error": "Se esperaba una lista «eventos» (hasta 200)."}, 400)
+    nuevos, descartados = datos.registrar_uso(request.app[CLAVE_APP].db, eventos, dispositivo(request))
+    return json_r({"guardados": nuevos, "descartados": descartados})
+
+
+@con_clave
+async def ver_indicadores(request: web.Request):
+    try:
+        d, h = fechas_pedidas(request)
+    except ValueError:
+        return json_r({"error": "Fechas no válidas: usa AAAA-MM-DD."}, 400)
+    return json_r(datos.kpis(request.app[CLAVE_APP].db, d, h))
+
+
+@con_clave
+async def exportar_datos(request: web.Request):
+    """Descarga para auditoría: libro de Excel completo (xlsx) o un conjunto en CSV o JSON. Cada exportación queda en la bitácora."""
+    formato, nombre = request.query.get("formato", "xlsx"), request.query.get("conjunto", "vehiculos")
+    try:
+        d, h = fechas_pedidas(request)
+        cuerpo, tipo, archivo = datos.exportar(request.app[CLAVE_APP].db, formato, nombre, d, h)
+    except (ValueError, KeyError):
+        return json_r({"error": "Pedido no válido: formato xlsx, csv o json; conjunto " + ", ".join(datos.CONJUNTOS) + "; fechas AAAA-MM-DD."}, 400)
+    alm = request.app[CLAVE_APP]
+    datos.registrar(alm.db, "exportacion", dispositivo=dispositivo(request), valor=len(cuerpo),
+                    detalle={"formato": formato, "conjunto": None if formato == "xlsx" else nombre, "desde": d, "hasta": h})
+    alm.db.commit()
+    return web.Response(body=cuerpo, headers={"Content-Type": tipo, "Content-Disposition": f'attachment; filename="{archivo}"'})
+
+
 @con_clave
 async def historial_cambios(request: web.Request):
     placa = normalizar(request.query.get("placa", "")) or None
@@ -1368,6 +1438,9 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None) -> web
     r.add_put("/catalogo/placas/{placa}", anotar_placa_vista)
     r.add_post("/catalogo/papelera/{placa}", devolver_papelera)
     r.add_post("/catalogo/unir", unir_unidades)
+    r.add_post("/catalogo/uso", anotar_uso)
+    r.add_get("/catalogo/datos/indicadores", ver_indicadores)
+    r.add_get("/catalogo/datos/exportar", exportar_datos)
     r.add_get("/cambios", historial_cambios)
     r.add_put("/catalogo/{placa}", guardar_unidad)
     r.add_delete("/catalogo/{placa}", borrar_unidad)

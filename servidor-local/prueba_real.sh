@@ -119,6 +119,18 @@ async def main():
             await s.put(f"{URL}/catalogo/placas/PRB0123", json={"vehiculo": v}, headers=H)
         vistas = await (await s.get(f"{URL}/catalogo/placas", headers=H)).json()
         exigir([(x["placa"], x["veces"], x["vehiculo"]) for x in vistas] == [("PRB0123", 2, "Toyota Crown 1985")], "historial de placas del equipo: una fila por placa, suma las veces y no pierde el vehículo")
+        # Bitácora de auditoría, indicadores y exportación (datos.py)
+        r = await s.post(f"{URL}/catalogo/uso", json={"eventos": [{"id": "prueba-real-0001", "tipo": "pdf-generado", "app": "catalogo", "valor": 2}]}, headers=H)
+        k = await (await s.get(f"{URL}/catalogo/datos/indicadores", headers=H)).json()
+        exigir(r.status == 200 and k["uso"]["pdf_generado"] == 1 and k["flujo"]["ingresados"] >= 1 and k["consultas"]["total"] == 2,
+               "bitácora: el uso de las apps, los ingresos y las consultas llegan a los indicadores")
+        r = await s.get(f"{URL}/catalogo/datos/exportar?formato=xlsx", headers=H)
+        import io, zipfile
+        libro = await r.read()
+        with zipfile.ZipFile(io.BytesIO(libro)) as z:
+            hojas = [n for n in z.namelist() if n.startswith("xl/worksheets/")]
+        exigir(r.status == 200 and len(hojas) == 10,
+               f"exportar: libro de Excel con sus 10 hojas ({len(libro) // 1024} KB)")
         await ws.close()
 asyncio.run(main())
 sys.exit(fallos)

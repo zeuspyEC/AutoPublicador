@@ -7,11 +7,18 @@ from __future__ import annotations
 
 import ipaddress
 import json
+from datetime import datetime, timezone
 from typing import Any
 
 # Tailscale usa 100.64.0.0/10 y fd7a:115c:a1e0::/48 (cifrado de punta a punta con WireGuard).
 REDES_TAILSCALE = [ipaddress.ip_network(n) for n in ("100.64.0.0/10", "fd7a:115c:a1e0::/48")]
 REDES_LOCALES = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fe80::/10", "fc00::/7")]
+
+
+def ahora_iso() -> str:
+    """Momento UTC con milésimas («2026-12-03T16:30:00.000Z»): ordena los cambios entre teléfonos y la bitácora.
+    (El panel usa a propósito otro formato: hora local con segundos, para la auditoría de administración.)"""
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def ip_permitida(ip: str | None, solo_tailscale: bool) -> bool:
