@@ -25,6 +25,9 @@ export async function pedirConsulta(placa: string, nuevo: boolean): Promise<Resp
     const url = `${servidor()}/consulta/${placa}${nuevo ? '?nuevo=1' : ''}`
     const r = await fetch(url, { signal: c.signal, headers: { Accept: 'application/json', ...clavePara(url) } })
     const j = await r.json().catch(() => null)
+    if (r.status === 401) throw new Error(clavePara(url)['X-Clave']
+      ? 'La clave del negocio guardada en este teléfono ya no es la vigente. Pide al negocio el enlace nuevo (trae la clave) y ábrelo aquí.'
+      : 'Las consultas son para el equipo del negocio: abre el enlace con la clave que te pasó el negocio (o escríbela en «Catálogo para clientes» → Servidor del negocio) y vuelve a consultar.')
     if (!r.ok || !j) throw new Error(j?.error ?? `El servidor respondió ${r.status}.`)
     return j as RespuestaConsulta
   } catch (e) {

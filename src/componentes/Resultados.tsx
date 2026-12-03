@@ -69,7 +69,7 @@ export function Resultados({ v, titulos, descripciones, seleccion, cambiar, guar
           return (
             <li key={x.id} className={x === t ? 'elegido' : ''} onClick={() => cambiar({ ...seleccion, tituloId: x.id })}>
               {!grupoVisible && x.grupo && <span className="tipo-titulo">{x.nombre}</span>}
-              <textarea className="texto-titulo" rows={Math.max(2, Math.ceil(largo / 28))} value={texto} onChange={(e) => retocar('t:' + x.id, e.target.value, x.texto)} />
+              <textarea className="texto-titulo" aria-label={`Título ${visibles.indexOf(x) + 1}: edítalo si quieres`} rows={Math.max(2, Math.ceil(largo / 28))} value={texto} onChange={(e) => retocar('t:' + x.id, e.target.value, x.texto)} />
               <div className="fila">
                 <span className={`largo ${largo > LIMITE_TITULO ? 'excede' : ''}`}>{largo}/{LIMITE_TITULO}</span>
                 <Copiar texto={texto} />

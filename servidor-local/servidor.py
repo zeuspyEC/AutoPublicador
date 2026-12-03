@@ -22,6 +22,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
@@ -1103,7 +1104,8 @@ def idempotente(handler):
 async def guardar_unidad(request: web.Request):
     placa = placa_de(request)
     u = await request.json()
-    if not isinstance(u, dict) or normalizar(str(u.get("placa"))) != placa or not isinstance(u.get("precio"), (int, float)):
+    if not isinstance(u, dict) or normalizar(str(u.get("placa"))) != placa or not isinstance(u.get("precio"), (int, float)) \
+            or isinstance(u.get("precio"), bool) or not math.isfinite(u["precio"]) or u["precio"] < 0:
         return json_r({"error": "Datos del vehículo no válidos"}, 400)
     u = {k: v for k, v in u.items() if k in CAMPOS_UNIDAD}
     alm, origen = request.app[CLAVE_APP], dispositivo(request)

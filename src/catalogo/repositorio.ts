@@ -229,12 +229,15 @@ export function camposDistintos(a: Unidad, b: Unidad | null): string[] {
  * original). Si tocaron campos distintos, se juntan los dos cambios; si tocaron el mismo campo con valores distintos,
  * ese campo es un conflicto para que la persona elija (nunca gana solo el último).
  */
+// Los pone el sistema, no la persona: no se le pregunta cuál queda (alta = la más antigua; consulta oficial = la del servidor)
+const DEL_SISTEMA = new Set(['agregado', 'consulta', 'amt', 'error'])
 export function combinar(mia: Unidad, original: Unidad, servidor: Unidad): { unida: Unidad; choques: string[] } {
   const mios = camposDistintos(mia, original), suyos = new Set(camposDistintos(servidor, original))
   const m = mia as unknown as Record<string, unknown>, s = servidor as unknown as Record<string, unknown>
-  const choques = mios.filter((k) => suyos.has(k) && !igual(m[k], s[k]))
+  const choques = mios.filter((k) => suyos.has(k) && !igual(m[k], s[k]) && !DEL_SISTEMA.has(k))
   const unida = { ...servidor } as unknown as Record<string, unknown>
-  for (const k of mios) if (!choques.includes(k)) unida[k] = m[k]
+  for (const k of mios) if (!choques.includes(k) && !(DEL_SISTEMA.has(k) && suyos.has(k))) unida[k] = m[k]
+  if (m.agregado && s.agregado && String(m.agregado) < String(s.agregado)) unida.agregado = m.agregado
   return { unida: unida as unknown as Unidad, choques }
 }
 

@@ -41,3 +41,14 @@ describe('sin conexión: combinar lo de dos teléfonos (nunca gana solo el últi
     expect([unida.manual, unida.color]).toEqual([{ anio: '1996' }, 'Gris'])
   })
 })
+
+describe('datos que pone el sistema', () => {
+  it('la fecha de alta y la consulta oficial nunca se le preguntan a la persona', () => {
+    const o = { ...UNIDAD_VACIA, placa: 'TST4567', precio: 4200, agregado: '2026-12-03T02:40:34.000Z' } as Unidad
+    const mia = { ...o, agregado: '2026-12-03T02:40:34.100Z', precio: 4300, consulta: { consultado: 'a' } } as unknown as Unidad
+    const srv = { ...o, agregado: '2026-12-03T02:40:34.050Z', consulta: { consultado: 'b' } } as unknown as Unidad
+    const { unida, choques } = combinar(mia, o, srv)
+    expect(choques).toEqual([])
+    expect([unida.precio, unida.agregado, (unida.consulta as unknown as { consultado: string }).consultado]).toEqual([4300, '2026-12-03T02:40:34.050Z', 'b'])
+  })
+})

@@ -500,7 +500,7 @@ export default function App() {
         <div className="marca-app">
           <LogoMarca />
           <div>
-            <strong>AutoPublicador</strong>
+            <h1 className="nombre-app"><strong>AutoPublicador</strong></h1>
             <small>{perfil.nombre}</small>
           </div>
         </div>

@@ -115,6 +115,16 @@ export function leerLista(texto: string): { filas: { placa: string; precio: numb
   return { filas, malas }
 }
 
+/** ¿Por qué este texto NO sirve como precio? ('' = sirve). Letras («4.5OO») o un monto que no es de un vehículo («4.5» = $4,50). */
+export function problemaPrecio(s: string): string {
+  const t = s.replace(/\s|\$/g, '')
+  if (!t) return ''
+  if (/[^\d.,]/.test(t)) return 'Solo números: revisa que no haya letras (una «O» en vez de cero, por ejemplo).'
+  const n = precioDeTexto(t)
+  if (n > 0 && n < 100) return `¿$${n.toLocaleString('es-EC')}? Escribe el precio completo, por ejemplo 4.500 o 4500.`
+  return ''
+}
+
 export function precioDeTexto(s: string): number {
   const t = s.replace(/\s/g, '')
   if (!t) return 0

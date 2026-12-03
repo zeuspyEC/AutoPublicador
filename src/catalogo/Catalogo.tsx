@@ -16,7 +16,7 @@ import { registrarConsulta } from '../servicios/registroPlacas'
 import { dinero } from '../placas/informe'
 import {
   alertasDe, camposDe, candidatosHistorial, completarConHistorial, esMoto, cuentasDe, faltantesDe, fechaLarga, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes,
-  nombreCorto, normalizarUnidad, oficialesDe, ordenar, paginasIndice, precio, precioDeTexto, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
+  nombreCorto, normalizarUnidad, oficialesDe, ordenar, paginasIndice, precio, precioDeTexto, problemaPrecio, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
   type Orden, type Unidad,
 } from './inventario'
 import { camposCambiados, precioAnteriorTras } from '../dominio/sincronia'
@@ -141,7 +141,7 @@ export function Catalogo() {
   }
 
   return (
-    <div className="pagina-catalogo">
+    <main className="pagina-catalogo">
       <header className="cabecera-catalogo">
         <LogoMarca />
         <div>
@@ -170,7 +170,7 @@ export function Catalogo() {
 
       {elegidos.length > 0 && <Exportar elegidos={elegidos} fotos={fotos} contacto={contacto} ventajas={ventajas} para={para} setPara={setPara} />}
       {repo.tipo === 'servidor' && <Papelera repo={repo} setAviso={setAviso} />}
-    </div>
+    </main>
   )
 }
 
@@ -328,7 +328,13 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
   }, [texto])
 
   /** Guarda las unidades con su precio y luego las completa con los datos oficiales, de 3 en 3. */
+  const enCurso = useRef(false) // el botón se deshabilita recién al pintar: dos toques seguidos no lanzan dos tandas
   async function procesar(nuevas: Unidad[]) {
+    if (enCurso.current) return { total: 0, fallas: 0 }
+    enCurso.current = true
+    try { return await procesarUnaVez(nuevas) } finally { enCurso.current = false }
+  }
+  async function procesarUnaVez(nuevas: Unidad[]) {
     const total = nuevas.length
     setAvance({ hechos: 0, total })
     setLista((l) => [...l.filter((u) => !nuevas.some((n) => n.placa === u.placa)), ...nuevas])
@@ -364,6 +370,7 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
       return n
     })
     const { total, fallas } = await procesar(nuevas)
+    if (!total) return // otra tanda en curso (doble toque)
     setTexto('')
     setAviso(fallas ? `${total - fallas} de ${total} placas consultadas. Las que fallaron se pueden reintentar en la lista.` : `${total} ${total === 1 ? 'vehículo agregado' : 'vehículos agregados'} con sus datos oficiales.`)
   }
@@ -572,13 +579,16 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
       {children}
       <div className="campos-unidad">
         <label className="campo"><span>Precio</span>
-          <input className="entrada" inputMode="decimal" aria-label="Precio" value={precioTxt ?? String(u.precio)}
-            onFocus={() => { precioBase.current = u.precio; setPrecioTxt(String(u.precio)) }} onBlur={() => setPrecioTxt(null)}
+          <input className="entrada" inputMode="decimal" aria-label="Precio" value={precioTxt ?? String(u.precio)} aria-invalid={!!problemaPrecio(precioTxt ?? '')}
+            aria-describedby={problemaPrecio(precioTxt ?? '') ? `precio-mal-${u.placa}` : undefined}
+            onFocus={() => { precioBase.current = u.precio; setPrecioTxt(String(u.precio)) }} onBlur={() => { if (!problemaPrecio(precioTxt ?? '')) setPrecioTxt(null) }}
             onChange={(e) => {
               setPrecioTxt(e.target.value)
               const n = precioDeTexto(e.target.value)
-              if (n > 0) cambiar({ precio: n, precioAnterior: precioAnteriorTras(n, precioBase.current, u.precioAnterior) || undefined })
+              // Con un error de dedo no se guarda nada: el precio anterior sigue en el catálogo, el PDF y el equipo
+              if (n > 0 && !problemaPrecio(e.target.value)) cambiar({ precio: n, precioAnterior: precioAnteriorTras(n, precioBase.current, u.precioAnterior) || undefined })
             }} />
+          {problemaPrecio(precioTxt ?? '') && <small className="error" id={`precio-mal-${u.placa}`} role="alert">{problemaPrecio(precioTxt ?? '')} Sigue el precio de ${u.precio.toLocaleString('es-EC')}.</small>}
         </label>
         <label className="campo"><span>Precio anterior</span>
           <input className="entrada" inputMode="decimal" aria-label="Precio anterior" value={u.precioAnterior ? String(u.precioAnterior) : ''} placeholder="Solo si bajó"
@@ -712,6 +722,7 @@ const NOMBRES_CAMPO: Record<string, string> = {
   consulta: 'Datos oficiales', amt: 'Revisión técnica (AMT)', agregado: 'Fecha de alta', error: 'Consulta fallida',
 }
 const valorLegible = (v: unknown) => (v === undefined || v === null || v === '' ? '—' : typeof v === 'boolean' ? (v ? 'Sí' : 'No')
+  : typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) ? new Date(v).toLocaleString('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
   : typeof v === 'number' ? v.toLocaleString('es-EC') : typeof v === 'object' ? 'datos distintos' : String(v))
 
 /** Otro teléfono cambió los mismos datos mientras este no tenía señal: se elige qué queda en cada dato (nada se pisa solo). */
@@ -770,7 +781,7 @@ function Conflictos({ conflictos, repo }: { conflictos: Conflicto[]; repo: Repos
   return (
     <section className="tarjeta conflictos" aria-labelledby="t-conflictos">
       <h2 id="t-conflictos">Cambios para revisar <small>({conflictos.length})</small></h2>
-      <p className="ayuda">Mientras este teléfono no tenía señal, otro cambió los mismos datos. Lo que no chocaba ya se combinó solo; aquí eliges solo lo que tocaron los dos.</p>
+      <p className="ayuda">Este teléfono y el servidor tienen valores distintos para el mismo dato (lo cambió otro teléfono u otra pestaña antes de que llegara lo de aquí). Lo que no chocaba ya se combinó solo; aquí eliges solo esos datos.</p>
       {conflictos.map((c) => <ConflictoVehiculo key={c.id} c={c} repo={repo} />)}
     </section>
   )
@@ -877,6 +888,7 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
   return (
     <section className="tarjeta exportar" aria-labelledby="t-exportar">
       <h2 id="t-exportar">Catálogo: {elegidos.length} {elegidos.length === 1 ? 'vehículo' : 'vehículos'} · {total} hojas</h2>
+      {elegidos.length > 40 && <p className="aviso" role="status">Son {total} hojas: en el teléfono el PDF puede tardar varios minutos y pesar demasiado para WhatsApp. Para un cliente conviene elegir menos (filtra por precio, marca o año).</p>}
       <div className="campos-negocio">
         <label className="campo"><span>Para (opcional: nombre del cliente)</span><input className="entrada" value={para} onChange={(e) => setPara(e.target.value)} placeholder="Ej.: Juan Pérez" /></label>
       </div>

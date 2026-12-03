@@ -121,7 +121,7 @@ export function ConsultaPlacas() {
   useEffect(() => { if (inicial) void consultar(inicial) }, [consultar, inicial])
 
   return (
-    <div className="consulta-placas">
+    <main className="consulta-placas">
       <MarcaImpresion />
       <header className="cabecera-placas">
         <LogoMarca />
@@ -167,7 +167,7 @@ export function ConsultaPlacas() {
         <p>Solo se muestran datos del vehículo: ningún dato del propietario. Las consultas se guardan 6 horas para no sobrecargar las fuentes oficiales.</p>
         <p><a href="../">Ir a AutoPublicador</a> · <a href="../catalogo/">Catálogo para clientes</a></p>
       </footer>
-    </div>
+    </main>
   )
 }
 

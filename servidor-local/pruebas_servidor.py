@@ -506,6 +506,13 @@ class SinConexion(Integridad):
         self.assertEqual(c["borradas"], ["PRB123"])  # los teléfonos se enteran de que el duplicado se quitó
         self.assertEqual(c["generacion"], d["generacion"])
 
+    async def test_precio_que_no_es_un_monto_no_entra(self):
+        for malo in (-5, True, "4500"):
+            r = await self.client.put("/catalogo/PRB0123", json={"placa": "PRB0123", "precio": malo}, headers=self.h())
+            self.assertEqual(r.status, 400, malo)
+        r = await self.client.put("/catalogo/PRB0123", data='{"placa": "PRB0123", "precio": Infinity}', headers={**self.h(), "Content-Type": "application/json"})
+        self.assertEqual(r.status, 400)
+
     async def test_historial_de_placas_del_equipo_sin_duplicados(self):
         """Cada placa consultada por cualquiera del equipo queda UNA vez, con primera y última fecha, veces y procedencia."""
         for v in ("Toyota Crown 1985", "", "Toyota Crown 1985 · Blanco"):

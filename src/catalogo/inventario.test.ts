@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Publicacion } from '../servicios/almacen'
 import { VEHICULO_VACIO } from '../dominio/tipos'
 import type { AmtConsulta, RespuestaConsulta } from '../placas/informe'
-import { alertasDe, camposDe, esMoto, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, desdeHistorial, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precio, precioDeTexto, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
+import { alertasDe, camposDe, esMoto, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, desdeHistorial, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precio, precioDeTexto, problemaPrecio, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
 
 // Misma forma que /consulta/PLACA (valores inventados)
 const consulta = (cambios: Partial<RespuestaConsulta['sri']> = {}): RespuestaConsulta => ({
@@ -223,5 +223,13 @@ describe('catálogo: datos incompletos no rompen la pantalla', () => {
     expect(u.amt).toBeUndefined()
     expect(u.color).toBe('Azul')
     expect(normalizarUnidad({ placa: 'TST4567', precio: 1 } as Unidad).estado).toBe('disponible')
+  })
+})
+
+describe('precio con error de dedo', () => {
+  it('letras o montos que no son de un vehículo no sirven; los buenos sí', () => {
+    expect(problemaPrecio('4.5OO')).toMatch(/letras/)
+    expect(problemaPrecio('4.5')).toMatch(/precio completo/)
+    expect(['4.500', '4500', '$ 12.900', '3990,50', ''].map(problemaPrecio)).toEqual(['', '', '', '', ''])
   })
 })
