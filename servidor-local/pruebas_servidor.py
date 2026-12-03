@@ -232,6 +232,9 @@ class Proteccion(Api):
             puerta = {**tunel, "X-AP-Puerta": "secreto-de-prueba", "X-AP-Cliente": "203.0.113.50"}
             r = await self.client.get("/catalogo", headers={**self.h(), **puerta})
             self.assertEqual((r.status, r.headers.get("X-AP-Servidor")), (200, "1"))
+            # La puerta nueva manda una marca DERIVADA del secreto (HMAC), no el secreto: también entra
+            r = await self.client.get("/catalogo", headers={**self.h(), **tunel, "X-AP-Puerta": s.marca_puerta("secreto-de-prueba")})
+            self.assertEqual(r.status, 200)
             self.assertEqual((await self.client.get("/catalogo", headers={**tunel, "X-AP-Puerta": "mala"})).status, 403)
             for _ in range(10):
                 await self.client.get("/catalogo", headers={**puerta, "X-Clave": f"mala{_}"})

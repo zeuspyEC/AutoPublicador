@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import trabajador from './index.js'
-import { olvidarMemo, puerta, secretoValido } from './puerta.js'
+import { marcaPuerta, olvidarMemo, puerta, secretoValido } from './puerta.js'
 
 const SECRETO = 'secreto-de-prueba-0123456789abcdef'
 const TUNEL = 'https://abc-def-123.trycloudflare.com'
@@ -30,9 +30,13 @@ describe('puerta fija', () => {
     expect((await registrar(env, 'https://sitio-malo.com')).status).toBe(400)
     expect((await registrar(env, 'http://abc.trycloudflare.com')).status).toBe(400) // sin cifrar: no
     expect((await registrar(env)).status).toBe(200)
-    const estado = await (await puerta(pedido('/_puerta/estado'), env)).json()
+    const responde = async () => new Response('{"ok":true}', { headers: { 'X-AP-Servidor': '1' } })
+    const estado = await (await puerta(pedido('/_puerta/estado'), env, responde)).json()
     expect(estado.conectado).toBe(true)
     expect(JSON.stringify(estado)).not.toContain('trycloudflare') // nunca revela la dirección del túnel
+    // Registrado pero el túnel no responde: NO se dice «conectado»
+    const caido = await (await puerta(pedido('/_puerta/estado'), env, async () => new Response('x', { status: 530 }))).json()
+    expect([caido.registrado, caido.conectado]).toEqual([true, false])
   })
 
   it('reenvía al servidor con la IP real y la marca secreta, sin cabeceras falsificables del cliente', async () => {
@@ -43,10 +47,17 @@ describe('puerta fija', () => {
     expect(r.status).toBe(200)
     expect(visto.url).toBe(`${TUNEL}/catalogo?x=1`)
     expect(visto.metodo).toBe('PUT')
-    expect(visto.cab.get('X-AP-Puerta')).toBe(SECRETO)
+    expect(visto.cab.get('X-AP-Puerta')).toBe(await marcaPuerta(SECRETO)) // marca derivada: nunca el secreto de registro
+    expect(visto.cab.get('X-AP-Puerta')).not.toBe(SECRETO)
     expect(visto.cab.get('X-AP-Cliente')).toBe('203.0.113.9') // la de Cloudflare, no la que inventó el cliente
     expect(visto.cab.get('X-Forwarded-For')).toBeNull()
     expect(visto.cab.get('X-Clave')).toBe('k')
+  })
+
+  it('frena a quien prueba secretos para registrarse', async () => {
+    const intento = () => puerta(pedido('/_puerta/registro', { method: 'POST', headers: { Authorization: 'Bearer malo', 'CF-Connecting-IP': '198.51.100.7' }, body: '{}' }), env)
+    for (let i = 0; i < 10; i++) expect((await intento()).status).toBe(401)
+    expect((await intento()).status).toBe(429)
   })
 
   it('nunca reenvía rutas que no son de la app (el panel no pasa por aquí)', async () => {

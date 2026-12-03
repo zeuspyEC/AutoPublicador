@@ -31,6 +31,26 @@ export function secretoValido(dado, esperado) {
   return d === 0
 }
 
+/**
+ * Marca que la puerta pone en lo que reenvía al servidor. Se DERIVA del secreto (HMAC) en vez de mandar el secreto mismo:
+ * si la marca se filtrara (registros del teléfono), no sirve para registrar otro túnel en la puerta.
+ */
+export async function marcaPuerta(secreto) {
+  const llave = await crypto.subtle.importKey('raw', new TextEncoder().encode(secreto), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const firma = await crypto.subtle.sign('HMAC', llave, new TextEncoder().encode('autopublicador:marca-puerta'))
+  return [...new Uint8Array(firma)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+// Freno al registro: 10 intentos fallidos en 10 minutos por IP → espera (por instancia del Worker; el secreto es largo)
+const FALLOS = new Map()
+function frenado(ip) {
+  const ahora = Date.now()
+  const l = (FALLOS.get(ip) ?? []).filter((t) => ahora - t < 600000)
+  FALLOS.set(ip, l)
+  if (FALLOS.size > 5000) FALLOS.clear()
+  return l.length >= 10
+}
+
 function patron(env) {
   try { return env.ORIGENES_PUERTA ? new RegExp(env.ORIGENES_PUERTA) : ORIGEN_DEFECTO } catch { return ORIGEN_DEFECTO }
 }
@@ -46,8 +66,10 @@ async function origen(env) {
 }
 
 async function registro(request, env) {
+  const ip = request.headers.get('CF-Connecting-IP') || '?'
+  if (frenado(ip)) return simple({ error: 'Demasiados intentos. Espera unos minutos.' }, 429)
   const dado = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '')
-  if (!secretoValido(dado, env.PUERTA_SECRETO)) return simple({ error: 'No autorizado' }, 401)
+  if (!secretoValido(dado, env.PUERTA_SECRETO)) { FALLOS.get(ip).push(Date.now()); return simple({ error: 'No autorizado' }, 401) }
   if (request.method === 'DELETE') {
     await env.PUERTA.delete('origen')
     memo = { valor: null, hasta: Date.now() + MEMO_MS }
@@ -72,8 +94,17 @@ export async function puerta(request, env, pedir = fetch) {
   const url = new URL(request.url)
   if (url.pathname === '/_puerta/registro') return registro(request, env)
   if (url.pathname === '/_puerta/estado') {
+    // «Conectado» = el servidor RESPONDE por el túnel (trae su marca), no solo que haya una dirección guardada
     const o = await origen(env)
-    return simple({ ok: true, conectado: !!o, desde: o?.desde ?? null }, 200, { 'Access-Control-Allow-Origin': '*' })
+    let conectado = false
+    if (o) {
+      try {
+        const cab = new Headers({ 'X-AP-Puerta': await marcaPuerta(env.PUERTA_SECRETO) })
+        const r = await pedir(o.url + '/salud', { headers: cab, signal: AbortSignal.timeout(6000) })
+        conectado = r.ok && !!r.headers.get('X-AP-Servidor')
+      } catch { conectado = false }
+    }
+    return simple({ ok: true, registrado: !!o, conectado, desde: o?.desde ?? null }, 200, { 'Access-Control-Allow-Origin': '*' })
   }
   if (!RUTAS_APP.test(url.pathname)) return null
   const o = await origen(env)
@@ -82,7 +113,7 @@ export async function puerta(request, env, pedir = fetch) {
 
   const cab = new Headers(request.headers)
   for (const k of [...cab.keys()]) if (/^(cf-|x-forwarded-|x-real-ip|x-ap-|host$)/i.test(k)) cab.delete(k)
-  cab.set('X-AP-Puerta', env.PUERTA_SECRETO)
+  cab.set('X-AP-Puerta', await marcaPuerta(env.PUERTA_SECRETO))
   const ip = request.headers.get('CF-Connecting-IP')
   if (ip) cab.set('X-AP-Cliente', ip)
   const destino = o.url + url.pathname + url.search

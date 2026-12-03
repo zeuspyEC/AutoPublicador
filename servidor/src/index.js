@@ -65,13 +65,20 @@ export async function consultarPlaca(placa, pedir = fetch) {
     base = await pedirSri(`${SRI}/BaseVehiculo/obtenerPorNumeroPlacaOPorNumeroCampvOPorNumeroCpn?numeroPlacaCampvCpn=${v}`, 20000, pedir)
     if (base.datos && base.datos.codigoVehiculo) { registrada = v; break }
   }
-  if (!base.datos || !base.datos.codigoVehiculo) return { encontrada: false, estado: base.estado }
+  // Solo es «no existe» si el SRI lo dijo (200/404); un bloqueo (403/429) o una caída se informan como tales
+  if (!base.datos || !base.datos.codigoVehiculo) {
+    if (base.estado !== 200 && base.estado !== 404) throw new Error(`El SRI respondió ${base.estado}`)
+    return { encontrada: false, estado: base.estado }
+  }
   const codigo = base.datos.codigoVehiculo
-  const opcional = (url, ms) => pedirSri(url, ms, pedir).then((r) => lista(r.datos)).catch(() => [])
+  const incompleto = [] // lo que NO se pudo consultar: nunca se informa como «no hay»
+  const opcional = (url, ms, nombre) => pedirSri(url, ms, pedir)
+    .then((r) => { if (nombre && r.estado !== 200 && r.estado !== 404) incompleto.push(nombre); return lista(r.datos) })
+    .catch(() => { if (nombre) incompleto.push(nombre); return [] })
   const [rubros, pagos, plan] = await Promise.all([
-    opcional(`${SRI}/ConsultaRubros/obtenerPorCodigoVehiculo?codigoVehiculo=${codigo}`, 15000),
-    opcional(`${SRI}/consultaPagos/obtenerPorPlacaCampvCpn?placaCampvCpn=${registrada}`, 15000),
-    opcional(`${SRI}/CuotasImpAmbiental/obtenerDetallePlanExcepcionalPagosPorCodigoVehiculo?codigo=${codigo}`, 15000),
+    opcional(`${SRI}/ConsultaRubros/obtenerPorCodigoVehiculo?codigoVehiculo=${codigo}`, 15000, 'rubros'),
+    opcional(`${SRI}/consultaPagos/obtenerPorPlacaCampvCpn?placaCampvCpn=${registrada}`, 15000, 'pagos'),
+    opcional(`${SRI}/CuotasImpAmbiental/obtenerDetallePlanExcepcionalPagosPorCodigoVehiculo?codigo=${codigo}`, 15000, 'planExcepcional'),
   ])
   const recientes = [...pagos].sort((x, y) => String(y.fechaDePago ?? '').localeCompare(String(x.fechaDePago ?? '')))
   // Desglose de cada valor pendiente (ConsultaComponente) y detalle de los 3 pagos más recientes (obtenerDetallesPago)
@@ -101,6 +108,7 @@ export async function consultarPlaca(placa, pedir = fetch) {
     planExcepcional: sinDatosPersonales(plan), impuestoAmbiental,
     // Resumen de TODO el historial (no solo los 15 recientes): cuántos traspasos de dominio se pagaron y desde cuándo
     resumenPagos: resumirPagos(pagos),
+    ...(incompleto.length ? { incompleto } : {}),
   }
 }
 
@@ -280,7 +288,7 @@ export async function manejar(request, pedir = fetch) {
       : { encontrada: false, error: sri.error ?? (sri.estado >= 500 ? 'El SRI no respondió. Intenta de nuevo en unos minutos.' : `El SRI no tiene registrada la placa ${placa}.`) }
     const cuerpo = { placa, consultado: new Date().toISOString(), sri: cuerpoSri, atm }
     // Solo se guarda si al menos una fuente respondió con datos (un fallo de red no queda en caché)
-    if (cache && (sri.encontrada || atm.encontrada)) await cache.put(claveC, new Response(JSON.stringify(cuerpo), { headers: { 'Cache-Control': `max-age=${CACHE_SEGUNDOS}` } }))
+    if (cache && sri.encontrada && !sri.incompleto) await cache.put(claveC, new Response(JSON.stringify(cuerpo), { headers: { 'Cache-Control': `max-age=${CACHE_SEGUNDOS}` } }))
     return json(cuerpo, 200, origen, { 'X-Cache': 'MISS' })
   }
   const clave = new Request(`https://cache.autopublicador/v5/placa/${placa}`)
@@ -293,8 +301,8 @@ export async function manejar(request, pedir = fetch) {
     return json({ error: 'El SRI no respondió. Intenta de nuevo en unos minutos.' }, 502, origen)
   }
   if (!r.encontrada) return json({ error: `El SRI no tiene registrada la placa ${placa}.` }, r.estado >= 500 ? 502 : 404, origen)
-  const cuerpo = { placa, registrada: r.registrada, base: r.base, rubros: r.rubros, pagos: r.pagos, componentes: r.componentes, detallesPago: r.detallesPago, planExcepcional: r.planExcepcional, resumenPagos: r.resumenPagos, impuestoAmbiental: r.impuestoAmbiental, consultado: new Date().toISOString() }
-  if (cache) await cache.put(clave, new Response(JSON.stringify(cuerpo), { headers: { 'Cache-Control': `max-age=${CACHE_SEGUNDOS}` } }))
+  const cuerpo = { placa, registrada: r.registrada, base: r.base, rubros: r.rubros, pagos: r.pagos, componentes: r.componentes, detallesPago: r.detallesPago, planExcepcional: r.planExcepcional, resumenPagos: r.resumenPagos, impuestoAmbiental: r.impuestoAmbiental, ...(r.incompleto ? { incompleto: r.incompleto } : {}), consultado: new Date().toISOString() }
+  if (cache && !r.incompleto) await cache.put(clave, new Response(JSON.stringify(cuerpo), { headers: { 'Cache-Control': `max-age=${CACHE_SEGUNDOS}` } }))
   return json(cuerpo, 200, origen, { 'X-Cache': 'MISS' })
 }
 

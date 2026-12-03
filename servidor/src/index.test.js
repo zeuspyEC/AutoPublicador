@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { manejar, placaValida, sinDatosPersonales } from './index.js'
+import { consultarPlaca, manejar, placaValida, sinDatosPersonales } from './index.js'
 
 const BASE = { codigoVehiculo: 1, descripcionMarca: 'CHEVROLET', descripcionModelo: 'AVEO', anioAuto: 2015, nombreClase: 'AUTOMOVIL',
   nombrePropietario: 'PERSONA DE PRUEBA', cedulaPropietario: '1700000000', propietario: { direccion: 'X', telefono: '099' } }
@@ -187,5 +187,18 @@ describe('servidor de placas: AMT Quito', () => {
   it('/amt responde aunque la AMT no tenga la placa', async () => {
     const r = await manejar(pedido('/amt/GSD5678'), pedirAmt([]))
     expect(await r.json()).toMatchObject({ placa: 'GSD5678', amt: { encontrada: false } })
+  })
+})
+
+describe('SRI incompleto o bloqueado en la puerta', () => {
+  const resp = (cuerpo, estado = 200) => new Response(JSON.stringify(cuerpo), { status: estado })
+  it('si los valores pendientes fallan, se marca incompleto (nunca «sin deudas»)', async () => {
+    const r = await consultarPlaca('PBA1234', async (url) => (url.includes('BaseVehiculo') ? resp({ codigoVehiculo: 7 }) : url.includes('ConsultaRubros') ? resp({}, 503) : resp([])))
+    expect(r.encontrada).toBe(true)
+    expect(r.incompleto).toEqual(['rubros'])
+  })
+  it('un bloqueo del SRI (403) no se informa como «la placa no existe»', async () => {
+    await expect(consultarPlaca('PBA1234', async () => resp({}, 403))).rejects.toThrow(/403/)
+    expect((await consultarPlaca('PBA1234', async () => resp({}, 404))).encontrada).toBe(false)
   })
 })

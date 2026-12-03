@@ -855,10 +855,18 @@ def por_tunel(request: web.Request) -> bool:
     return bool(request.headers.get("Cf-Ray") or request.headers.get("Cf-Connecting-Ip"))
 
 
+def marca_puerta(secreto: str) -> str:
+    """La marca que pone la puerta: HMAC del secreto (igual que marcaPuerta en servidor/src/puerta.js), no el secreto."""
+    return hmac.new(secreto.encode(), b"autopublicador:marca-puerta", hashlib.sha256).hexdigest()
+
+
 def de_la_puerta(request: web.Request) -> bool:
-    """La petición la reenvió la puerta fija (trae su marca secreta, comparada en tiempo constante)."""
+    """La petición la reenvió la puerta fija (trae su marca, comparada en tiempo constante). Se acepta todavía el secreto
+    tal cual, como lo mandaba la puerta antes de v0.24, para que el cambio de la puerta no deje al equipo sin servicio."""
     secreto, dada = os.environ.get("AP_PUERTA_SECRETO", ""), request.headers.get("X-AP-Puerta", "")
-    return bool(secreto and dada) and hmac.compare_digest(dada.encode(), secreto.encode())
+    if not (secreto and dada):
+        return False
+    return hmac.compare_digest(dada.encode(), marca_puerta(secreto).encode()) or hmac.compare_digest(dada.encode(), secreto.encode())
 
 
 @web.middleware
