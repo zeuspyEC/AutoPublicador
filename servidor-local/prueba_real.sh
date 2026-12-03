@@ -114,6 +114,11 @@ async def main():
         r = await s.post(f"{URL}/catalogo/papelera/PRB0123", json={"quitado": pap[0]["quitado"]}, headers=H)
         r2 = await s.get(URL + foto["url"])
         exigir(r.status == 200 and r2.status == 200 and await r2.read() == JPEG, "«Devolver al catálogo» lo trae con su foto intacta")
+        # Historial de placas del equipo: consultar dos veces la misma placa deja una sola fila con 2 veces
+        for v in ("Toyota Crown 1985", ""):
+            await s.put(f"{URL}/catalogo/placas/PRB0123", json={"vehiculo": v}, headers=H)
+        vistas = await (await s.get(f"{URL}/catalogo/placas", headers=H)).json()
+        exigir([(x["placa"], x["veces"], x["vehiculo"]) for x in vistas] == [("PRB0123", 2, "Toyota Crown 1985")], "historial de placas del equipo: una fila por placa, suma las veces y no pierde el vehículo")
         await ws.close()
 asyncio.run(main())
 sys.exit(fallos)
