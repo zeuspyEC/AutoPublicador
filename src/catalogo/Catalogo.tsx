@@ -1,7 +1,7 @@
 // Página «Catálogo para clientes»: placas con precio → datos oficiales → fotos → se eligen por precio, marca o año → PDF con
 // la marca del negocio (idéntico a la vista previa) o texto para WhatsApp. Todo pasa por el repositorio: en este teléfono o
 // en el servidor propio, siempre sincronizado en tiempo real (otras pestañas y otros teléfonos).
-import { Bell, Camera, CloudUpload, Eye, EyeOff, KeyRound, RotateCcw, Smartphone, Star, TrendingDown, TriangleAlert, X } from 'lucide-react'
+import { Bell, Camera, CloudUpload, Eye, EyeOff, KeyRound, RotateCcw, Smartphone, Star, TrendingDown, Trash2, TriangleAlert, X } from 'lucide-react'
 import { Ico, Punto } from '../componentes/Ico'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Copiar } from '../componentes/Copiar'
@@ -15,7 +15,7 @@ import { pedirAmt, pedirConsulta } from '../placas/consulta'
 import { registrarConsulta } from '../servicios/registroPlacas'
 import { dinero } from '../placas/informe'
 import {
-  alertasDe, camposDe, completarConHistorial, esMoto, cuentasDe, desdeHistorial, faltantesDe, fechaLarga, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes,
+  alertasDe, camposDe, candidatosHistorial, completarConHistorial, esMoto, cuentasDe, faltantesDe, fechaLarga, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes,
   nombreCorto, normalizarUnidad, oficialesDe, ordenar, paginasIndice, precio, precioDeTexto, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
   type Orden, type Unidad,
 } from './inventario'
@@ -283,7 +283,23 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
   const listaActual = useRef(lista) // la versión más reciente: los datos oficiales se suman sin pisar lo editado mientras tanto
   useEffect(() => { listaActual.current = lista }, [lista])
   const { filas, malas } = leerLista(texto)
-  const historial = useMemo(() => desdeHistorial(almacen.historial(), lista), [lista])
+  const [verHistorial, setVerHistorial] = useState(false)
+  const [elegidas, setElegidas] = useState<string[]>([])
+  const [vueltaHistorial, setVueltaHistorial] = useState(0) // se vuelve a leer tras borrar del historial
+  const historial = useMemo(() => candidatosHistorial(almacen.historial(), lista), [lista, vueltaHistorial]) // eslint-disable-line react-hooks/exhaustive-deps
+  function traer(ids: string[]) {
+    const lasDe = historial.filter((c) => ids.includes(c.id)).map((c) => c.unidad)
+    if (!lasDe.length) return
+    setElegidas((e) => e.filter((x) => !ids.includes(x)))
+    void procesar(lasDe)
+  }
+  function borrarDelHistorial(id: string, titulo: string) {
+    if (!confirm(`¿Borrar «${titulo}» del historial de AutoPublicador? (No toca el catálogo)`)) return
+    almacen.borrarDeHistorial(id)
+    setElegidas((e) => e.filter((x) => x !== id))
+    setVueltaHistorial((n) => n + 1)
+    setAviso(`«${titulo}» se borró del historial.`)
+  }
   // Sugerencias para la placa de la línea donde está el cursor (historial propio + equipo; no las que ya están en el catálogo)
   const caja = useRef<HTMLTextAreaElement>(null)
   const [cursor, setCursor] = useState(0)
@@ -374,11 +390,34 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
           {avance ? `Consultando ${avance.hechos} de ${avance.total}…` : `Agregar ${filas.length || ''} ${filas.length === 1 ? 'vehículo' : 'vehículos'}`}
         </button>
         {historial.length > 0 && (
-          <button type="button" className="boton secundario" onClick={() => void procesar(historial)} disabled={!!avance}>
-            Traer {historial.length} del historial de AutoPublicador
+          <button type="button" className="boton secundario" aria-expanded={verHistorial} aria-controls="del-historial" onClick={() => setVerHistorial((x) => !x)}>
+            {verHistorial ? 'Ocultar el historial' : `Elegir del historial de AutoPublicador (${historial.length})`}
           </button>
         )}
       </div>
+      {verHistorial && historial.length > 0 && (
+        <div id="del-historial" className="del-historial">
+          <p className="ayuda">Publicaciones guardadas en AutoPublicador que no están en el catálogo. Trae solo las que quieras mandar; las que ya no sirvan bórralas del historial.</p>
+          <ul>
+            {historial.map((c) => (
+              <li key={c.id}>
+                <label className="casilla">
+                  <input type="checkbox" checked={elegidas.includes(c.id)} onChange={(e) => setElegidas((l) => e.target.checked ? [...l, c.id] : l.filter((x) => x !== c.id))} />
+                  <span><span className="chapa">{c.unidad.placa}</span> {c.titulo} · <strong>{precio(c.unidad.precio)}</strong></span>
+                </label>
+                <button type="button" className="boton secundario" disabled={!!avance} onClick={() => traer([c.id])} aria-label={`Traer ${c.unidad.placa} al catálogo`}>Traer</button>
+                <button type="button" className="icono" title="Borrar del historial" aria-label={`Borrar ${c.unidad.placa} del historial`} onClick={() => borrarDelHistorial(c.id, `${c.unidad.placa} ${c.titulo}`)}><Ico i={Trash2} /></button>
+              </li>
+            ))}
+          </ul>
+          <div className="fila botones">
+            <button type="button" className="boton principal" disabled={!elegidas.length || !!avance} onClick={() => traer(elegidas)}>
+              Traer {elegidas.length || ''} {elegidas.length === 1 ? 'elegida' : 'elegidas'}
+            </button>
+            <button type="button" className="boton secundario" disabled={!!avance} onClick={() => traer(historial.map((c) => c.id))}>Traer todas ({historial.length})</button>
+          </div>
+        </div>
+      )}
       {avance && <progress max={avance.total} value={avance.hechos} aria-label="Avance de las consultas" />}
     </section>
   )

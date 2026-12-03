@@ -15,7 +15,7 @@ const python = [join(RAIZ, 'servidor-local/.venv/Scripts/python.exe'), join(RAIZ
   ?? (enWindows ? 'python' : 'python3')
 
 // Las pruebas de punta a punta que corren sin internet (servidor del negocio de prueba en esta misma computadora)
-const E2E = ['catalogo-servidor', 'sincronia', 'migracion', 'catalogo', 'catalogo-casos', 'placas', 'placas-historial', 'tiempo-real',
+const E2E = ['catalogo-servidor', 'sincronia', 'migracion', 'catalogo', 'catalogo-casos', 'catalogo-historial', 'placas', 'placas-historial', 'tiempo-real',
   'amt-app', 'apariencia', 'sin-conexion']
 
 const pasos = [

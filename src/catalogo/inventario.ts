@@ -371,18 +371,23 @@ export function textoWhatsApp(lista: Unidad[], contacto: { telefono: string; ubi
 
 /** Publicaciones del historial con placa y precio → unidades del catálogo (se conservan los datos del vendedor). */
 export function desdeHistorial(pubs: Publicacion[], ya: Unidad[]): Unidad[] {
+  return candidatosHistorial(pubs, ya).map((c) => c.unidad)
+}
+
+/** Publicaciones del historial que se pueden traer al catálogo, con su id (para traerlas de a una o borrarlas del historial). */
+export function candidatosHistorial(pubs: Publicacion[], ya: Unidad[]): { id: string; titulo: string; fecha: string; unidad: Unidad }[] {
   const hay = new Set(ya.map((u) => u.placa))
-  const nuevas: Unidad[] = []
+  const nuevas: { id: string; titulo: string; fecha: string; unidad: Unidad }[] = []
   for (const p of pubs) {
     const placa = normalizarPlaca(p.placa ?? '')
     const precio = +(p.vehiculo.precio || 0)
     if (!placaValida(placa) || !(precio > 0) || hay.has(placa) || p.estado === 'vendido') continue
     hay.add(placa)
     const v = p.vehiculo
-    nuevas.push({
+    nuevas.push({ id: p.id, titulo: [v.marca, v.modelo, v.anio].filter(Boolean).join(' ') || p.titulo, fecha: p.fecha, unidad: {
       ...UNIDAD_VACIA, placa, precio, agregado: new Date().toISOString(), estado: p.estado ?? 'disponible', negociable: v.negociable,
       version: v.version, kilometraje: v.kilometraje, color: v.color, transmision: v.transmision, combustible: v.combustible,
-    })
+    } })
   }
   return nuevas
 }
