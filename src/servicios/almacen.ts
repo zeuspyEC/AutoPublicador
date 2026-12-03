@@ -36,8 +36,16 @@ const CLAVES = { perfil: 'ap.perfil', ajustes: 'ap.ajustes', historial: 'ap.hist
 function leer<T>(clave: string): T | null {
   try { const s = localStorage.getItem(clave); return s ? (JSON.parse(s) as T) : null } catch { return null }
 }
+/** Evento que avisa que algo NO se pudo guardar en el teléfono (sin espacio o modo privado): las páginas lo muestran. */
+export const SIN_ESPACIO = 'ap-sin-espacio'
+let ultimoAviso = 0
+export function avisarSinEspacio() {
+  if (Date.now() - ultimoAviso < 30000) return // un aviso cada 30 s, no uno por cada escritura
+  ultimoAviso = Date.now()
+  try { window.dispatchEvent(new Event(SIN_ESPACIO)) } catch { /* sin ventana (pruebas) */ }
+}
 function escribir(clave: string, valor: unknown) {
-  try { localStorage.setItem(clave, JSON.stringify(valor)) } catch { /* modo privado o sin espacio: se sigue sin guardar */ }
+  try { localStorage.setItem(clave, JSON.stringify(valor)) } catch { avisarSinEspacio() }
 }
 
 /** La clave de Google no viaja en los respaldos (se pegan en chats o se guardan en archivos). */

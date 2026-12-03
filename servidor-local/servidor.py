@@ -920,21 +920,27 @@ def bloqueado(cliente: str) -> bool:
     return len(intentos) >= MAX_FALLOS
 
 
+def revisar_clave(request: web.Request, dada: str) -> tuple[int, str] | None:
+    """None si la clave es la correcta; si no, (estado, error). Con la clave correcta se entra aunque esa IP esté frenada:
+    varios teléfonos pueden compartir IP (datos móviles) y quien prueba claves al azar no puede frenar al equipo.
+    Adivinar la clave (144 bits) no es posible."""
+    if hmac.compare_digest(dada.encode(), request.app[CLAVE_ACCESO].encode()):
+        return None
+    cliente = quien(request)
+    if bloqueado(cliente):
+        return 429, "Demasiados intentos con una clave incorrecta. Espera unos minutos."
+    if len(FALLOS_CLAVE) > 5000:  # tope de memoria: se descartan los más viejos, no todos
+        for viejo in sorted(FALLOS_CLAVE, key=lambda c: max(FALLOS_CLAVE[c].values(), default=0))[:2500]:
+            FALLOS_CLAVE.pop(viejo, None)
+    FALLOS_CLAVE.setdefault(cliente, {})[hashlib.sha256(dada.encode()).hexdigest()[:16]] = time.time()
+    return 401, "Clave de acceso incorrecta."
+
+
 def con_clave(handler):
     async def envuelto(request: web.Request):
-        cliente = quien(request)
-        # La clave en la dirección solo vale para el WebSocket: en otras rutas quedaría en historiales y registros
-        dada = request.headers.get("X-Clave") or (request.query.get("clave") if request.path == "/ws" else "") or ""
-        # Con la clave correcta se entra aunque esa IP esté frenada: varios teléfonos pueden compartir IP (datos móviles)
-        # y quien prueba claves al azar no puede frenar al equipo. Adivinar la clave (144 bits) no es posible.
-        if not hmac.compare_digest(dada.encode(), request.app[CLAVE_ACCESO].encode()):
-            if bloqueado(cliente):
-                return json_r({"error": "Demasiados intentos con una clave incorrecta. Espera unos minutos."}, 429)
-            if len(FALLOS_CLAVE) > 5000:  # tope de memoria: se descartan los más viejos, no todos
-                for viejo in sorted(FALLOS_CLAVE, key=lambda c: max(FALLOS_CLAVE[c].values(), default=0))[:2500]:
-                    FALLOS_CLAVE.pop(viejo, None)
-            FALLOS_CLAVE.setdefault(cliente, {})[hashlib.sha256(dada.encode()).hexdigest()[:16]] = time.time()
-            return json_r({"error": "Clave de acceso incorrecta."}, 401)
+        mal = revisar_clave(request, request.headers.get("X-Clave") or "")
+        if mal:
+            return json_r({"error": mal[1]}, mal[0])
         resp = await handler(request)
         if isinstance(resp, web.Response) and not resp.prepared:
             resp.headers.setdefault("Cache-Control", "no-store")  # datos del negocio: que ningún intermediario los guarde
@@ -1268,10 +1274,28 @@ async def historial_cambios(request: web.Request):
     return json_r(request.app[CLAVE_APP].cambios(placa, limite))
 
 
-@con_clave
 async def tiempo_real(request: web.Request):
+    """La clave llega en el PRIMER mensaje ({"tipo":"clave","clave":…}), no en la dirección: así no queda en los registros
+    de Cloudflare ni de ningún intermediario. «?clave=» se acepta todavía para apps que no se han actualizado."""
+    vieja = request.query.get("clave")
+    if vieja is not None:
+        mal = revisar_clave(request, vieja)
+        if mal:
+            return json_r({"error": mal[1]}, mal[0])
     ws = web.WebSocketResponse(heartbeat=25)
     await ws.prepare(request)
+    if vieja is None:
+        try:
+            msg = await ws.receive(timeout=10)
+            datos = json.loads(msg.data) if msg.type == WSMsgType.TEXT else {}
+        except (asyncio.TimeoutError, ValueError, TypeError):
+            datos = {}
+        dada = str(datos.get("clave") or "") if isinstance(datos, dict) and datos.get("tipo") == "clave" else ""
+        mal = revisar_clave(request, dada)
+        if mal:
+            await ws.send_json({"tipo": "error", "estado": mal[0], "error": mal[1]})
+            await ws.close(code=4000 + mal[0])
+            return ws
     clientes = request.app[CLAVE_CLIENTES]
     clientes.add(ws)
     await ws.send_json({"tipo": "hola", "revision": request.app[CLAVE_APP].revision(), "conectados": len(clientes)})

@@ -5,7 +5,7 @@ import { Bell, Camera, CloudUpload, KeyRound, RotateCcw, Smartphone, Star, Trend
 import { Ico, Punto } from '../componentes/Ico'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Copiar } from '../componentes/Copiar'
-import { almacen } from '../servicios/almacen'
+import { almacen, SIN_ESPACIO } from '../servicios/almacen'
 import { SERVIDOR_PLACAS } from '../servicios/placa'
 import { configServidor, guardarServidor, probarServidor, servidorDeEstaPagina, usaServidorPropio, type Salud } from '../servicios/servidorPropio'
 import { aplicarApariencia } from '../servicios/tema'
@@ -50,6 +50,7 @@ export function Catalogo() {
   const [orden, setOrden] = useState<Orden>('precio')
   const [para, setPara] = useState('')
   const [aviso, setAviso] = useState('')
+  useEffect(() => { const f = () => setAviso('Este teléfono no tiene espacio para guardar más: lo último no quedó guardado aquí. Libera espacio (fotos, apps) o exporta el historial en Ajustes'); addEventListener(SIN_ESPACIO, f); return () => removeEventListener(SIN_ESPACIO, f) }, [])
   const listaRef = useRef(lista)
   useEffect(() => { listaRef.current = lista }, [lista])
 

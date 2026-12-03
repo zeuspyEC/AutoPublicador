@@ -78,7 +78,8 @@ class Api(AioHTTPTestCase):
         self.assertEqual((await self.client.get("/consulta/AB12")).status, 400)
 
     async def test_catalogo_fotos_y_tiempo_real(self):
-        ws = await self.client.ws_connect(f"/ws?clave={self.clave}")
+        ws = await self.client.ws_connect("/ws")  # la clave va en el primer mensaje, no en la dirección
+        await ws.send_json({"tipo": "clave", "clave": self.clave})
         self.assertEqual((await ws.receive_json())["tipo"], "hola")
         u = {"placa": "ABC1234", "precio": 3990, "agregado": "2026-11-28", "kilometraje": "150000", "ajeno": "se descarta"}
         r = await self.client.put("/catalogo/ABC1234", json=u, headers=self.h(**{"X-Cliente": "tel-1"}))
@@ -204,6 +205,19 @@ class Proteccion(Api):
         self.assertEqual((await self.client.get(f"/catalogo?clave={self.clave}")).status, 401)
         ws = await self.client.ws_connect(f"/ws?clave={self.clave}")
         await ws.close()
+        s.FALLOS_CLAVE.clear()
+
+    async def test_tiempo_real_con_clave_en_el_primer_mensaje(self):
+        s.FALLOS_CLAVE.clear()
+        ws = await self.client.ws_connect("/ws")
+        await ws.send_json({"tipo": "clave", "clave": "otra"})
+        r = await ws.receive_json()
+        self.assertEqual((r["tipo"], r["estado"]), ("error", 401))
+        await ws.receive()
+        self.assertEqual(ws.close_code, 4401)
+        ws = await self.client.ws_connect("/ws")  # sin decir la clave: se cierra solo
+        await ws.send_str("hola")
+        self.assertEqual((await ws.receive_json())["estado"], 401)
         s.FALLOS_CLAVE.clear()
 
     async def test_puerta_fija(self):

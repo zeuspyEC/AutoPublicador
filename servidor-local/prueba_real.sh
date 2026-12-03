@@ -64,7 +64,8 @@ def unidad(placa, **c):
             "transmision": "", "combustible": "", "destacados": "", "deudas": "aparte", "negociable": True, "estado": "disponible", **c}
 async def main():
     async with aiohttp.ClientSession() as s:
-        ws = await s.ws_connect(f"{URL}/ws?clave={CLAVE}")
+        ws = await s.ws_connect(f"{URL}/ws")
+        await ws.send_json({"tipo": "clave", "clave": CLAVE})  # la clave en el primer mensaje, no en la dirección
         exigir((await ws.receive_json(timeout=10)).get("tipo") == "hola", "tiempo real: otro teléfono conectado por WebSocket")
         cab = {**H, "X-Operacion": "prueba-real-0001", "X-Edicion-Base": "0"}
         r = await s.put(f"{URL}/catalogo/PRB0123", json=unidad("PRB0123"), headers=cab)

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { analizar } from './dominio/analizador'
 import { publicacionVigente, comentarios as generarComentarios, descripciones as generarDescripciones, titulos as generarTitulos } from './dominio/plantillas'
 import { VEHICULO_VACIO, type Ajustes as TAjustes, type Origen, type Origenes, type Perfil, type Vehiculo } from './dominio/tipos'
-import { almacen, type PlacaConsultada, type Publicacion } from './servicios/almacen'
+import { almacen, SIN_ESPACIO, type PlacaConsultada, type Publicacion } from './servicios/almacen'
 import { investigarWikipedia, type Hallazgo, type Investigacion } from './servicios/investigador'
 import { consultarSri, ErrorPlaca, interpretarPegado, interpretarSri, normalizarPlaca, placaValida, resumenDePlaca } from './servicios/placa'
 import { servidorConsultas, usaServidorPropio } from './servicios/servidorPropio'
@@ -53,6 +53,7 @@ export default function App() {
   const [ajustes, setAjustes] = useState<TAjustes>(() => almacen.ajustes())
   const [vista, setVista] = useState<Vista>(vistaGuardada)
   const [aviso, setAviso] = useState<AvisoFlotante | null>(null)
+  useEffect(() => { const f = () => setAviso({ texto: 'Este teléfono no tiene espacio para guardar más: lo último no quedó guardado aquí. Libera espacio (fotos, apps) o exporta el historial en Ajustes' }); addEventListener(SIN_ESPACIO, f); return () => removeEventListener(SIN_ESPACIO, f) }, [])
   const [enLinea, setEnLinea] = useState(() => navigator.onLine)
   const [abajo, setAbajo] = useState(false)
   const borrador = useMemo(() => almacen.borrador(), [])
@@ -132,7 +133,15 @@ export default function App() {
   }
   useEffect(() => {
     let vivo = true
-    void repoCatalogo.cargar().then((d) => { if (vivo) { for (const u of d.unidades) unidadesCatalogo.set(u.placa, u); setVersionCatalogo((x) => x + 1) } }).catch(() => { /* sin catálogo */ })
+    void repoCatalogo.cargar().then((d) => {
+      if (!vivo) return
+      // El historial de publicaciones se pone al día con el catálogo actual (lo cambiado mientras la app estaba cerrada):
+      // así abrir una publicación vieja nunca devuelve al catálogo precios o datos viejos
+      let historialCambio = false
+      for (const u of d.unidades) { unidadesCatalogo.set(u.placa, u); if (unidadAlHistorial(u, camposCambiados(undefined, u))) historialCambio = true }
+      if (historialCambio) setHistorial(almacen.historial())
+      setVersionCatalogo((x) => x + 1)
+    }).catch(() => { /* sin catálogo */ })
     const fin = repoCatalogo.escuchar((e) => {
       if (e.tipo === 'borrada') { unidadesCatalogo.delete(e.placa); setVersionCatalogo((x) => x + 1); return }
       if (e.tipo === 'unidad') recibirUnidad(e.unidad)
@@ -460,7 +469,12 @@ export default function App() {
     textoGenerado.current = p.texto
     claveInvestigada.current = `${p.vehiculo.marca}|${p.vehiculo.modelo}|${p.vehiculo.anio}`
     setSeleccion(p.seleccion ?? SELECCION_VACIA)
-    setTexto(p.texto); setV(migrar(p.vehiculo, VEHICULO_VACIO, (c) => p.origenes?.[c] === 'manual')); setOrigenes(p.origenes); setGenerado(true); setIdPublicacion(p.id)
+    // Con placa del catálogo, lo compartido (precio, estado, datos) se toma del catálogo al abrir: la copia guardada puede ser vieja
+    let v0 = migrar(p.vehiculo, VEHICULO_VACIO, (c) => p.origenes?.[c] === 'manual'), o0 = p.origenes
+    const enCatalogo = p.placa ? unidadesCatalogo.get(normalizarPlaca(p.placa)) : undefined
+    const delCatalogo = enCatalogo && cambiosParaVehiculo(v0, o0, enCatalogo)
+    if (delCatalogo) { v0 = { ...v0, ...delCatalogo.v }; o0 = { ...o0, ...delCatalogo.o } }
+    setTexto(p.texto); setV(v0); setOrigenes(o0); setGenerado(true); setIdPublicacion(p.id)
     setWiki({ estado: 'inactivo' }); setSri({ estado: 'inactivo' })
     setPlaca(p.placa ?? ''); setPlacaConsultada(p.placa ?? ''); setCorrecciones([]); setDiferencias([]); setVista('crear')
   }

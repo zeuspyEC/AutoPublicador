@@ -7,6 +7,7 @@
 //    Una COPIA de lectura del catálogo permite consultarlo sin señal.
 // Migrar = cambiar la dirección del servidor; la app no cambia.
 import contrato from '../contrato.json'
+import { avisarSinEspacio } from '../servicios/almacen'
 import { configServidor, idDispositivo, mismaPuertaConOtroNombre, type ConfigServidor } from '../servicios/servidorPropio'
 import { huellaImagen, sha256Hex } from './huellas'
 import { normalizarUnidad, type Unidad } from './inventario'
@@ -73,7 +74,7 @@ interface Imagen { id: string; placa: string; orden: number; blob: Blob }
 export const leerUnidadesLocales = (): Unidad[] => {
   try { return (JSON.parse(localStorage.getItem(CLAVE_UNIDADES) ?? '[]') as Unidad[]).map(normalizarUnidad) } catch { return [] }
 }
-const escribirUnidades = (l: Unidad[]) => { try { localStorage.setItem(CLAVE_UNIDADES, JSON.stringify(l)) } catch { /* sin espacio */ } }
+const escribirUnidades = (l: Unidad[]) => { try { localStorage.setItem(CLAVE_UNIDADES, JSON.stringify(l)) } catch { avisarSinEspacio() } }
 
 function abrirBase(): Promise<IDBDatabase> {
   return new Promise((ok, mal) => {
@@ -622,7 +623,10 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       const conectar = () => {
         clearTimeout(reloj)
         fijarEstado('conectando')
-        ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws?clave=${encodeURIComponent(c.clave)}`)
+        // La clave va en el primer mensaje, no en la dirección (quedaría en registros de Cloudflare e intermediarios)
+        ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws`)
+        const este = ws
+        ws.onopen = () => este.send(JSON.stringify({ tipo: 'clave', clave: c.clave }))
         ws.onmessage = async (m) => {
           if (m.data === 'pong') return
           const e = JSON.parse(String(m.data)) as { tipo: string; origen?: string } & Record<string, unknown>

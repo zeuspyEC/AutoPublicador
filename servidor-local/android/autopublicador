@@ -63,7 +63,20 @@ ADMIN_PUERTO=8799
 # Respaldos en la carpeta privada de Termux (en /sdcard cualquier app podría leerlos o dejar uno preparado para
 # restaurar). Para sacar uno: panel → Respaldos → Descargar, o «scp autopublicador:autopublicador/respaldos/… .»
 RESPALDOS="$HOME/autopublicador/respaldos"
-[ -f "$CONF" ] && . "$CONF"
+# Los ajustes se LEEN (no se ejecutan): solo nombres conocidos y valores simples. Así un archivo preparado (p. ej., en una
+# copia importada) no puede cambiar PATH, VENV u otra variable del comando.
+AJUSTES_CONOCIDOS=" PUERTO PUBLICO ESCRITORIO SSH GUARDAR_RESPALDOS HORA_RESPALDO HORAS_RESPALDO ADMIN_SOLO_TAILSCALE APP_SOLO_TAILSCALE ADMIN_PUERTO RESPALDOS ACTUALIZAR_SOLO "
+leer_ajustes() {
+  local linea nombre valor
+  [ -f "$1" ] || return 0
+  while IFS= read -r linea || [ -n "$linea" ]; do
+    linea="${linea%%#*}"; linea="${linea%"${linea##*[![:space:]]}"}"
+    [[ "$linea" =~ ^([A-Z_][A-Z0-9_]*)=[\"\']?([A-Za-z0-9_./:-]*)[\"\']?$ ]] || continue
+    nombre="${BASH_REMATCH[1]}"; valor="${BASH_REMATCH[2]}"
+    case "$AJUSTES_CONOCIDOS" in *" $nombre "*) printf -v "$nombre" '%s' "$valor" ;; esac
+  done < "$1"
+}
+leer_ajustes "$CONF"
 # Puerta fija (dirección https estable en Cloudflare: servidor/src/puerta.js). Dirección y secreto van en un archivo
 # privado aparte (ajustes.conf lo muestra el panel) y solo se lee si cada línea tiene la forma esperada.
 PUERTA_CONF="$BASE/puerta.conf"
@@ -808,7 +821,7 @@ importar() {
   if [ "$con_ajustes" = "--con-ajustes" ] && [ -d "$raiz/config" ]; then
     # ajustes.conf se ejecuta como parte del comando: solo se acepta si cada línea es «NOMBRE=valor» simple o comentario
     if [ -f "$raiz/config/ajustes.conf" ]; then
-      if grep -vqE '^\s*(#.*)?$|^[A-Z_][A-Z0-9_]*=[A-Za-z0-9_./:-]*$' "$raiz/config/ajustes.conf"; then
+      if grep -vqE '^\s*(#.*)?$|^(PUERTO|PUBLICO|ESCRITORIO|SSH|GUARDAR_RESPALDOS|HORA_RESPALDO|HORAS_RESPALDO|ADMIN_SOLO_TAILSCALE|APP_SOLO_TAILSCALE|ADMIN_PUERTO|ACTUALIZAR_SOLO)=[A-Za-z0-9_./:-]*\s*(#.*)?$' "$raiz/config/ajustes.conf"; then
         aviso "Los ajustes de ese respaldo traen líneas no válidas: se conservan los actuales."
       else cp "$raiz/config/ajustes.conf" "$CONF"; fi
     fi

@@ -2,6 +2,8 @@
 // navegador lo permite (https o este mismo equipo); en la dirección http de Tailscale no hace falta (es la red de casa).
 export function registrarTrabajoSinConexion() {
   try {
+    // Que el navegador no borre los datos de la app cuando le falte espacio (catálogo, cola sin conexión, fotos por subir)
+    void navigator.storage?.persist?.().catch(() => false)
     if (!('serviceWorker' in navigator) || !window.isSecureContext) return
     const base = location.pathname.match(/^.*?\/AutoPublicador\//)?.[0]
     if (!base) return
