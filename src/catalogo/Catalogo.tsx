@@ -1,7 +1,7 @@
 // Página «Catálogo para clientes»: placas con precio → datos oficiales → fotos → se eligen por precio, marca o año → PDF con
 // la marca del negocio (idéntico a la vista previa) o texto para WhatsApp. Todo pasa por el repositorio: en este teléfono o
 // en el servidor propio, siempre sincronizado en tiempo real (otras pestañas y otros teléfonos).
-import { Bell, Camera, CloudUpload, KeyRound, RotateCcw, Smartphone, Star, TrendingDown, TriangleAlert, X } from 'lucide-react'
+import { Bell, Camera, CloudUpload, Eye, EyeOff, KeyRound, RotateCcw, Smartphone, Star, TrendingDown, TriangleAlert, X } from 'lucide-react'
 import { Ico, Punto } from '../componentes/Ico'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Copiar } from '../componentes/Copiar'
@@ -24,6 +24,7 @@ import { Pendientes } from '../componentes/Pendientes'
 import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
 import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion } from './marca'
 import { entregarPdf, generarPdf, HOJA, puedeEntregar } from './pdf'
+import { alternarEnMiPdf, paraMiPdf, useFotosFuera } from './miSeleccion'
 import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado } from './repositorio'
 import { migrarAlServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
@@ -571,6 +572,8 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
 /** Fotos del vehículo: la primera es la principal (portada de su ficha); las demás van a su hoja de fotos. */
 function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string; fotos: Foto[]; repo: Repositorio; alFotos: (l: Foto[]) => void; setAviso: (s: string) => void }) {
   const [subiendo, setSubiendo] = useState('')
+  const fuera = useFotosFuera()
+  const fueraAqui = fotos.filter((f) => fuera[placa]?.includes(f.id)).length
   async function subir(archivos: FileList | null) {
     const lista = [...(archivos ?? [])].filter((a) => a.type.startsWith('image/'))
     if (!lista.length) return
@@ -599,12 +602,13 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
           ? 'Guardadas solo en este teléfono (conéctate al servidor del negocio para compartirlas).'
           : fotos.some((f) => f.estado === 'pendiente' || f.estado === 'subiendo')
             ? 'Las marcadas «Por subir» están guardadas en este teléfono y se envían solas al servidor; las demás ya llegaron y están verificadas.'
-            : 'Todas recibidas por el servidor y verificadas: tu equipo las ve.'}</p>
+            : 'Todas recibidas por el servidor y verificadas: tu equipo las ve.'}
+          {' '}Las fotos son del equipo: con «En mi PDF» eliges cuáles salen en TU catálogo sin quitárselas a nadie{fueraAqui ? ` (${fueraAqui} fuera de tu PDF)` : ''}.</p>
       )}
       {fotos.length === 0 ? <p className="ayuda">Elige varias a la vez. La primera es la principal de la ficha; las demás forman la hoja de fotos del PDF.</p> : (
         <ol className="miniaturas">
           {fotos.map((f, i) => (
-            <li key={f.id} className={i === 0 ? 'principal' : ''}>
+            <li key={f.id} className={`${i === 0 ? 'principal' : ''}${fuera[placa]?.includes(f.id) ? ' fuera-de-mi-pdf' : ''}`}>
               <img src={f.url} crossOrigin="anonymous" alt={`Foto ${i + 1}`} loading="lazy" />
               {i === 0 && <span className="marca-principal"><Ico i={Star} /> Principal</span>}
               {(f.estado === 'pendiente' || f.estado === 'subiendo') && <span className={`estado-foto ${f.estado}`}>{f.estado === 'subiendo' ? 'Subiendo…' : 'Por subir'}</span>}
@@ -612,7 +616,10 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
                 {i > 0 && <button type="button" onClick={() => void mover(i, 0)} title="Hacer principal" aria-label="Hacer principal"><Ico i={Star} /></button>}
                 {i > 0 && <button type="button" onClick={() => void mover(i, i - 1)} title="Antes" aria-label="Mover antes">←</button>}
                 {i < fotos.length - 1 && <button type="button" onClick={() => void mover(i, i + 1)} title="Después" aria-label="Mover después">→</button>}
-                <button type="button" onClick={async () => { try { alFotos(await repo.borrarFoto(placa, f.id)) } catch (e) { setAviso((e as Error).message) } }} title="Quitar" aria-label="Quitar foto"><Ico i={X} /></button>
+                <button type="button" aria-pressed={!fuera[placa]?.includes(f.id)} onClick={() => alternarEnMiPdf(placa, f.id)}
+                  title={fuera[placa]?.includes(f.id) ? 'Fuera de mi PDF: tocar para incluirla' : 'En mi PDF: tocar para dejarla fuera'} aria-label={fuera[placa]?.includes(f.id) ? 'Incluir en mi PDF' : 'Dejar fuera de mi PDF'}>
+                  <Ico i={fuera[placa]?.includes(f.id) ? EyeOff : Eye} /></button>
+                <button type="button" onClick={async () => { if (!confirm('¿Quitar esta foto del vehículo para TODO el equipo? (Para que no salga solo en tu PDF, usa el ojo)')) return; try { alFotos(await repo.borrarFoto(placa, f.id)) } catch (e) { setAviso((e as Error).message) } }} title="Quitar para todos" aria-label="Quitar foto"><Ico i={X} /></button>
               </div>
             </li>
           ))}
@@ -757,8 +764,9 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
   const comun: Comun = useMemo(() => ({ contacto, fecha: fechaLarga(), ventajas }), [contacto, ventajas])
   const indices = paginasIndice(elegidos.length)
   // Hojas en orden: portada (+ índice), y por cada vehículo su ficha y, si tiene más fotos, su hoja de fotos
+  const fuera = useFotosFuera()
   const hojasVehiculos = elegidos.flatMap((u, i) => {
-    const f = fotos[u.placa] ?? []
+    const f = paraMiPdf(u.placa, fotos[u.placa] ?? [], fuera) // solo las que este vendedor eligió para SU PDF
     return [{ tipo: 'ficha' as const, u, i, f }, ...(galeria && f.length > 1 ? [{ tipo: 'fotos' as const, u, i, f }] : [])]
   })
   const total = indices.length + hojasVehiculos.length

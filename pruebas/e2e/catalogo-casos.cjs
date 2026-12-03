@@ -11,6 +11,7 @@ const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // 
   const app = await abrirApp()
   const pagina = app.url.replace(/\/?$/, '/') + 'catalogo/'
   const { b, p, errores } = await navegador(pagina)
+  p.on('dialog', (d) => d.accept()) // «¿Quitar esta foto para todo el equipo?»
   const fallos = []
   const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
   const esperar = (f, arg, ms = 20000) => p.waitForFunction(f, { timeout: ms, polling: 200 }, arg).then(() => true, () => false)
@@ -67,6 +68,15 @@ const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // 
     exigir((await hojas()) === 7 && !(await p.$('.h-galeria')), 'opción sin hoja de fotos: vuelven a ser 7 hojas')
     exigir(!(await p.evaluate(() => document.querySelector('.vista-hojas').textContent.includes('en la hoja siguiente'))), 'sin hoja de fotos, ninguna ficha la menciona')
     await opcionGaleria()
+
+    // Mi selección: dejar una foto de la moto FUERA de mi PDF (sigue en el catálogo) → su hoja de fotos desaparece; volver a incluirla
+    await abrir(MOTO)
+    await p.evaluate(() => document.querySelector('.item-inventario.abierta .miniaturas li button[aria-label="Dejar fuera de mi PDF"]').click())
+    exigir(await esperar(() => document.querySelectorAll('.h-galeria').length === 1), `«Fuera de mi PDF»: ${MOTO} queda con una foto en el PDF y sin hoja de fotos`)
+    exigir((await p.$$('.item-inventario.abierta .miniaturas li')).length === 2, 'la foto sigue en el catálogo del equipo (solo cambió mi PDF)')
+    await p.evaluate(() => document.querySelector('.item-inventario.abierta .miniaturas li button[aria-label="Incluir en mi PDF"]').click())
+    exigir(await esperar(() => document.querySelectorAll('.h-galeria').length === 2), 'al incluirla de nuevo vuelve su hoja de fotos')
+    await abrir(MOTO)
 
     // Quitar todas las fotos de la moto: vuelve al recuadro y desaparece su hoja de fotos
     await abrir(MOTO)

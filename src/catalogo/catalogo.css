@@ -360,3 +360,6 @@
 .tabla-conflicto th, .tabla-conflicto td { text-align: left; padding: .4rem .35rem; border-bottom: 1px solid var(--borde); vertical-align: top; }
 .tabla-conflicto thead th { font-size: .8rem; color: var(--texto-2); }
 .tabla-conflicto .opcion-cat { min-height: 36px; font-size: .92rem; overflow-wrap: anywhere; }
+/* Foto que este vendedor dejó fuera de SU PDF (sigue en el catálogo del equipo) */
+.miniaturas li.fuera-de-mi-pdf img { opacity: .35; filter: grayscale(1); }
+.acciones-foto button[aria-pressed="false"] { color: var(--texto-2); }
