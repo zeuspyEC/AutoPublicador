@@ -25,11 +25,13 @@ import { CAMPOS_PENDIENTE, completarUnidad, pendientes } from '../dominio/pendie
 import { Pendientes } from '../componentes/Pendientes'
 import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
 import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion } from './marca'
-import { entregarPdf, generarPdf, HOJA, puedeEntregar } from './pdf'
+import { entregarArchivo, generarPdf, HOJA, puedeEntregar } from './pdf'
 import { alternarEnMiPdf, paraMiPdf, useFotosFuera } from './miSeleccion'
+import { anotarUso } from '../servicios/uso'
 import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado } from './repositorio'
 import { migrarAlServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
+import { Datos } from './Datos'
 import { LogoMarca } from '../componentes/LogoMarca'
 
 const CLAVE_SELECCION = 'ap.catalogo.seleccion'
@@ -170,6 +172,7 @@ export function Catalogo() {
 
       {elegidos.length > 0 && <Exportar elegidos={elegidos} fotos={fotos} contacto={contacto} ventajas={ventajas} para={para} setPara={setPara} />}
       {repo.tipo === 'servidor' && <Papelera repo={repo} setAviso={setAviso} />}
+      {repo.tipo === 'servidor' && configServidor() && <Datos c={configServidor()!} />}
     </main>
   )
 }
@@ -877,7 +880,8 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
     try {
       const nombre = `Catalogo ${contacto.negocio} ${new Date().toISOString().slice(0, 10)}.pdf`.replace(/\s+/g, '-')
       const { pdf: blob, sinCargar } = await generarPdf(hojas, `Catálogo · ${contacto.negocio}`, (h, t) => setTrabajando(h < t ? `Preparando hoja ${h + 1} de ${t}…` : 'Guardando…'))
-      const r = await entregarPdf(blob, nombre, compartir)
+      const r = await entregarArchivo(blob, nombre, compartir)
+      if (r !== 'cancelado') anotarUso('catalogo', 'pdf-generado', { valor: elegidos.length, detalle: { hojas: total, galeria, entrega: r, mb: Math.round(blob.size / 104857.6) / 10 } })
       const fotos = sinCargar ? ` Ojo: ${sinCargar} ${sinCargar === 1 ? 'foto no cargó y salió' : 'fotos no cargaron y salieron'} como recuadro gris (¿sin señal o el servidor reiniciándose?): vuelve a generarlo en un momento.` : ''
       setResultado(({ app: 'PDF listo: elige con qué aplicación enviarlo.', compartido: 'PDF compartido.', descargado: `PDF descargado (${(blob.size / 1048576).toFixed(1)} MB).`, cancelado: '' }[r] + fotos).trim())
     } catch (e) {
@@ -897,7 +901,7 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
         <button type="button" className="boton principal grande" disabled={!!trabajando || entorno === 'app-antigua'} onClick={() => void pdf(true)}>{trabajando || 'Compartir PDF'}</button>
         <button type="button" className="boton secundario" disabled={!!trabajando || entorno !== 'web'} onClick={() => void pdf(false)}>Descargar PDF</button>
         <Copiar texto={texto} etiqueta="Copiar lista" />
-        <a className="boton secundario" href={`https://wa.me/?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer">Lista por WhatsApp</a>
+        <a className="boton secundario" href={`https://wa.me/?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer" onClick={() => anotarUso('catalogo', 'lista-compartida', { valor: elegidos.length })}>Lista por WhatsApp</a>
       </div>
       {entorno === 'app-antigua' && <p className="aviso">Esta versión de la app instalada no puede guardar archivos. Actualiza la app, o abre esta página en Chrome para crear el PDF.</p>}
       {resultado && <p className="aviso" role="status">{resultado}</p>}

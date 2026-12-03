@@ -53,18 +53,18 @@ const enBase64 = (b: Blob) => new Promise<string>((ok, mal) => {
 })
 
 /**
- * Entrega el PDF: en la app instalada (APK) lo comparte con el menú de Android; en el celular con el menú de compartir
- * (WhatsApp, Drive…); si no se puede, lo descarga.
+ * Entrega un archivo (el PDF del catálogo, el Excel de los datos…): en la app instalada (APK) lo comparte con el menú de
+ * Android; en el celular con el menú de compartir (WhatsApp, Drive…); si no se puede, lo descarga.
  */
-export async function entregarPdf(blob: Blob, nombre: string, compartir: boolean): Promise<'app' | 'compartido' | 'descargado' | 'cancelado'> {
+export async function entregarArchivo(blob: Blob, nombre: string, compartir: boolean, tipo = 'application/pdf'): Promise<'app' | 'compartido' | 'descargado' | 'cancelado'> {
   const apk = (window as unknown as { __generadorApk?: PuenteApk }).__generadorApk
   if (apk && typeof apk.compartirArchivo === 'function') {
-    apk.compartirArchivo(await enBase64(blob), nombre, 'application/pdf')
+    apk.compartirArchivo(await enBase64(blob), nombre, tipo)
     return 'app'
   }
-  const archivo = new File([blob], nombre, { type: 'application/pdf' })
+  const archivo = new File([blob], nombre, { type: tipo })
   if (compartir && navigator.canShare?.({ files: [archivo] })) {
-    try { await navigator.share({ files: [archivo], title: nombre.replace(/\.pdf$/, '') }); return 'compartido' } catch (e) {
+    try { await navigator.share({ files: [archivo], title: nombre.replace(/\.[a-z]+$/i, '') }); return 'compartido' } catch (e) {
       if ((e as Error).name === 'AbortError') return 'cancelado'
     }
   }

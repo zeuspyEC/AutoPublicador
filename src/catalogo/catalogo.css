@@ -373,3 +373,31 @@
 .del-historial li .casilla { flex: 1; min-width: 0; margin: 0; }
 .del-historial li .casilla span { overflow-wrap: anywhere; }
 
+
+/* Datos y auditoría: indicadores y descargas */
+.datos-negocio summary { cursor: pointer; font-weight: 700; color: var(--titulo); }
+.datos-negocio h3 { margin: 1rem 0 .5rem; font-size: 1rem; color: var(--titulo); }
+.datos-negocio .pestanas { margin-top: .75rem; }
+.periodo-datos { margin-top: .5rem; }
+.cifras { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .5rem; }
+.cifra { display: grid; gap: .1rem; padding: .6rem .75rem; border: 1px solid var(--borde); border-radius: 12px; background: var(--superficie-2); min-width: 0; }
+.cifra strong { font-family: var(--letra-titulo); font-size: 1.5rem; line-height: 1.1; color: var(--titulo); overflow-wrap: anywhere; }
+.cifra span { font-weight: 600; }
+.cifra small { color: var(--texto-2); }
+.grafico-datos { margin: 1rem 0 0; }
+.grafico-datos figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; font-weight: 600; margin-bottom: .4rem; }
+.grafico-datos .leyenda { font-weight: 500; color: var(--texto-2); display: inline-flex; align-items: center; gap: .35rem; }
+.grafico-datos .serie { display: inline-block; width: .8rem; height: .8rem; border-radius: 3px; }
+.grafico-datos svg { width: 100%; height: 140px; display: block; }
+.grafico-datos .ingresados { fill: var(--primario); background: var(--primario); }
+.grafico-datos .vendidos { fill: var(--exito); background: var(--exito); }
+.grafico-datos .eje { stroke: var(--borde); stroke-width: .4; vector-effect: non-scaling-stroke; }
+.grafico-datos .eje-x { display: flex; justify-content: space-between; font-size: .8rem; color: var(--texto-2); }
+.tabla-datos { overflow-x: auto; margin-top: 1rem; }
+.tabla-datos table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.tabla-datos caption { text-align: left; font-weight: 700; color: var(--titulo); margin-bottom: .35rem; }
+.tabla-datos th, .tabla-datos td { padding: .35rem .5rem; border-bottom: 1px solid var(--borde); text-align: right; white-space: nowrap; }
+.tabla-datos th:first-child { text-align: left; }
+.lista-datos { margin: 0; padding-left: 1.1rem; display: grid; gap: .35rem; }
+.descargas-datos { border-top: 1px dashed var(--borde); margin-top: 1rem; padding-top: .25rem; display: grid; gap: .5rem; justify-items: start; }
+.descargas-datos .campo { width: 100%; max-width: 420px; }

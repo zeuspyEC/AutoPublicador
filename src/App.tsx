@@ -1,3 +1,4 @@
+import { anotarUso } from './servicios/uso'
 import { ArrowUp, Bell, FileText, Pencil, Search, WifiOff, X } from 'lucide-react'
 import { Ico } from './componentes/Ico'
 import { SELECCION_VACIA, type Seleccion } from './dominio/retoques'
@@ -342,6 +343,7 @@ export default function App() {
       }
     }
     textoGenerado.current = texto
+    anotarUso('autopublicador', 'publicacion-generada', { placa: placaNormal || undefined, detalle: { conPlaca: !!placa.trim(), repetida: !!mismo } })
     const n = ++ronda.current
     vActual.current = a.vehiculo
     setV(a.vehiculo); setOrigenes(a.origenes); setGenerado(true); if (!mismo) { setIdPublicacion(crypto.randomUUID()); setSeleccion(SELECCION_VACIA) } setCorrecciones(a.correcciones); setDiferencias([]); origenesActuales.current = a.origenes

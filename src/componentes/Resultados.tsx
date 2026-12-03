@@ -6,6 +6,7 @@ import { tieneNumeroLimpio } from '../dominio/telefono'
 import type { Seleccion } from '../dominio/retoques'
 import type { Vehiculo } from '../dominio/tipos'
 import { Copiar } from './Copiar'
+import { anotarUso } from '../servicios/uso'
 import { EtiquetasFB } from './EtiquetasFB'
 import { miles } from '../dominio/formato'
 import { guardarTexto, leerTexto } from '../servicios/almacen'
@@ -95,8 +96,8 @@ export function Resultados({ v, titulos, descripciones, seleccion, cambiar, guar
           <span className="contador">{[...textoDe('d', d)].length} caracteres · {textoDe('d', d).split('\n').length} líneas</span>
           {tieneNumeroLimpio(textoDe('d', d)) && <p className="aviso"><Ico i={TriangleAlert} /> Hay un número escrito seguido: Facebook podría ocultarlo. Sepáralo con guiones o puntos.</p>}
           <div className="fila">
-            <Copiar texto={textoDe('d', d)} etiqueta="Copiar descripción" principal />
-            <Copiar texto={completo} etiqueta="Copiar título + descripción" />
+            <Copiar texto={textoDe('d', d)} etiqueta="Copiar descripción" principal alCopiar={() => anotarUso('autopublicador', 'texto-copiado', { detalle: { que: 'descripcion' } })} />
+            <Copiar texto={completo} etiqueta="Copiar título + descripción" alCopiar={() => anotarUso('autopublicador', 'texto-copiado', { detalle: { que: 'titulo-y-descripcion' } })} />
             <a className="boton secundario" href={`https://wa.me/?text=${encodeURIComponent(completo)}`} target="_blank" rel="noreferrer">Enviar por WhatsApp</a>
             <button type="button" className="boton secundario" disabled={guardada} onClick={alGuardar}>
               {guardada ? <><Ico i={Check} /> En el historial (se actualiza sola)</> : 'Guardar en el historial'}

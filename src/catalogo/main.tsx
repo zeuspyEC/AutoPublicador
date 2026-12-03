@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { configurarDesdeEnlace } from '../servicios/servidorPropio'
 import { registrarTrabajoSinConexion } from '../servicios/sinConexion'
+import { iniciarUso } from '../servicios/uso'
 // Fuentes de las hojas del PDF y de toda la app (incluidas: se ven igual sin internet y se incrustan en el PDF)
 import '../fuentes'
 import '../index.css'
@@ -12,6 +13,8 @@ import { Catalogo } from './Catalogo'
 configurarDesdeEnlace()
 // La app queda guardada en el teléfono para abrirla sin señal (los datos van en su copia y su cola)
 registrarTrabajoSinConexion()
+// Bitácora de uso para la auditoría y los indicadores (llega al servidor del negocio cuando hay uno)
+iniciarUso('catalogo')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
