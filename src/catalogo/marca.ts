@@ -1,4 +1,5 @@
-// Identidad del negocio en los PDF: nombre, logo y contacto. El teléfono sale del perfil guardado en ESTE teléfono (nunca se escriben en el código): cada vendedor exporta con sus propios datos.
+// Identidad del negocio en los PDF: nombre, logo y contacto. El teléfono y el sector salen del perfil y los ajustes
+// guardados en ESTE teléfono (nunca se escriben en el código): cada vendedor exporta con sus propios datos.
 import { almacen, guardarJson, leerJson } from '../servicios/almacen'
 import { normalizarTelefono, telefonoValido } from '../dominio/telefono'
 import logo from './marca/logo.png'
@@ -11,6 +12,7 @@ export interface Contacto {
   negocio: string
   telefono: string // «098 765 4321» (para leer), vacío si no hay
   whatsapp: string // https://wa.me/593…, vacío si no hay
+  ubicacion: string // solo el sector («El Inca»): la dirección exacta se da por WhatsApp al agendar la visita
   horario: string
 }
 
@@ -22,12 +24,14 @@ export const telefonoLegible = (t: string) => {
 
 export function contacto(): Contacto {
   const perfil = almacen.perfil()
+  const ajustes = almacen.ajustes()
   let negocio = NEGOCIO_PREDETERMINADO
   negocio = leerJson<{ negocio?: string }>(CLAVE, {}).negocio || negocio
   const t = perfil?.telefono ?? ''
   return {
     negocio,
     telefono: t ? telefonoLegible(t) : '',
+    ubicacion: ajustes.ubicacion,
     whatsapp: telefonoValido(t) ? `https://wa.me/593${normalizarTelefono(t).slice(1)}` : '',
     horario: perfil?.horario ?? '',
   }
@@ -37,6 +41,17 @@ export function contacto(): Contacto {
 export function guardarTelefono(t: string) {
   const p = almacen.perfil()
   almacen.guardarPerfil({ nombre: p?.nombre ?? '', estiloTelefono: p?.estiloTelefono ?? 'guiones', horario: p?.horario ?? '', telefono: t })
+}
+
+/** La ubicación es la misma de AutoPublicador (Ajustes): se cambia en los dos lados a la vez. */
+export function guardarUbicacion(ubicacion: string) {
+  if (ubicacion) almacen.guardarAjustes({ ...almacen.ajustes(), ubicacion })
+}
+
+/** ¿Escribieron la dirección exacta (calles, «Av.», numeración) en vez del sector? Así el cliente iría directo al patio
+ * sin escribirle al vendedor, y él no sabría que la venta vino por su catálogo. */
+export function pareceDireccion(t: string): boolean {
+  return /\b(av|avda|avenida|calle|pasaje|psje|intersecci[oó]n|esquina)\b\.?|\s(y|e)\s+\S|\b[nseo]?\d+[a-z]?\s*-\s*\d+|#\s*\d/i.test(t)
 }
 
 /** Enlace de WhatsApp al vendedor con un mensaje ya escrito (qué vehículo y que viene del catálogo). */

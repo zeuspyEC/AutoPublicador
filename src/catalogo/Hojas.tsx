@@ -11,6 +11,7 @@ export interface Comun { contacto: Contacto; fecha: string; ventajas: string[] }
 
 const Icono = {
   telefono: <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1l-2.3 2.2Z" /></svg>,
+  lugar: <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z" /></svg>,
   reloj: <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 10.4 3.5 2.1-.8 1.3L11 13V7h2v5.4Z" /></svg>,
   check: <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m9.5 16.2-4.2-4.2-1.4 1.4 5.6 5.6 11-11-1.4-1.4z" /></svg>,
   escudo: <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Zm-1.3 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.9-4.9 1.4 1.4-6.3 6.3Z" /></svg>,
@@ -26,7 +27,7 @@ function Hoja({ clase, n, total, contacto, fecha, children, sinPie, mensaje }: {
           {contacto.telefono && (
             <span className="h-pie-tel" data-enlace={whatsappCon(contacto, mensaje)}>{Icono.telefono}<span><small>{mensaje ? 'Escríbeme por este vehículo' : 'WhatsApp y llamadas'}</small>{contacto.telefono}</span></span>
           )}
-          {contacto.telefono && <span className="h-pie-cita">{Icono.reloj}Agenda tu visita y prueba de manejo</span>}
+          {(contacto.ubicacion || contacto.telefono) && <span className="h-pie-cita">{Icono.lugar}{[contacto.ubicacion, contacto.telefono && 'agenda tu visita por WhatsApp'].filter(Boolean).join(' · ')}</span>}
         </div>
         <div className="h-pie-pagina"><strong>{contacto.negocio}</strong><span>{fecha} · Hoja {n} de {total}</span></div>
       </footer>}
@@ -76,6 +77,7 @@ export function Portada({ unidades, indice, para, comun, total }: { unidades: Un
       <div className="h-llamada">
         {contacto.telefono && <span className="h-llamada-tel" data-enlace={whatsappCon(contacto, mensajePortada(para))}>{Icono.telefono}<span><small>Escríbenos o llámanos</small>{contacto.telefono}</span></span>}
         <span className="h-llamada-datos">
+          {contacto.ubicacion && <em>{Icono.lugar}{contacto.ubicacion}</em>}
           {contacto.telefono && <em>{Icono.check}Agenda tu visita y prueba de manejo por WhatsApp</em>}
           {contacto.horario && <em>{Icono.reloj}{contacto.horario}</em>}
           <em className="h-llamada-hojas">{total} hojas · {comun.fecha}</em>

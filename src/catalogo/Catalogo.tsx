@@ -24,7 +24,7 @@ import { unidadAlHistorial } from '../servicios/sincronizar'
 import { CAMPOS_PENDIENTE, completarUnidad, pendientes } from '../dominio/pendientes'
 import { Pendientes } from '../componentes/Pendientes'
 import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
-import { contacto as leerContacto, guardarNegocio, guardarTelefono } from './marca'
+import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion, pareceDireccion } from './marca'
 import { entregarArchivo, generarPdf, HOJA, nombrePdf, puedeEntregar } from './pdf'
 import { alternarEnMiPdf, paraMiPdf, useFotosFuera } from './miSeleccion'
 import { anotarUso } from '../servicios/uso'
@@ -161,7 +161,7 @@ export function Catalogo() {
       {cola.noAceptados.length > 0 && <NoAceptados lista={cola.noAceptados} repo={repo} />}
       {repo.tipo === 'servidor' && configServidor() && <RevisionCatalogo c={configServidor()!} alCambiar={() => setRepo(crearRepositorio())} />}
       {/* key: si los datos cambian en AutoPublicador (otra pestaña), los campos se rehacen con lo nuevo al instante */}
-      <DatosNegocio key={`${contacto.negocio}|${contacto.telefono}`} contacto={contacto} alCambiar={() => setContacto(leerContacto())} />
+      <DatosNegocio key={`${contacto.negocio}|${contacto.telefono}|${contacto.ubicacion}`} contacto={contacto} alCambiar={() => setContacto(leerContacto())} />
       <Agregar lista={lista} repo={repo} setLista={setLista} setSeleccion={setSeleccion} setAviso={setAviso} />
       {aviso && <p className="aviso" role="status">{aviso} <button type="button" className="enlace" onClick={() => setAviso('')}>Cerrar</button></p>}
 
@@ -249,10 +249,11 @@ function Conexion({ repo, conexion, cola, alCambiar, setAviso }: { repo: Reposit
 function DatosNegocio({ contacto, alCambiar }: { contacto: ReturnType<typeof leerContacto>; alCambiar: () => void }) {
   const [tel, setTel] = useState(almacen.perfil()?.telefono ?? '')
   const [negocio, setNegocio] = useState(contacto.negocio)
+  const [ubicacion, setUbicacion] = useState(contacto.ubicacion)
   return (
     <section className="tarjeta" aria-labelledby="t-negocio">
       <h2 id="t-negocio">Tus datos en el PDF</h2>
-      <p className="ayuda">Salen en cada hoja junto al logo. Tu nombre no aparece: solo el negocio y tu número. La dirección del patio no sale: el cliente te escribe para agendar la visita y así sabes que vino por ti.</p>
+      <p className="ayuda">Salen en cada hoja junto al logo. Tu nombre no aparece: solo el negocio, tu número y el sector. Pon solo el sector (p. ej. «El Inca»), no la dirección exacta: el cliente te escribe para agendar la visita y así sabes que vino por ti.</p>
       <div className="campos-negocio">
         <label className="campo"><span>Negocio</span>
           <input id="negocio" className="entrada" value={negocio} onChange={(e) => setNegocio(e.target.value)} onBlur={() => { guardarNegocio(negocio.trim()); alCambiar() }} />
@@ -260,7 +261,11 @@ function DatosNegocio({ contacto, alCambiar }: { contacto: ReturnType<typeof lee
         <label className="campo"><span>Número de WhatsApp</span>
           <input id="telefono-negocio" className="entrada" inputMode="tel" value={tel} placeholder="09…" onChange={(e) => setTel(e.target.value)} onBlur={() => { guardarTelefono(tel.trim()); alCambiar() }} />
         </label>
+        <label className="campo"><span>Sector (sin la dirección exacta)</span>
+          <input id="ubicacion-negocio" className="entrada" value={ubicacion} placeholder="Ej.: El Inca" onChange={(e) => setUbicacion(e.target.value)} onBlur={() => { guardarUbicacion(ubicacion.trim()); alCambiar() }} />
+        </label>
       </div>
+      {pareceDireccion(ubicacion) && <p className="aviso" role="status">Eso parece la dirección exacta del patio. Pon solo el sector: si el cliente la ve, puede ir directo sin escribirte y no sabrás que vino por tu catálogo.</p>}
       {!contacto.telefono && <p className="aviso">Escribe tu número para que el cliente pueda tocarlo en el PDF y escribirte por WhatsApp.</p>}
     </section>
   )

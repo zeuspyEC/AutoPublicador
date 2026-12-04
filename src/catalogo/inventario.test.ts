@@ -1,6 +1,6 @@
 import { precio } from '../dominio/formato'
 import { nombrePdf } from './pdf'
-import { whatsappCon } from './marca'
+import { pareceDireccion, whatsappCon } from './marca'
 import { describe, expect, it } from 'vitest'
 import type { Publicacion } from '../servicios/almacen'
 import { VEHICULO_VACIO } from '../dominio/tipos'
@@ -250,9 +250,16 @@ describe('lo que recibe el cliente (PDF y lista)', () => {
     expect(whatsappCon(c)).toBe(c.whatsapp)
     expect(whatsappCon(c, 'Hola, me interesa')).toBe('https://wa.me/593987654321?text=Hola%2C%20me%20interesa')
   })
-  it('la lista para WhatsApp no da la dirección del patio: invita a escribir', () => {
-    const t = textoWhatsApp([{ ...UNIDAD_VACIA, placa: 'ABC1234', precio: 4500 }], { telefono: '098 765 4321' }, 'X')
-    expect(t).not.toContain('📍')
+  it('la lista para WhatsApp da solo el sector e invita a escribir para agendar', () => {
+    const u = [{ ...UNIDAD_VACIA, placa: 'ABC1234', precio: 4500 }]
+    expect(textoWhatsApp(u, { telefono: '098 765 4321' }, 'X')).not.toContain('📍')
+    const t = textoWhatsApp(u, { telefono: '098 765 4321', ubicacion: 'Sector Norte' }, 'X')
+    expect(t).toContain('📍 Sector Norte')
     expect(t).toContain('📞 098 765 4321 · escríbeme para agendar tu visita y prueba de manejo')
+  })
+  it('avisa si escriben la dirección exacta en vez del sector', () => {
+    expect(['El Inca', 'Norte de Quito', 'La Carolina', 'Cumbayá'].map(pareceDireccion)).toEqual([false, false, false, false])
+    expect(['Av. Siempre Viva y Calle Falsa', 'Avenida Uno y Dos', 'Calle Los Pinos', 'N45-12 y Las Rosas', 'Pinos E5-30', 'Local #12']
+      .map(pareceDireccion)).toEqual([true, true, true, true, true, true])
   })
 })
