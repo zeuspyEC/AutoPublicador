@@ -365,7 +365,7 @@ export const ordenar = (lista: Unidad[], por: Orden) => [...lista].sort((a, b) =
 export const nombreCorto = (u: Unidad) => { const f = fichaDe(u); return [f.marca, f.modelo, f.anio].filter(Boolean).join(' ') || u.placa }
 
 /** Texto del catálogo para WhatsApp: una línea por vehículo, en el orden elegido. */
-export function textoWhatsApp(lista: Unidad[], contacto: { telefono: string; ubicacion: string }, negocio: string): string {
+export function textoWhatsApp(lista: Unidad[], contacto: { telefono: string }, negocio: string): string {
   const l = [`*${negocio.toUpperCase()}* · Vehículos disponibles`, '']
   lista.forEach((u, i) => {
     const c = cuentasDe(u)
@@ -376,8 +376,8 @@ export function textoWhatsApp(lista: Unidad[], contacto: { telefono: string; ubi
   })
   const fuentes = [...new Set(lista.flatMap(fuentesDe))].sort((a, b) => ['SRI', 'ATM', 'AMT'].indexOf(a) - ['SRI', 'ATM', 'AMT'].indexOf(b))
   if (fuentes.length) l.push('', `Datos verificados en ${listaFuentes(fuentes, true)}.`)
-  if (contacto.ubicacion) l.push(`📍 ${contacto.ubicacion}`)
-  if (contacto.telefono) l.push(`📞 ${contacto.telefono}`)
+  // Sin la dirección del patio: se da al agendar la visita, así el cliente escribe y el vendedor sabe que vino por él
+  if (contacto.telefono) l.push(`📞 ${contacto.telefono} · escríbeme para agendar tu visita y prueba de manejo`)
   return l.join('\n')
 }
 

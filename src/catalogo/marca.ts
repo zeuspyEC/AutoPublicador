@@ -1,5 +1,4 @@
-// Identidad del negocio en los PDF: nombre, logo y contacto. El teléfono y la ubicación salen del perfil y los ajustes
-// guardados en ESTE teléfono (nunca se escriben en el código): cada vendedor exporta con sus propios datos.
+// Identidad del negocio en los PDF: nombre, logo y contacto. El teléfono sale del perfil guardado en ESTE teléfono (nunca se escriben en el código): cada vendedor exporta con sus propios datos.
 import { almacen, guardarJson, leerJson } from '../servicios/almacen'
 import { normalizarTelefono, telefonoValido } from '../dominio/telefono'
 import logo from './marca/logo.png'
@@ -12,7 +11,6 @@ export interface Contacto {
   negocio: string
   telefono: string // «098 765 4321» (para leer), vacío si no hay
   whatsapp: string // https://wa.me/593…, vacío si no hay
-  ubicacion: string
   horario: string
 }
 
@@ -24,7 +22,6 @@ export const telefonoLegible = (t: string) => {
 
 export function contacto(): Contacto {
   const perfil = almacen.perfil()
-  const ajustes = almacen.ajustes()
   let negocio = NEGOCIO_PREDETERMINADO
   negocio = leerJson<{ negocio?: string }>(CLAVE, {}).negocio || negocio
   const t = perfil?.telefono ?? ''
@@ -32,7 +29,6 @@ export function contacto(): Contacto {
     negocio,
     telefono: t ? telefonoLegible(t) : '',
     whatsapp: telefonoValido(t) ? `https://wa.me/593${normalizarTelefono(t).slice(1)}` : '',
-    ubicacion: ajustes.ubicacion,
     horario: perfil?.horario ?? '',
   }
 }
@@ -43,9 +39,10 @@ export function guardarTelefono(t: string) {
   almacen.guardarPerfil({ nombre: p?.nombre ?? '', estiloTelefono: p?.estiloTelefono ?? 'guiones', horario: p?.horario ?? '', telefono: t })
 }
 
-/** La ubicación es la misma de AutoPublicador (Ajustes): se cambia en los dos lados a la vez. */
-export function guardarUbicacion(ubicacion: string) {
-  if (ubicacion) almacen.guardarAjustes({ ...almacen.ajustes(), ubicacion })
+/** Enlace de WhatsApp al vendedor con un mensaje ya escrito (qué vehículo y que viene del catálogo). */
+export function whatsappCon(c: Pick<Contacto, 'whatsapp'>, mensaje?: string): string | undefined {
+  if (!c.whatsapp) return undefined
+  return mensaje ? `${c.whatsapp}?text=${encodeURIComponent(mensaje)}` : c.whatsapp
 }
 
 export function guardarNegocio(negocio: string) {

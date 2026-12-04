@@ -14,23 +14,58 @@ async function fotosQueNoCargan(hoja: HTMLElement): Promise<number> {
   return listas.filter((x) => !x).length
 }
 
+// Peso: el texto en JPEG necesita calidad y resolución altas para verse nítido, pero las fotos no (a 1,5× y 0,75 no se
+// distingue del original y pesan la mitad). Por eso cada hoja se dibuja UNA vez y se guarda en dos capas: el fondo
+// (texto, colores, logos) en alta calidad, con el hueco de las fotos en blanco, y cada foto encima, recortada de ese
+// mismo dibujo (con sus esquinas y etiquetas), más liviana. Medido con el catálogo real (24 vehículos, 50 hojas):
+// 35 MB → ~16 MB sin diferencia visible.
+export const CALIDAD = { escala: 2, fondo: 0.8, foto: 0.75, escalaFoto: 0.75 }
+const MARGEN_FOTO = 8 // px del dibujo: el hueco en blanco queda 8 px por dentro de la foto (un bloque JPEG), sin halos
+
+/** Recuadros (en px de la hoja, 794 × 1123) de las fotos de los vehículos: la foto principal y las de la galería. */
+function recuadrosDeFotos(hoja: HTMLElement): { x: number; y: number; w: number; h: number }[] {
+  const caja = hoja.getBoundingClientRect()
+  const escala = caja.width / HOJA.ancho
+  return [...hoja.querySelectorAll<HTMLElement>('.h-foto:not(.sin-foto), .h-fotos figure')].map((el) => {
+    const r = el.getBoundingClientRect()
+    return { x: (r.left - caja.left) / escala, y: (r.top - caja.top) / escala, w: r.width / escala, h: r.height / escala }
+  }).filter((r) => r.w > 20 && r.h > 20)
+}
+
 export async function generarPdf(hojas: HTMLElement[], titulo: string, avance?: (hecho: number, total: number) => void): Promise<{ pdf: Blob; sinCargar: number }> {
-  const [{ jsPDF }, { toJpeg, getFontEmbedCSS }] = await Promise.all([import('jspdf'), import('html-to-image')])
+  const [{ jsPDF }, { toCanvas, getFontEmbedCSS }] = await Promise.all([import('jspdf'), import('html-to-image')])
   await document.fonts.ready
   // Las fuentes se incrustan una sola vez para todas las hojas
   const fontEmbedCSS = await getFontEmbedCSS(hojas[0]).catch(() => '')
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
   pdf.setProperties({ title: titulo.normalize('NFD').replace(/\p{M}/gu, ''), creator: 'AutoPublicador' }) // los metadatos del PDF no admiten tildes
+  const R = CALIDAD.escala
+  const aMm = MM.ancho / (HOJA.ancho * R) // px del dibujo → mm
   let sinCargar = 0
   for (const [i, hoja] of hojas.entries()) {
     avance?.(i, hojas.length)
     sinCargar += await fotosQueNoCargan(hoja)
-    const imagen = await toJpeg(hoja, {
-      quality: 0.9, pixelRatio: 2, backgroundColor: '#ffffff', fontEmbedCSS, cacheBust: false, imagePlaceholder: SIN_FOTO,
+    const dibujo = await toCanvas(hoja, {
+      pixelRatio: R, backgroundColor: '#ffffff', fontEmbedCSS, cacheBust: false, imagePlaceholder: SIN_FOTO,
       width: HOJA.ancho, height: HOJA.alto, style: { transform: 'none', margin: '0', boxShadow: 'none' },
     })
+    const fotos = recuadrosDeFotos(hoja).map((r) => ({ x: Math.round(r.x * R), y: Math.round(r.y * R), w: Math.round(r.w * R), h: Math.round(r.h * R) }))
+    const fondo = document.createElement('canvas')
+    fondo.width = dibujo.width; fondo.height = dibujo.height
+    const g = fondo.getContext('2d')!
+    g.drawImage(dibujo, 0, 0)
+    g.fillStyle = '#ffffff'
+    for (const f of fotos) g.fillRect(f.x + MARGEN_FOTO, f.y + MARGEN_FOTO, f.w - 2 * MARGEN_FOTO, f.h - 2 * MARGEN_FOTO)
     if (i) pdf.addPage('a4', 'portrait')
-    pdf.addImage(imagen, 'JPEG', 0, 0, MM.ancho, MM.alto, undefined, 'FAST')
+    pdf.addImage(fondo.toDataURL('image/jpeg', CALIDAD.fondo), 'JPEG', 0, 0, MM.ancho, MM.alto, undefined, 'FAST')
+    for (const f of fotos) {
+      const c = document.createElement('canvas')
+      c.width = Math.max(1, Math.round(f.w * CALIDAD.escalaFoto)); c.height = Math.max(1, Math.round(f.h * CALIDAD.escalaFoto))
+      const cg = c.getContext('2d')!
+      cg.imageSmoothingQuality = 'high'
+      cg.drawImage(dibujo, f.x, f.y, f.w, f.h, 0, 0, c.width, c.height)
+      pdf.addImage(c.toDataURL('image/jpeg', CALIDAD.foto), 'JPEG', f.x * aMm, f.y * aMm, f.w * aMm, f.h * aMm, undefined, 'FAST')
+    }
     const caja = hoja.getBoundingClientRect()
     const escala = caja.width / HOJA.ancho // la vista previa puede estar reducida en el celular
     hoja.querySelectorAll<HTMLElement>('[data-enlace]').forEach((e) => {
@@ -41,6 +76,20 @@ export async function generarPdf(hojas: HTMLElement[], titulo: string, avance?: 
   }
   avance?.(hojas.length, hojas.length)
   return { pdf: pdf.output('blob'), sinCargar }
+}
+
+const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+
+/**
+ * Nombre del PDF tal como lo ve el cliente en WhatsApp: «Catálogo para Juan Pérez - Tu Primer Carro - 4 dic 2026.pdf»
+ * (o «Catálogo Tu Primer Carro - 4 dic 2026.pdf» sin destinatario). Se quitan los caracteres que Android o Windows no
+ * admiten en un nombre de archivo.
+ */
+export function nombrePdf(negocio: string, para: string, fecha = new Date()): string {
+  const limpio = (t: string) => t.replace(/[\\/:*?"<>|#%{}\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim()
+  const n = limpio(negocio) || 'Catálogo', p = limpio(para)
+  const dia = `${fecha.getDate()} ${MESES[fecha.getMonth()]} ${fecha.getFullYear()}`
+  return `${p ? `Catálogo para ${p} - ${n}` : `Catálogo ${n}`} - ${dia}.pdf`
 }
 
 interface PuenteApk { compartirArchivo?: (base64: string, nombre: string, tipo: string) => void }

@@ -24,8 +24,8 @@ import { unidadAlHistorial } from '../servicios/sincronizar'
 import { CAMPOS_PENDIENTE, completarUnidad, pendientes } from '../dominio/pendientes'
 import { Pendientes } from '../componentes/Pendientes'
 import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
-import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion } from './marca'
-import { entregarArchivo, generarPdf, HOJA, puedeEntregar } from './pdf'
+import { contacto as leerContacto, guardarNegocio, guardarTelefono } from './marca'
+import { entregarArchivo, generarPdf, HOJA, nombrePdf, puedeEntregar } from './pdf'
 import { alternarEnMiPdf, paraMiPdf, useFotosFuera } from './miSeleccion'
 import { anotarUso } from '../servicios/uso'
 import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado } from './repositorio'
@@ -161,7 +161,7 @@ export function Catalogo() {
       {cola.noAceptados.length > 0 && <NoAceptados lista={cola.noAceptados} repo={repo} />}
       {repo.tipo === 'servidor' && configServidor() && <RevisionCatalogo c={configServidor()!} alCambiar={() => setRepo(crearRepositorio())} />}
       {/* key: si los datos cambian en AutoPublicador (otra pestaña), los campos se rehacen con lo nuevo al instante */}
-      <DatosNegocio key={`${contacto.negocio}|${contacto.telefono}|${contacto.ubicacion}`} contacto={contacto} alCambiar={() => setContacto(leerContacto())} />
+      <DatosNegocio key={`${contacto.negocio}|${contacto.telefono}`} contacto={contacto} alCambiar={() => setContacto(leerContacto())} />
       <Agregar lista={lista} repo={repo} setLista={setLista} setSeleccion={setSeleccion} setAviso={setAviso} />
       {aviso && <p className="aviso" role="status">{aviso} <button type="button" className="enlace" onClick={() => setAviso('')}>Cerrar</button></p>}
 
@@ -249,20 +249,16 @@ function Conexion({ repo, conexion, cola, alCambiar, setAviso }: { repo: Reposit
 function DatosNegocio({ contacto, alCambiar }: { contacto: ReturnType<typeof leerContacto>; alCambiar: () => void }) {
   const [tel, setTel] = useState(almacen.perfil()?.telefono ?? '')
   const [negocio, setNegocio] = useState(contacto.negocio)
-  const [ubicacion, setUbicacion] = useState(contacto.ubicacion)
   return (
     <section className="tarjeta" aria-labelledby="t-negocio">
       <h2 id="t-negocio">Tus datos en el PDF</h2>
-      <p className="ayuda">Salen en cada hoja junto al logo. Tu nombre no aparece: solo el negocio, tu número y la ubicación. Son los mismos de AutoPublicador.</p>
+      <p className="ayuda">Salen en cada hoja junto al logo. Tu nombre no aparece: solo el negocio y tu número. La dirección del patio no sale: el cliente te escribe para agendar la visita y así sabes que vino por ti.</p>
       <div className="campos-negocio">
         <label className="campo"><span>Negocio</span>
           <input id="negocio" className="entrada" value={negocio} onChange={(e) => setNegocio(e.target.value)} onBlur={() => { guardarNegocio(negocio.trim()); alCambiar() }} />
         </label>
         <label className="campo"><span>Número de WhatsApp</span>
           <input id="telefono-negocio" className="entrada" inputMode="tel" value={tel} placeholder="09…" onChange={(e) => setTel(e.target.value)} onBlur={() => { guardarTelefono(tel.trim()); alCambiar() }} />
-        </label>
-        <label className="campo"><span>Ubicación</span>
-          <input id="ubicacion-negocio" className="entrada" value={ubicacion} onChange={(e) => setUbicacion(e.target.value)} onBlur={() => { guardarUbicacion(ubicacion.trim()); alCambiar() }} />
         </label>
       </div>
       {!contacto.telefono && <p className="aviso">Escribe tu número para que el cliente pueda tocarlo en el PDF y escribirte por WhatsApp.</p>}
@@ -878,8 +874,8 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
     if (!hojas.length) return
     setResultado('')
     try {
-      const nombre = `Catalogo ${contacto.negocio} ${new Date().toISOString().slice(0, 10)}.pdf`.replace(/\s+/g, '-')
-      const { pdf: blob, sinCargar } = await generarPdf(hojas, `Catálogo · ${contacto.negocio}`, (h, t) => setTrabajando(h < t ? `Preparando hoja ${h + 1} de ${t}…` : 'Guardando…'))
+      const nombre = nombrePdf(contacto.negocio, para)
+      const { pdf: blob, sinCargar } = await generarPdf(hojas, nombre.replace(/\.pdf$/, ''), (h, t) => setTrabajando(h < t ? `Preparando hoja ${h + 1} de ${t}…` : 'Guardando…'))
       const r = await entregarArchivo(blob, nombre, compartir)
       if (r !== 'cancelado') anotarUso('catalogo', 'pdf-generado', { valor: elegidos.length, detalle: { hojas: total, galeria, entrega: r, mb: Math.round(blob.size / 104857.6) / 10 } })
       const fotos = sinCargar ? ` Ojo: ${sinCargar} ${sinCargar === 1 ? 'foto no cargó y salió' : 'fotos no cargaron y salieron'} como recuadro gris (¿sin señal o el servidor reiniciándose?): vuelve a generarlo en un momento.` : ''

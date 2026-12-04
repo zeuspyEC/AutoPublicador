@@ -256,8 +256,8 @@
 .h-pie-tel > svg { width: 26px; height: 26px; background: var(--tpc-amarillo); color: var(--tpc-marino); border-radius: 50%; padding: 5px; }
 .h-pie-tel span { display: grid; line-height: 1; }
 .h-pie-tel small { font-family: 'Barlow', sans-serif; font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #fff; margin-bottom: 2px; }
-.h-pie-lugar { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
-.h-pie-lugar svg { color: var(--tpc-amarillo); width: 16px; height: 16px; }
+.h-pie-cita { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.h-pie-cita svg { color: var(--tpc-amarillo); width: 16px; height: 16px; }
 .h-pie-pagina { display: grid; text-align: right; font-size: 11.5px; }
 .h-pie-pagina strong { font-family: 'Barlow Condensed', sans-serif; font-style: italic; font-weight: 800; font-size: 17px; text-transform: uppercase; letter-spacing: .03em; }
 .h-pie-pagina span { color: #c9d3ee; }

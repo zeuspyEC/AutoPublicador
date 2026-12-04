@@ -1,4 +1,6 @@
 import { precio } from '../dominio/formato'
+import { nombrePdf } from './pdf'
+import { whatsappCon } from './marca'
 import { describe, expect, it } from 'vitest'
 import type { Publicacion } from '../servicios/almacen'
 import { VEHICULO_VACIO } from '../dominio/tipos'
@@ -87,7 +89,7 @@ describe('catálogo: ficha, cuentas y razones', () => {
     const c = cuentasDe(u)
     expect(c).toMatchObject({ consultado: true, sinConfirmar: true, pendientes: 0 })
     expect(razonesDe(u, c).join(' ')).not.toMatch(/Sin valores pendientes/)
-    expect(textoWhatsApp([u], { telefono: '0987654321', ubicacion: '' }, 'Tu Primer Carro')).not.toMatch(/sin valores pendientes/)
+    expect(textoWhatsApp([u], { telefono: '0987654321' }, 'Tu Primer Carro')).not.toMatch(/sin valores pendientes/)
     expect(filtrar([u], { ...FILTRO_VACIO, sinDeudas: true })).toEqual([])
   })
   it('deudas aparte: total = precio + pendientes; incluidas: total = precio', () => {
@@ -128,7 +130,7 @@ describe('catálogo: elegir y enviar', () => {
     expect(ordenar(lista, 'precio-desc').map((u) => u.precio)).toEqual([4490, 3990, 2550])
   })
   it('texto para WhatsApp con precios, deudas y contacto', () => {
-    const t = textoWhatsApp(lista.slice(0, 2), { telefono: '098 765 4321', ubicacion: 'Quito' }, 'Mi Negocio')
+    const t = textoWhatsApp(lista.slice(0, 2), { telefono: '098 765 4321' }, 'Mi Negocio')
     expect(t).toContain('*MI NEGOCIO*')
     expect(t).toContain('1. Mitsubishi Galant 1995 — *$2.550* · sin valores pendientes')
     expect(t).toContain('2. Chevrolet Corsa 5P A/C 1.4L 2002 — *$3.990* + $121,63 de valores pendientes en el SRI')
@@ -165,7 +167,7 @@ describe('catálogo: AMT Quito (servidor propio) y relación con AutoPublicador'
       'Marca, modelo y año verificados en 3 fuentes oficiales: SRI, ATM y AMT.',
       'Kilometraje registrado en la revisión técnica: 175.729 km (10/06/2025).',
     ]))
-    expect(textoWhatsApp([u], { telefono: '', ubicacion: '' }, 'X')).toContain('Datos verificados en el SRI, la ATM y la AMT.')
+    expect(textoWhatsApp([u], { telefono: '' }, 'X')).toContain('Datos verificados en el SRI, la ATM y la AMT.')
   })
   it('ficha: kilometraje de la RTV si el vendedor no escribió otro, revisión técnica y tipo de la AMT', () => {
     const d = Object.fromEntries(fichaDe(unidad({ amt: amt([['2025-06-10', 'APROBADO', 175729]]) })).datos)
@@ -232,5 +234,25 @@ describe('precio con error de dedo', () => {
     expect(problemaPrecio('4.5OO')).toMatch(/letras/)
     expect(problemaPrecio('4.5')).toMatch(/precio completo/)
     expect(['4.500', '4500', '$ 12.900', '3990,50', ''].map(problemaPrecio)).toEqual(['', '', '', '', ''])
+  })
+})
+
+describe('lo que recibe el cliente (PDF y lista)', () => {
+  it('el nombre del PDF dice para quién es, el negocio y la fecha legible', () => {
+    const dia = new Date(2026, 11, 4)
+    expect(nombrePdf('Tu Primer Carro', 'Juan Pérez', dia)).toBe('Catálogo para Juan Pérez - Tu Primer Carro - 4 dic 2026.pdf')
+    expect(nombrePdf('Tu Primer Carro', '  ', dia)).toBe('Catálogo Tu Primer Carro - 4 dic 2026.pdf')
+    expect(nombrePdf('Tu Primer Carro', 'Ana/Luis: "VIP"?', dia)).toBe('Catálogo para Ana Luis VIP - Tu Primer Carro - 4 dic 2026.pdf')
+  })
+  it('el WhatsApp de cada ficha lleva escrito qué vehículo le interesa', () => {
+    const c = { whatsapp: 'https://wa.me/593987654321' }
+    expect(whatsappCon({ whatsapp: '' }, 'x')).toBeUndefined()
+    expect(whatsappCon(c)).toBe(c.whatsapp)
+    expect(whatsappCon(c, 'Hola, me interesa')).toBe('https://wa.me/593987654321?text=Hola%2C%20me%20interesa')
+  })
+  it('la lista para WhatsApp no da la dirección del patio: invita a escribir', () => {
+    const t = textoWhatsApp([{ ...UNIDAD_VACIA, placa: 'ABC1234', precio: 4500 }], { telefono: '098 765 4321' }, 'X')
+    expect(t).not.toContain('📍')
+    expect(t).toContain('📞 098 765 4321 · escríbeme para agendar tu visita y prueba de manejo')
   })
 })

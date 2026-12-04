@@ -5,19 +5,18 @@ import { nivelDeVerificacion } from '../placas/informe'
 import { dinero, precio } from '../dominio/formato'
 import { SRI_PAGINA } from '../servicios/placa'
 import { cuentasDe, esMoto, fichaDe, FILAS_PORTADA, fuentesDe, listaFuentes, razonesDe, type Unidad } from './inventario'
-import { LOGO, type Contacto } from './marca'
+import { LOGO, whatsappCon, type Contacto } from './marca'
 
 export interface Comun { contacto: Contacto; fecha: string; ventajas: string[] }
 
 const Icono = {
   telefono: <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1l-2.3 2.2Z" /></svg>,
-  lugar: <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z" /></svg>,
   reloj: <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 10.4 3.5 2.1-.8 1.3L11 13V7h2v5.4Z" /></svg>,
   check: <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m9.5 16.2-4.2-4.2-1.4 1.4 5.6 5.6 11-11-1.4-1.4z" /></svg>,
   escudo: <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Zm-1.3 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.9-4.9 1.4 1.4-6.3 6.3Z" /></svg>,
 }
 
-function Hoja({ clase, n, total, contacto, fecha, children, sinPie }: { clase: string; n: number; total: number; contacto: Contacto; fecha: string; children: ReactNode; sinPie?: boolean }) {
+function Hoja({ clase, n, total, contacto, fecha, children, sinPie, mensaje }: { clase: string; n: number; total: number; contacto: Contacto; fecha: string; children: ReactNode; sinPie?: boolean; mensaje?: string }) {
   return (
     <section className={`hoja ${clase}`} aria-label={`Hoja ${n} de ${total}`}>
       <img className="h-agua" src={LOGO} alt="" aria-hidden="true" />
@@ -25,15 +24,25 @@ function Hoja({ clase, n, total, contacto, fecha, children, sinPie }: { clase: s
       {!sinPie && <footer className="h-pie">
         <div className="h-pie-contacto">
           {contacto.telefono && (
-            <span className="h-pie-tel" data-enlace={contacto.whatsapp || undefined}>{Icono.telefono}<span><small>WhatsApp y llamadas</small>{contacto.telefono}</span></span>
+            <span className="h-pie-tel" data-enlace={whatsappCon(contacto, mensaje)}>{Icono.telefono}<span><small>{mensaje ? 'Escríbeme por este vehículo' : 'WhatsApp y llamadas'}</small>{contacto.telefono}</span></span>
           )}
-          {contacto.ubicacion && <span className="h-pie-lugar">{Icono.lugar}{contacto.ubicacion}</span>}
+          {contacto.telefono && <span className="h-pie-cita">{Icono.reloj}Agenda tu visita y prueba de manejo</span>}
         </div>
         <div className="h-pie-pagina"><strong>{contacto.negocio}</strong><span>{fecha} · Hoja {n} de {total}</span></div>
       </footer>}
     </section>
   )
 }
+
+/** Mensaje que el cliente ya tiene escrito al tocar el WhatsApp de una ficha: el vendedor sabe qué vehículo le interesa
+ * y que vino por SU catálogo (la dirección del patio no sale en el PDF: se da por WhatsApp al agendar la visita). */
+export function mensajeVehiculo(u: Unidad, numero: number): string {
+  const f = fichaDe(u)
+  const nombre = [f.marca, f.modelo, f.anio].filter(Boolean).join(' ')
+  return `Hola, vi en el catálogo el vehículo ${String(numero).padStart(2, '0')}${nombre ? `, ${nombre}` : ''} (placa ${u.placa}), y me interesa. ¿Cuándo puedo ir a verlo?`
+}
+
+export const mensajePortada = (para: string) => `Hola${para ? `, soy ${para}` : ''}. Vi el catálogo que me enviaste y me interesa un vehículo.`
 
 function Chapa({ placa, grande }: { placa: string; grande?: boolean }) {
   return <span className={`h-chapa${grande ? ' grande' : ''}`}><small>ECUADOR</small>{placa}</span>
@@ -65,9 +74,9 @@ export function Portada({ unidades, indice, para, comun, total }: { unidades: Un
         <p>Cada vehículo tiene su ficha con los datos técnicos, los valores pendientes en el SRI y el total para tenerlo al día, consultados en fuentes oficiales: puedes verificarlos con la placa.</p>
       </div>
       <div className="h-llamada">
-        {contacto.telefono && <span className="h-llamada-tel" data-enlace={contacto.whatsapp || undefined}>{Icono.telefono}<span><small>Escríbenos o llámanos</small>{contacto.telefono}</span></span>}
+        {contacto.telefono && <span className="h-llamada-tel" data-enlace={whatsappCon(contacto, mensajePortada(para))}>{Icono.telefono}<span><small>Escríbenos o llámanos</small>{contacto.telefono}</span></span>}
         <span className="h-llamada-datos">
-          {contacto.ubicacion && <em>{Icono.lugar}{contacto.ubicacion}</em>}
+          {contacto.telefono && <em>{Icono.check}Agenda tu visita y prueba de manejo por WhatsApp</em>}
           {contacto.horario && <em>{Icono.reloj}{contacto.horario}</em>}
           <em className="h-llamada-hojas">{total} hojas · {comun.fecha}</em>
         </span>
@@ -147,7 +156,7 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
   const verificada = !!u.consulta && nivelDeVerificacion({ ...u.consulta, amt: u.amt }) === 'verificada'
   const fuentes = fuentesDe(u)
   return (
-    <Hoja clase="h-ficha" n={n} total={total} contacto={comun.contacto} fecha={comun.fecha}>
+    <Hoja clase="h-ficha" n={n} total={total} contacto={comun.contacto} fecha={comun.fecha} mensaje={mensajeVehiculo(u, numero)}>
       <Cabecera contacto={comun.contacto} titulo="Ficha del vehículo" subtitulo={`Vehículo ${String(numero).padStart(2, '0')} del catálogo`} placa={u.placa} />
       <div className="h-cuerpo" ref={cuerpo}>
         <div className="h-heroe">
@@ -236,7 +245,7 @@ export function HojaGaleria({ u, fotos, numero, n, total, comun }: { u: Unidad; 
   const lista = fotos.slice(0, 12)
   const sobran = fotos.length - lista.length
   return (
-    <Hoja clase="h-ficha h-galeria" n={n} total={total} contacto={comun.contacto} fecha={comun.fecha}>
+    <Hoja clase="h-ficha h-galeria" n={n} total={total} contacto={comun.contacto} fecha={comun.fecha} mensaje={mensajeVehiculo(u, numero)}>
       <Cabecera contacto={comun.contacto} titulo="Fotos del vehículo" subtitulo={`${[f.marca, f.modelo, f.anio].filter(Boolean).join(' ')} · vehículo ${String(numero).padStart(2, '0')}`} placa={u.placa} />
       <div className="h-cuerpo">
         <div className={`h-fotos g${lista.length}`}>
@@ -244,7 +253,7 @@ export function HojaGaleria({ u, fotos, numero, n, total, comun }: { u: Unidad; 
         </div>
         <div className="h-galeria-pie">
           <div><small>{f.marca} {f.modelo} {f.anio}</small><strong>{precio(u.precio)}</strong></div>
-          <p>¿Te gusta? <b>Ven a verlo en persona</b> o pide {sobran === 1 ? 'la otra foto' : sobran > 1 ? `las otras ${sobran} fotos` : 'más fotos'} y un video por WhatsApp.</p>
+          <p data-enlace={whatsappCon(comun.contacto, mensajeVehiculo(u, numero))}>¿Te gusta? <b>Escríbeme por WhatsApp</b> para agendar tu visita y prueba de manejo, o pide {sobran === 1 ? 'la otra foto' : sobran > 1 ? `las otras ${sobran} fotos` : 'más fotos'} y un video.</p>
         </div>
       </div>
     </Hoja>
