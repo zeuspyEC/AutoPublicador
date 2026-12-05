@@ -31,7 +31,8 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
 2. Se consultan las fuentes oficiales, completas lo que falte y agregas fotos. **Carros y motos por separado**: las
    motos llevan el cilindraje en cc y no piden puertas, tracción, transmisión ni combustible (con placa son a gasolina);
    el PDF de solo motos sale como «Catálogo de motos». **El vehículo se ve entero y centrado** en miniaturas y PDF aunque
-   la foto se haya tomado de prisa (lo detecta el servidor); si alguna no te gusta, «Ajustar encuadre» en esa foto.
+   la foto se haya tomado de prisa: lo detecta el servidor solo, sin que hagas nada. En fotos del interior o del motor
+   no se recorta (sale la foto completa).
 3. Elige **«Catálogo general»** o **«Para un cliente»** (con su nombre) y **comparte el PDF**: se prepara solo mientras
    miras la vista previa, así que al tocar «Compartir» sale al instante. Cada hoja lleva tu número con un mensaje de
    WhatsApp ya escrito (qué vehículo y qué placa) y solo el **sector** del patio, nunca la dirección exacta: el cliente

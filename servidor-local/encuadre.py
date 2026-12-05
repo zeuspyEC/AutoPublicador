@@ -27,8 +27,9 @@ except ImportError:  # pragma: no cover - depende del equipo
 
 # Clases de COCO que son vehículos: 2 carro, 3 moto, 5 bus, 7 camión/camioneta
 VEHICULOS = {2: "carro", 3: "moto", 5: "bus", 7: "camioneta"}
-VERSION_ENCUADRE = 1  # sube si cambia el criterio: las fotos se vuelven a analizar
+VERSION_ENCUADRE = 2  # sube si cambia el criterio: las fotos se vuelven a analizar (una vez). 2: fotos de cerca y de fondo
 PUNTAJE_MINIMO = 0.6  # ver protagonista()
+PUNTAJE_PRINCIPAL = 0.45  # vehículo grande, entero y central (ver protagonista())
 # YOLOX-tiny oficial (Megvii, release 0.1.1rc0). El comando del teléfono lo comprueba al bajarlo y el servidor al cargarlo.
 MODELO_SHA256 = "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7"
 MAX_PIXELES = 40_000_000
@@ -120,18 +121,48 @@ def _nms(cajas, puntajes, umbral: float) -> list[int]:
     return quedan
 
 
+BORDE = 0.03  # a menos de 3 % del borde, la caja «toca» ese borde de la foto
+
+
+def bordes_tocados(d: Deteccion, ancho: int, alto: int) -> int:
+    """Cuántos de los 4 bordes de la foto toca la caja (el vehículo sigue fuera de la foto por ese lado)."""
+    return ((d.x1 < BORDE * ancho) + (d.y1 < BORDE * alto) + (d.x2 > (1 - BORDE) * ancho) + (d.y2 > (1 - BORDE) * alto))
+
+
 def protagonista(detecciones: list[Deteccion], ancho: int, alto: int) -> Deteccion | None:
     """El vehículo que la foto quiere mostrar: grande, claro y cerca del centro. Un carro de fondo (pequeño o en el borde)
-    no gana a uno grande del centro. None si no hay ninguno claro (p. ej., fotos del interior o del motor)."""
+    no gana a uno grande del centro. None si no hay ninguno claro (p. ej., fotos del interior o del motor): entonces la
+    foto se muestra completa y centrada, nunca con un recorte equivocado.
+
+    Criterios medidos con las 302 fotos reales del catálogo (2026-12-05; hojas de contacto revisadas foto por foto):
+    · Foto de cerca (interior, puerta abierta, tablero, motor, rueda): el modelo ve «un carro» que llena la foto y toca 3 o
+      4 bordes y ocupa al menos la mitad (las 27 de cerca ocupan ≥ 75 %). Pasó en 27 fotos y las 27 eran de cerca; ninguna
+      exterior entera toca más de 2 (la moto de frente y la camioneta en foto vertical tocan 2). Una puerta abierta junto
+      al carro también toca 3 bordes pero ocupa poco: esa sola no cuenta. Esa foto queda completa y NO se busca otro vehículo dentro (sería uno visto por
+      la ventana o el del fondo).
+    · Vehículo cortado por el borde y lejos del centro (≥ 0,3): es de fondo o se ve por la ventana. Pasó en 5 fotos (3
+      motores/interiores y 2 exteriores donde se elegía el carro de al lado): las 5 estaban mal; ningún vehículo
+      principal bien elegido cumple las dos cosas a la vez.
+    """
+    for d in detecciones:  # foto de cerca: completa, sin recorte
+        if d.puntaje >= PUNTAJE_MINIMO and bordes_tocados(d, ancho, alto) >= 3 and d.area >= 0.5 * ancho * alto:
+            return None
     mejor, valor = None, 0.0
     for d in detecciones:
         fraccion = d.area / (ancho * alto)
         # Umbral medido con las 302 fotos reales (2026-12-05): los falsos «carro» en interiores, motor o el balde de una
         # camioneta (un carro visto por la ventana, el fondo) salen con puntaje 0,35–0,57; los vehículos de verdad, ≥ 0,6.
         # Si se rechaza uno verdadero, la foto queda centrada como antes: nunca peor que sin encuadre.
-        if d.puntaje < PUNTAJE_MINIMO or fraccion < 0.04:
-            continue
         cx, cy = (d.x1 + d.x2) / 2 / ancho, (d.y1 + d.y2) / 2 / alto
+        al_centro = ((cx - 0.5) ** 2 + (cy - 0.5) ** 2) ** 0.5
+        toca = bordes_tocados(d, ancho, alto)
+        # Un vehículo grande (≥ 15 %), entero (no toca bordes) y en el centro se acepta desde 0,45: así se recuperó el carro
+        # principal de una foto real (0,56) donde antes se elegía el de al lado; en las otras 301 no cambia nada
+        claro = toca == 0 and fraccion >= 0.15 and al_centro < 0.2 and d.puntaje >= PUNTAJE_PRINCIPAL
+        if (d.puntaje < PUNTAJE_MINIMO and not claro) or fraccion < 0.04:
+            continue
+        if toca and al_centro >= 0.3:
+            continue  # cortado por el borde y lejos del centro: de fondo
         cercania = 1 - min(1.0, ((cx - 0.5) ** 2 + (cy - 0.5) ** 2) ** 0.5 / 0.71) * 0.6
         v = fraccion ** 0.75 * d.puntaje * cercania
         if v > valor:

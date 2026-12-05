@@ -208,7 +208,7 @@ teléfono-servidor ──túnel de SALIDA (cloudflared)──┘  se registra co
   sola a la anterior. A mano: `autopublicador actualizar`.
 * **Encuadre de las fotos:** cada foto nueva se analiza sola en segundo plano (~0,5 s) para que el vehículo se vea centrado
   en el catálogo y el PDF; usa `python-numpy` y `python-onnxruntime` de Termux (los instala `autopublicador actualizar` o
-  `autopublicador dependencias`). En la app, «Ajustar encuadre» en cada foto lo corrige a mano.
+  `autopublicador dependencias`). Es solo automático: no hay que tocar nada en la app.
 * **Si Tailscale del teléfono se cae** (pasó el 2026-12-04: un día sin SSH por Tailscale): el vigilante intenta
   reconectarlo cada 10 minutos y `revisar` también. Si aun así no vuelve y estás en la misma Wi-Fi: `ssh autopublicador-casa`
   (SSH de rescate por la red de casa) y ahí `autopublicador revisar`. Si no estás en casa: abrir Tailscale en el teléfono.

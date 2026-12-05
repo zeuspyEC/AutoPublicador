@@ -53,10 +53,10 @@ if Image is not None:
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 5  # 5: encuadre de las fotos (campo «encuadre» y PUT /fotos/{placa}/{id}/encuadre) · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 5  # 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -688,8 +688,9 @@ class Almacen:
 
     # ── Encuadre (dónde está el vehículo de cada foto). En la columna «encuadre» (JSON):
     #    NULL = falta analizar · {"v":1,"ninguno":true} = analizada, sin vehículo claro (se muestra centrada)
-    #    {"x","y","w","h","clase","puntaje","v"} = automático · {"manual":true, "x"…} o {"manual":true,"ninguno":true} = lo
-    #    eligió una persona: el análisis automático nunca lo cambia.
+    #    {"x","y","w","h","clase","puntaje","v"} = vehículo encontrado. Todo es automático (no hay ajuste a mano): cada foto
+    #    que entra, venga de donde venga, queda en NULL y la analiza la tarea de fondo (encuadrar_pendientes). Si sube
+    #    VERSION_ENCUADRE, todas se vuelven a analizar una sola vez.
     def fotos_por_encuadrar(self, limite: int = 20) -> list[tuple[str, str]]:
         pendientes = []
         for ident, placa, en in self.db.execute("SELECT id, placa, encuadre FROM fotos ORDER BY creado DESC").fetchall():
@@ -700,23 +701,17 @@ class Almacen:
                     d = json.loads(en)
                 except ValueError:
                     d = {}
-                if not d.get("manual") and d.get("v") != enc.VERSION_ENCUADRE:
+                if d.get("v") != enc.VERSION_ENCUADRE:  # otro criterio (o un ajuste a mano de v0.31-0.32): se analiza de nuevo
                     pendientes.append((ident, placa))
             if len(pendientes) >= limite:
                 break
         return pendientes
 
-    def guardar_encuadre(self, placa: str, ident: str, valor: dict | None, manual: bool) -> bool:
-        """Guarda el encuadre. El automático nunca pisa uno manual. valor None con manual=False: vuelve a «falta analizar»."""
+    def guardar_encuadre(self, placa: str, ident: str, valor: dict | None) -> bool:
+        """Guarda el encuadre calculado. valor None: vuelve a «falta analizar»."""
         fila = self.db.execute("SELECT encuadre FROM fotos WHERE id=? AND placa=?", (ident, placa)).fetchone()
         if fila is None:
             return False
-        if not manual and valor is not None and fila[0]:
-            try:
-                if json.loads(fila[0]).get("manual"):
-                    return False
-            except ValueError:
-                pass
         self.db.execute("UPDATE fotos SET encuadre=? WHERE id=? AND placa=?", (None if valor is None else json.dumps(valor, ensure_ascii=False), ident, placa))
         self.db.commit()
         return True
@@ -1303,21 +1298,16 @@ async def subir_foto(request: web.Request):
 
 
 def encuadre_publico(texto: str | None) -> dict | None:
-    """Lo que ve la app del encuadre guardado: el rectángulo (si hay) y si lo eligió una persona."""
+    """Lo que ve la app del encuadre guardado: el rectángulo del vehículo, o None (foto completa y centrada)."""
     if not texto:
         return None
     try:
         d = json.loads(texto)
     except ValueError:
         return None
-    if d.get("ninguno"):
-        return {"ninguno": True, "manual": True} if d.get("manual") else None
-    if not all(isinstance(d.get(k), (int, float)) for k in ("x", "y", "w", "h")):
+    if d.get("ninguno") or not all(isinstance(d.get(k), (int, float)) for k in ("x", "y", "w", "h")):
         return None
-    r = {k: d[k] for k in ("x", "y", "w", "h")}
-    if d.get("manual"):
-        r["manual"] = True
-    return r
+    return {k: d[k] for k in ("x", "y", "w", "h")}
 
 
 # Lado corto mínimo que se puede pedir (múltiplos de 120 px): pocas versiones por foto y nunca más grandes que la original
@@ -1413,42 +1403,6 @@ async def borrar_foto(request: web.Request):
     return json_r({"ok": True})
 
 
-@con_clave
-@idempotente
-async def poner_encuadre(request: web.Request):
-    """Encuadre elegido por una persona (manda sobre el automático): {"x","y","w","h"} en fracciones de la foto,
-    {"ninguno": true} = mostrarla completa y centrada, {"auto": true} = volver al automático (se analiza de nuevo)."""
-    placa, ident = placa_de(request), request.match_info["id"]
-    if not ID_FOTO.fullmatch(ident):
-        return json_r({"error": "Foto no válida"}, 400)
-    try:
-        d = await request.json()
-    except ValueError:
-        return json_r({"error": "Datos no válidos"}, 400)
-    if not isinstance(d, dict):
-        return json_r({"error": "Datos no válidos"}, 400)
-    if d.get("auto") is True:
-        valor, manual = None, False
-    elif d.get("ninguno") is True:
-        valor, manual = {"manual": True, "ninguno": True}, True
-    else:
-        try:
-            x, y, w, h = (float(d[k]) for k in ("x", "y", "w", "h"))
-        except (KeyError, TypeError, ValueError):
-            return json_r({"error": "Faltan x, y, w y h (fracciones de la foto)."}, 400)
-        if not all(math.isfinite(v) for v in (x, y, w, h)) or x < 0 or y < 0 or w < 0.05 or h < 0.05 or x + w > 1.001 or y + h > 1.001:
-            return json_r({"error": "El encuadre debe quedar dentro de la foto (y no ser diminuto)."}, 400)
-        valor, manual = {"manual": True, "x": round(x, 4), "y": round(y, 4), "w": round(min(w, 1 - x), 4), "h": round(min(h, 1 - y), 4)}, True
-    alm = request.app[CLAVE_APP]
-    if not alm.guardar_encuadre(placa, ident, valor, manual):
-        return json_r({"error": "Foto no encontrada"}, 404)
-    if valor is None:
-        request.app[CLAVE_AVISO_ENCUADRE].set()
-    fotos = alm.fotos(placa)
-    await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": fotos}, request.headers.get("X-Cliente"))
-    return json_r(fotos)
-
-
 def encuadrador_del_telefono(carpeta: Path):
     """Analizador real (YOLOX en ONNX) si el equipo tiene numpy, onnxruntime, Pillow y el modelo; si no, None."""
     ruta = Path(os.environ.get("AP_MODELO_ENCUADRE", str(carpeta.parent / "modelos" / "yolox_tiny.onnx")))
@@ -1493,13 +1447,13 @@ async def encuadrar_pendientes(app: web.Application):
             for ident, placa in pendientes:
                 ruta = alm.ruta_foto(placa, ident)
                 # Se marca ANTES: si analizarla tumba el proceso (foto dañada o enorme), al reiniciar no se vuelve a intentar en bucle
-                alm.guardar_encuadre(placa, ident, {"v": enc.VERSION_ENCUADRE, "ninguno": True, "error": True}, manual=False)
+                alm.guardar_encuadre(placa, ident, {"v": enc.VERSION_ENCUADRE, "ninguno": True, "error": True})
                 try:
                     foco = await bucle.run_in_executor(ejecutor, analizar, ruta) if ruta.exists() else None
                     valor = foco or {"v": enc.VERSION_ENCUADRE, "ninguno": True}
                     fallos_seguidos = 0
                 except enc.ErrorModelo as ex:  # el MODELO no cargó (memoria, archivo): no es culpa de la foto, se reintenta después
-                    alm.guardar_encuadre(placa, ident, None, manual=False)
+                    alm.guardar_encuadre(placa, ident, None)
                     fallos_seguidos += 1
                     print(f"Encuadre: el modelo no está disponible ({ex}); se reintenta en {min(3600, 60 * fallos_seguidos)} s.", flush=True)
                     await asyncio.sleep(min(3600, 60 * fallos_seguidos))
@@ -1507,7 +1461,7 @@ async def encuadrar_pendientes(app: web.Application):
                 except Exception as ex:  # esa foto no se puede analizar (dañada): queda marcada para no reintentar en bucle
                     print(f"Encuadre: no se pudo analizar {placa}/{ident[:8]}: {ex}", flush=True)
                     valor = {"v": enc.VERSION_ENCUADRE, "ninguno": True, "error": True}
-                if alm.guardar_encuadre(placa, ident, valor, manual=False):
+                if alm.guardar_encuadre(placa, ident, valor):
                     tocadas.add(placa)
                 await asyncio.sleep(0.05)
             for placa in tocadas:
@@ -1582,6 +1536,7 @@ async def devolver_papelera(request: web.Request):
         return json_r({"error": str(e)}, 404)
     except ValueError as e:
         return json_r({"error": str(e)}, 409)
+    request.app[CLAVE_AVISO_ENCUADRE].set()  # sus fotos vuelven sin encuadre: se analizan ya, como las recién subidas
     await avisar(request.app, {"tipo": "todo"}, request.headers.get("X-Cliente"))
     return json_r(u)
 
@@ -1752,7 +1707,6 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_post("/fotos/{placa}", subir_foto)
     r.add_put("/fotos/{placa}/orden", ordenar_fotos)
     r.add_put("/fotos/{placa}/{id}/huella", poner_huella)
-    r.add_put("/fotos/{placa}/{id}/encuadre", poner_encuadre)
     r.add_get("/fotos/{placa}/{id}.jpg", ver_foto)
     r.add_delete("/fotos/{placa}/{id}", borrar_foto)
     r.add_get("/ws", tiempo_real)

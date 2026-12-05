@@ -70,7 +70,6 @@
     "POST /fotos/{placa}",
     "PUT /fotos/{placa}/orden",
     "PUT /fotos/{placa}/{id}/huella",
-    "PUT /fotos/{placa}/{id}/encuadre",
     "GET /fotos/{placa}/{id}.jpg",
     "DELETE /fotos/{placa}/{id}",
     "GET /ws",

@@ -1,7 +1,7 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-175 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-05 (v0.32.0).
+177 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-05 (v0.33.0).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
@@ -43,7 +43,9 @@
 | FOT-10 | Orden de fotos distinto entre teléfonos | Orden guardado en el servidor | Srv, App | — | B | Srv | ✔ (anterior) |
 | FOT-11 | Fotos pesadas en datos móviles | Miniaturas para la lista | Srv, App | — | M | Srv + E2E | ✔ 0.29 (`?lado=360`: ~45 KB en vez de ~400 KB) |
 | FOT-13 | En muchas fotos el vehículo queda pequeño, abajo o a un lado | Encuadre automático (YOLOX-tiny en el teléfono) en miniaturas, vista previa y PDF | Srv, App, Cat, Cmd | FOT-11 | M | Srv (53) + unitarias + producción (302 fotos) | ✔ 0.31 |
-| FOT-14 | Ningún detector acierta siempre | «Ajustar encuadre» por foto (manual, automático o completa), también sin conexión | App, Srv | FOT-13 | B | Srv + producción | ✔ 0.31 |
+| FOT-14 | Ningún detector acierta siempre | ~~«Ajustar encuadre» por foto~~ → reemplazado en 0.33 por FOT-15 (el dueño no quiere pasos a mano) | App, Srv | FOT-13 | B | — | ✖ quitado 0.33 |
+| FOT-15 | Interiores, motores y vehículos de fondo daban un recorte falso | Foto de cerca → completa; vehículo cortado en el borde y lejos del centro → no cuenta; grande, entero y central desde 0,45 | Srv | FOT-13 | M | 302 fotos reales: 32 cambian, todas bien; 270 iguales | ✔ 0.33 |
+| FOT-16 | Fotos devueltas de «Quitados» esperaban hasta 10 min su análisis | Se analizan al instante, como las subidas | Srv | FOT-13 | B | Srv | ✔ 0.33 |
 | FOT-12 | Fotos sin archivo o archivos sin registro pasaban inadvertidos | Detectados en la revisión | Srv | — | B | Srv | ✔ 0.22 |
 
 ## RES · Respaldos y recuperación
@@ -210,7 +212,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 
 ---
 
-**Resumen (contado de las filas, 2026-12-05):** 175 mejoras · 142 hechas · 6 parciales · 5 pendientes de una acción concreta · 22 en plan (fases B a F).
+**Resumen (contado de las filas, 2026-12-05):** 177 mejoras · 142 hechas · 2 quitadas · 6 parciales · 5 pendientes de una acción concreta · 22 en plan (fases B a F).
 
 ## AUD · Auditoría de punta a punta (v0.23)
 
@@ -254,4 +256,4 @@ Hallazgos de las cuatro revisiones de §0 de [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-P
 | AUD-34 | Un corte de red bloqueaba la actualización del teléfono para siempre («versión fallida») | Solo se marca si falló después de aplicarla | Tel | — | M | pruebas_comando.sh | ✔ 0.32 |
 | AUD-35 | Fotos del PDF que no llegaban salían como recuadro gris sin reintentar | Reintento solo, el PDF las espera y avisa si faltan | Cat | — | M | Vivo con servidor local | ✔ 0.32 |
 | AUD-36 | Botones de la cola y conflictos fallaban sin decir nada | El error se ve junto al botón | Cat | — | B | Revisión React + vivo | ✔ 0.32 |
-| AUD-37 | Encuadre con el servidor caído: diálogo congelado ~20 s | Responde al instante, queda «Por subir» y se envía solo | Cat | AUD-36 | B | Vivo: 0,1 s y sincronizado en 11 s | ✔ 0.32 |
+| AUD-37 | Encuadre con el servidor caído: diálogo congelado ~20 s | Sin efecto: el diálogo se quitó en 0.33 (FOT-15) | Cat | AUD-36 | B | — | ✖ quitado 0.33 |

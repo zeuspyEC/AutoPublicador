@@ -30,9 +30,9 @@ export function fotoAlTamano(url: string, lado: number): string {
   return `${url}?lado=${Math.ceil(lado / 120) * 120}`
 }
 
-/** Dónde está el vehículo de la foto (fracciones de la foto). Lo calcula el servidor (servidor-local/encuadre.py) o lo
- * elige una persona («manual», manda sobre el automático). `ninguno`: mostrar la foto completa y centrada. */
-export interface Encuadre { x?: number; y?: number; w?: number; h?: number; manual?: boolean; ninguno?: boolean }
+/** Dónde está el vehículo de la foto (fracciones de la foto). Lo calcula SOLO el servidor (servidor-local/encuadre.py) al
+ * subirse la foto, sin que nadie haga nada. `ninguno`: no hay un vehículo claro (interior, motor…): foto completa y centrada. */
+export interface Encuadre { x?: number; y?: number; w?: number; h?: number; ninguno?: boolean }
 /** Parte de la foto que se muestra en un recuadro (fracciones de la foto). */
 export interface Recorte { x: number; y: number; w: number; h: number }
 
