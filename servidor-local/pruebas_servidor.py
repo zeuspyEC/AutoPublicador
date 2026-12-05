@@ -123,6 +123,57 @@ class Api(AioHTTPTestCase):
         self.assertEqual((r.headers["X-Cache"], (await r.json())["placa"]), ("HIT", "ABC1234"))
 
 
+class FotosReducidas(AioHTTPTestCase):
+    """«?lado=N»: el PDF y las miniaturas piden solo los píxeles que muestran (una foto real de 1600 px).
+    Las versiones reducidas van fuera de la carpeta de datos (no entran en respaldos) y se borran con su foto."""
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.datos = Path(self.tmp.name) / "datos"  # como en el teléfono: ~/autopublicador/datos
+        app = s.crear_app(self.datos)
+        self.clave = app[s.CLAVE_ACCESO]
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.tmp.cleanup()
+
+    def test_lado_pedido(self):
+        self.assertEqual([s.lado_pedido(x) for x in (None, "", "abc", "0", "-5", "1", "820", "840", "841", "9999")],
+                         [0, 0, 0, 0, 0, 120, 840, 840, 960, 1560])
+
+    @unittest.skipIf(s.Image is None, "sin Pillow")
+    async def test_entrega_reducida_y_borra(self):
+        import io
+        from PIL import Image
+        b = io.BytesIO()
+        Image.new("RGB", (1600, 1200), (30, 90, 200)).save(b, "JPEG", quality=90)
+        original = b.getvalue()
+        h = {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io", "Content-Type": "image/jpeg"}
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-05"}, headers={k: v for k, v in h.items() if k != "Content-Type"})
+        r0 = await self.client.post("/fotos/ABC1234", data=original, headers=h)
+        f = await r0.json()
+        self.assertEqual(r0.status, 201, f)
+
+        r = await self.client.get(f["url"] + "?lado=820")
+        cuerpo = await r.read()
+        self.assertEqual(r.status, 200)
+        self.assertEqual(Image.open(io.BytesIO(cuerpo)).size, (1120, 840))  # lado corto 840 (múltiplo de 120)
+        self.assertLess(len(cuerpo), len(original))
+        self.assertIn("immutable", r.headers["Cache-Control"])
+        reducida = Path(self.tmp.name) / "fotos-reducidas" / "ABC1234" / f"{f['id']}.840.jpg"
+        self.assertTrue(reducida.exists())
+        self.assertFalse(list((self.datos / "fotos").rglob("*.840.jpg")))  # nada en la carpeta de datos
+
+        self.assertEqual(await (await self.client.get(f["url"] + "?lado=820")).read(), cuerpo)  # la segunda, de la caché
+        self.assertEqual(await (await self.client.get(f["url"] + "?lado=1560")).read(), original)  # no se agranda
+        self.assertEqual(await (await self.client.get(f["url"])).read(), original)
+        self.assertEqual(await (await self.client.get(f["url"] + "?lado=x")).read(), original)
+
+        self.assertEqual((await self.client.delete(f"/fotos/ABC1234/{f['id']}", headers=h)).status, 200)
+        self.assertFalse(reducida.exists())
+
+
 class ApiConsultasConClave(Api):
     """Teléfono-servidor o abierto a internet: las consultas también piden la clave."""
     async def get_application(self):

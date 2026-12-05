@@ -38,6 +38,11 @@ from pathlib import Path
 from typing import Any
 
 from comun import ahora_iso, ip_permitida, json_r, resumen_vehiculo  # compartido con admin.py y respaldos.py
+
+try:  # Reducir fotos al tamaño que se muestra (PDF y miniaturas). Opcional: sin Pillow se entrega la original.
+    from PIL import Image, ImageOps
+except ImportError:  # pragma: no cover - depende del teléfono
+    Image = ImageOps = None  # type: ignore[assignment]
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
@@ -679,6 +684,18 @@ class Almacen:
             raise ValueError("Foto no válida")
         return self.carpeta / "fotos" / placa / f"{ident}.jpg"
 
+    # Versiones reducidas de una foto (para el PDF y las miniaturas). Van FUERA de la carpeta de datos: no entran en
+    # respaldos, puntos ni en la copia visible, y si se borran se vuelven a generar solas en el siguiente pedido.
+    def ruta_reducida(self, placa: str, ident: str, lado: int) -> Path:
+        self.ruta_foto(placa, ident)  # valida placa e identificador
+        return self.carpeta.parent / "fotos-reducidas" / placa / f"{ident}.{lado}.jpg"
+
+    def borrar_reducidas(self, placa: str, ident: str) -> None:
+        carpeta = self.carpeta.parent / "fotos-reducidas" / placa
+        if carpeta.is_dir() and ID_FOTO.fullmatch(ident or ""):
+            for f in carpeta.glob(f"{ident}.*.jpg"):
+                f.unlink(missing_ok=True)
+
     def repetida(self, placa: str, sha: str, huella: str | None, contar_parecidas: bool) -> tuple[dict | None, str]:
         """¿Ese vehículo ya tiene esta foto? Igual byte a byte (sha256) o, si se pide, casi igual a la vista (huella)."""
         fotos = self.fotos(placa)
@@ -716,6 +733,7 @@ class Almacen:
             self.anotar_cambio(placa, "foto-quitada", {"id": ident}, origen)
         self.db.commit()
         self.ruta_foto(placa, ident).unlink(missing_ok=True)
+        self.borrar_reducidas(placa, ident)
         return n > 0
 
     def revisar_catalogo(self) -> dict:
@@ -1203,11 +1221,52 @@ async def subir_foto(request: web.Request):
     return json_r({**foto, "estado": "nueva"}, 201)
 
 
+# Lado corto mínimo que se puede pedir (múltiplos de 120 px): pocas versiones por foto y nunca más grandes que la original
+PASO_LADO, LADO_MIN, LADO_MAX = 120, 120, 1560
+
+
+def lado_pedido(texto: str | None) -> int:
+    """«?lado=820» → 840 (múltiplo de 120 hacia arriba, entre 120 y 1560); 0 si no se pidió o no es un número."""
+    if not texto or not texto.isdigit():
+        return 0
+    n = int(texto)
+    return 0 if n <= 0 else min(LADO_MAX, max(LADO_MIN, -(-n // PASO_LADO) * PASO_LADO))
+
+
+def reducir_foto(origen: Path, destino: Path, lado: int) -> bool:
+    """Guarda en «destino» la foto con su lado CORTO en «lado» px (calidad 85). False si no hace falta (la original ya
+    es igual o más chica) o si no se pudo: entonces se entrega la original."""
+    if Image is None:
+        return False
+    try:
+        with Image.open(origen) as im:
+            im = ImageOps.exif_transpose(im)
+            corto = min(im.size)
+            if corto <= lado:
+                return False
+            escala = lado / corto
+            im = im.convert("RGB").resize((round(im.width * escala), round(im.height * escala)), Image.LANCZOS)
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            parcial = destino.with_name(f"{destino.name}.{uuid.uuid4().hex[:8]}.parcial")  # uno por pedido: dos a la vez no se pisan
+            im.save(parcial, "JPEG", quality=85, optimize=True, progressive=True)
+            parcial.replace(destino)  # nunca queda una versión a medias con el nombre final
+            return True
+    except Exception:  # foto dañada, sin espacio…: se entrega la original
+        return False
+
+
 async def ver_foto(request: web.Request):
-    """Pública con su identificador (aleatorio e imposible de adivinar): así funciona en <img> y en el PDF."""
+    """Pública con su identificador (aleatorio e imposible de adivinar): así funciona en <img> y en el PDF.
+    Con «?lado=N» se entrega una versión con el lado corto en N px (redondeado a múltiplos de 120): el PDF y las
+    miniaturas piden solo los píxeles que muestran (una foto de 1600 px pesa ~400 KB; para una miniatura bastan ~30 KB)."""
     placa, ident = placa_de(request), request.match_info["id"]
-    if not ID_FOTO.fullmatch(ident) or not (ruta := request.app[CLAVE_APP].ruta_foto(placa, ident)).exists():
+    alm = request.app[CLAVE_APP]
+    if not ID_FOTO.fullmatch(ident) or not (ruta := alm.ruta_foto(placa, ident)).exists():
         return json_r({"error": "Foto no encontrada"}, 404)
+    if lado := lado_pedido(request.query.get("lado")):
+        reducida = alm.ruta_reducida(placa, ident, lado)
+        if reducida.exists() or await asyncio.get_running_loop().run_in_executor(None, reducir_foto, ruta, reducida, lado):
+            ruta = reducida
     datos = ruta.read_bytes()
     tipo = medidas_imagen(datos)[0] or "jpeg"
     return web.Response(body=datos, content_type=f"image/{tipo}", headers={"Cache-Control": "public, max-age=31536000, immutable",
