@@ -1,7 +1,7 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-140 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-02 (v0.24.0).
+167 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-05 (v0.30.0).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
@@ -37,11 +37,11 @@
 | FOT-04 | Un corte dejaba archivos a medias | Escritura atómica (`.parcial` + renombrar) | Srv | — | B | Srv | ✔ 0.22 |
 | FOT-05 | Fotos repetidas en un vehículo | Revisión lado a lado y «Quitar esta» | App, Srv | FOT-02 | B | E2E | ✔ 0.22 |
 | FOT-06 | Fotos antiguas sin huella | Se completan solas al revisar | App | FOT-02 | B | E2E (producción: 125/125) | ✔ 0.22 |
-| FOT-07 | Todos ven y usan las mismas fotos | Repertorio compartido + selección propia de cada vendedor | Srv, App, Cat | SEG-10 | A | Srv + E2E nuevos | ◇ C |
+| FOT-07 | Todos ven y usan las mismas fotos | Repertorio compartido + selección propia de cada vendedor | Srv, App, Cat | SEG-10 | A | Srv + E2E nuevos | ✔ 0.24 (cada vendedor deja fuera o dentro de SU PDF cada foto; `miSeleccion.ts`) |
 | FOT-08 | No se ve de dónde vino cada foto | Procedencia visible (dispositivo, fecha) | App | FOT-07 | B | E2E | ◐ (se guarda; falta mostrarla) |
 | FOT-09 | El límite de 15 fotos se descubre al fallar | Aviso antes de subir | App | — | B | Unitaria | ○ |
 | FOT-10 | Orden de fotos distinto entre teléfonos | Orden guardado en el servidor | Srv, App | — | B | Srv | ✔ (anterior) |
-| FOT-11 | Fotos pesadas en datos móviles | Miniaturas para la lista | Srv, App | — | M | Srv + E2E | ◇ D |
+| FOT-11 | Fotos pesadas en datos móviles | Miniaturas para la lista | Srv, App | — | M | Srv + E2E | ✔ 0.29 (`?lado=360`: ~45 KB en vez de ~400 KB) |
 | FOT-12 | Fotos sin archivo o archivos sin registro pasaban inadvertidos | Detectados en la revisión | Srv | — | B | Srv | ✔ 0.22 |
 
 ## RES · Respaldos y recuperación
@@ -145,6 +145,32 @@
 | CAT-06 | El PDF no muestra la rebaja | Precio anterior tachado (ahora que el servidor lo guarda) | Cat | MIG-08 | B | E2E | ✔ 0.23 |
 | CAT-07 | Un vehículo con datos de consulta incompletos (p. ej., guardado por una versión anterior) dejaba en blanco todo el catálogo | Se normaliza al leerlo del teléfono, del servidor y del tiempo real: la fuente que falte cuenta como «no encontrada» | App (inventario.ts, repositorio.ts) | — | B | inventario.test + captura real | ✔ 0.22 |
 
+## PDF · Rendimiento y calidad del PDF del catálogo (v0.26 a v0.30)
+
+Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta pública; detalle y cifras en la bitácora de
+[CONTEXTO.md](../CONTEXTO.md).
+
+| ID | Problema | Beneficio | Componentes | Depende de | Riesgo | Prueba | Estado |
+|---|---|---|---|---|---|---|---|
+| PDF-01 | PDF de 35 MB (24 vehículos) | Dos capas: texto 2× / 0,8 y fotos 1,5× / 0,75 → 19 MB sin diferencia visible | Cat | — | B | Comparación a 400 ppp | ✔ 0.26 |
+| PDF-02 | Nombre del archivo genérico; tildes cambiadas por «_» en WhatsApp | «Catalogo para Juan Perez - Tu Primer Carro - 5 dic 2026.pdf» sin tildes; «Catálogo general» o «Para un cliente» | Cat | — | B | Unitaria | ✔ 0.27 |
+| PDF-03 | Riesgo de publicar la dirección exacta | Solo el sector; aviso si se escribe una dirección (`pareceDireccion`) | Cat | — | B | Unitaria | ✔ 0.26.1 |
+| PDF-04 | El cliente escribía sin decir qué vehículo | WhatsApp con mensaje ya escrito (vehículo y placa) en cada ficha | Cat | — | B | Unitaria | ✔ 0.26 |
+| PDF-05 | Textos que se salían o partían (número, pie, portada) | Portada y pie se miden y ajustan en la hoja real | Cat | — | B | Medición en Chrome | ✔ 0.27 |
+| PDF-06 | Compartir dibujaba las 50 hojas al tocar | Hojas preparadas por adelantado y guardadas por la huella de su HTML | Cat | — | M | Medición | ✔ 0.27 |
+| PDF-07 | Al reabrir la app se dibujaba todo otra vez | Hojas guardadas en IndexedDB (`ap.pdf`) | Cat | PDF-06 | B | Medición (0,5 s) | ✔ 0.28 |
+| PDF-08 | El dibujo rápido fallaba SIEMPRE en producción (CSS compilado con «<») | CSS en CDATA y aviso en la consola si se usa el lento | Cat | — | B | App compilada + catálogo real | ✔ 0.29 |
+| PDF-09 | Fotos de 1600 px por internet para el PDF y las miniaturas | `?lado=N` en el servidor (Pillow, caché fuera de `datos`) | Srv, Cat, Cmd | — | M | Srv (foto real) + medición | ✔ 0.29 |
+| PDF-10 | Fotos que fallaban quedaban rotas en el PDF | Reintentos a los 2, 4 y 8 s | Cat | — | B | Medición (0 rotas) | ✔ 0.29 |
+| PDF-11 | ~290 fotos pedidas a la vez; el túnel rechaza más de ~200 | De a 8 en el orden de la página (`FotoServidor.tsx`) | Cat | — | B | Medición (0 rotas) | ✔ 0.30 |
+| PDF-12 | Fotos como base64 dentro del SVG (~3,3 s por hoja de fotos en celular) | Recortadas con `createImageBitmap` fuera del hilo principal y pintadas encima | Cat | — | M | Traza + comparación con la foto original | ✔ 0.30 |
+| PDF-13 | Compresión JPEG en el hilo principal | Trabajador en otro núcleo; lienzo entregado sin copiar | Cat | — | M | Traza | ✔ 0.30 |
+| PDF-14 | Armar el PDF tardaba más que la ventana de Chrome para compartir | PDF completo armado por adelantado; si tarda, «PDF listo: tocar para compartir» | Cat | PDF-06 | B | Medición (0,4 s) | ✔ 0.28 |
+| PDF-15 | El teléfono se actualizaba en pleno uso (fotos fallaban ~30 s) | Espera a que nadie use la app (máx. 12 h; luego de madrugada) | Cmd | — | B | pruebas_comando | ✔ 0.29 |
+| PDF-16 | Página abierta antes de publicar: «Failed to fetch … jspdf» | El trabajador sin conexión guarda todos los archivos y conserva la versión anterior; recarga si falta uno | App | — | B | Compilación + manual | ✔ 0.29 |
+| PDF-17 | Cifras medidas en PC (con CPU 4× lenta), no en el celular del dueño | Medir en su teléfono con el catálogo real | Cat | Acción del dueño | B | Manual | ○ |
+| PDF-18 | El túnel gratuito limita los pedidos simultáneos y no tiene garantía | Túnel con nombre (dominio propio) | Wkr, Cmd | Acción del dueño (dominio) | M | Producción | ◇ F |
+
 ## OBS · Registros y auditoría
 
 | ID | Problema | Beneficio | Componentes | Depende de | Riesgo | Prueba | Estado |
@@ -182,7 +208,7 @@
 
 ---
 
-**Resumen:** 118 mejoras · 70 hechas · 6 parciales · 4 pendientes de una acción concreta · 38 en plan (fases B a F).
+**Resumen (contado de las filas, 2026-12-05):** 167 mejoras · 134 hechas · 6 parciales · 5 pendientes de una acción concreta · 22 en plan (fases B a F).
 
 ## AUD · Auditoría de punta a punta (v0.23)
 

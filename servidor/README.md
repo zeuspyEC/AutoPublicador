@@ -55,6 +55,10 @@ DELETE /_puerta/registro   (baja)          GET /_puerta/estado → { conectado, 
 
 - Reenvía solo rutas de la app (`/salud`, `/catalogo`, `/fotos`, `/ws`, `/consulta`, `/amt`, `/placa`, `/AutoPublicador`),
   con la IP real del cliente (`X-AP-Cliente`) y la marca secreta (`X-AP-Puerta`); el servidor rechaza el túnel sin ella.
+- Pasa la consulta tal cual (`?lado=N` de las fotos reducidas llega al servidor).
 - Sin servidor: las consultas de placas las responde este Worker (sin AMT) y el catálogo dice «no disponible» (503).
+- **Límite medido (2026-12-05):** el túnel rápido gratuito de Cloudflare (`trycloudflare.com`) admite unos 200 pedidos en
+  curso; por encima los rechaza. Por eso la app pide las fotos de a 8 (`src/catalogo/FotoServidor.tsx`). Con un túnel con
+  nombre (dominio propio) ese límite no aplica; solo cambia `ORIGENES_PUERTA`.
 - Configurar: `npx wrangler kv namespace create PUERTA` (id en `wrangler.toml`) y `npx wrangler secret put PUERTA_SECRETO`.
 - Pruebas: `src/puerta.test.js` y `node pruebas/e2e/puerta.cjs` (runtime real con `wrangler dev`).

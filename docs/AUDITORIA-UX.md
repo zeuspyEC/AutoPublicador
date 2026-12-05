@@ -1,5 +1,10 @@
 # Auditoría de uso (ux-audit) — 2026-12-02
 
+> Registro histórico de esa fecha. **Seguimiento 2026-12-05:** el PDF del catálogo se midió con el catálogo REAL
+> (24 vehículos, 302 fotos) por la puerta pública y salieron fallas que esta auditoría no cubría (fotos rotas por el
+> límite del túnel, dibujo rápido que fallaba solo en la versión publicada, fotos a 1600 px por internet). Causas, cifras
+> y correcciones en la bitácora de [`CONTEXTO.md`](../CONTEXTO.md) (v0.29.0 y v0.30.0).
+
 Habilidad: `ux-audit` de jezweb/claude-skills (elegida con `find-skills` entre los críticos de apps: exige usar la app de
 verdad, con reglas que no se pueden rebajar). Se recorrió la app compilada servida por el servidor REAL en un puerto local,
 con datos temporales y placas inventadas; producción no se tocó.

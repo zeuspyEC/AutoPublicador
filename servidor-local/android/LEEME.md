@@ -15,8 +15,10 @@ Kali y su escritorio VNC siguen igual (`ESCRITORIO=1` los enciende junto con el 
 ```text
 Termux:Boot (al encender) → ~/.termux/boot/autopublicador → autopublicador iniciar
    ├─ termux-wake-lock (Android no duerme la CPU)
-   ├─ vigilante de AutoPublicador → servidor.py :8790   (reinicia si cae o si no responde 3 min; respaldo diario;
-   │                                                     avisa si cambia la red)
+   ├─ vigilante de AutoPublicador → servidor.py :8790   (reinicia si cae o si no responde 3 min; respaldo diario y
+   │                                                     puntos de restauración; avisa si cambia la red; cada 10 min:
+   │                                                     se actualiza solo a la versión publicada si nadie usa la app,
+   │                                                     y reconecta Tailscale si se cayó)
    ├─ vigilante del panel        → admin.py   :8799     (reinicia si cae o no responde; vuelve a encender SSH si está activado)
    ├─ túnel https de la APP (opcional, Cloudflare)       (nunca del panel)
    └─ SSH :8022 solo con llave (opcional)
@@ -40,8 +42,8 @@ Si ya estaba instalado, después basta con `autopublicador actualizar` (o el bot
 | **Termux:API** (F-Droid) + `pkg install termux-api` (ya lo hace el instalador) | Notificación fija, avisos de fallos, batería en el panel, wake-lock | F-Droid |
 | Batería **«Sin restricciones»** para Termux y Termux:Boot | Que Android no lo cierre con la pantalla apagada | Ajustes → Aplicaciones → Termux → Batería |
 | **Desactivar restricciones de procesos secundarios** (Android 12+) | Android 12+ cierra procesos «hijos» (los vigilantes) | Opciones de desarrollador; si no aparece: `adb shell settings put global settings_enable_monitor_phantom_procs false` |
-| Almacenamiento (`termux-setup-storage`, lo pide el instalador) | Copiar respaldos a mano si se quiere (los automáticos van a la carpeta privada `~/autopublicador/respaldos`; antes `~/autopublicador/respaldos (privada) · antes /sdcard/AutoPublicador/respaldos` | Diálogo de Android |
-| **Tailscale** (Play Store o F-Droid), sesión iniciada, «Siempre activa» | Administrar desde fuera de casa por VPN cifrada | App Tailscale → y en Ajustes → Red → VPN → Tailscale → «VPN siempre activa» |
+| Almacenamiento (`termux-setup-storage`, lo pide el instalador) | La **copia visible** (Almacenamiento interno → `AutoPublicador`: fotos por vehículo, copias completas y lista). Los respaldos automáticos van a la carpeta privada `~/autopublicador/respaldos` | Diálogo de Android |
+| **Tailscale** (Play Store o F-Droid), sesión iniciada, «Siempre activa» | Administrar desde fuera de casa por VPN cifrada. Si se desconecta, el vigilante la vuelve a conectar solo (orden de automatización de la app: `am broadcast -a com.tailscale.ipn.CONNECT_VPN -n com.tailscale.ipn/.IPNReceiver`) | App Tailscale → y en Ajustes → Red → VPN → Tailscale → «VPN siempre activa» |
 
 Qué **no** se puede sin root (y por eso no se intenta): reiniciar o apagar el teléfono, cambiar ajustes del sistema,
 instalar apps o leer datos de otras apps. El panel administra lo que vive en Termux.
@@ -140,7 +142,8 @@ Restaurar, desde el panel (**Respaldos y recuperación**) o en Termux:
    vuelven los ajustes y los usuarios del panel de ese momento.
 
 Las copias completas se restauran con `importar` (o «Restaurar» en el panel), que revisa la integridad, respalda antes
-lo actual y deja los datos anteriores en `datos.anterior`. Se guardan las últimas `GUARDAR_RESPALDOS` (14).
+lo actual y deja los datos anteriores en `datos.anterior`. Se guardan las últimas `GUARDAR_RESPALDOS` (7; los puntos de
+restauración cubren los 6 meses sin repetir fotos).
 
 ## 7. Pasar los datos de la PC al teléfono
 
@@ -151,9 +154,11 @@ Comprime `servidor-local\datos` de la PC, cópialo al teléfono y: `autopublicad
 ```text
 ~/autopublicador/codigo         código (git)               ~/autopublicador/app          app compilada
 ~/autopublicador/datos          catálogo, fotos, clave     ~/autopublicador/ajustes.conf configuración
+~/autopublicador/fotos-reducidas  versiones reducidas de las fotos (PDF y miniaturas; se regeneran solas, sin respaldo)
+~/autopublicador/respaldos      copias completas y puntos de restauración (privada de Termux)
 ~/autopublicador/admin          usuarios, auditoría, tareas, historial de configuración
-~/autopublicador/*.log          registros (app, panel, túnel, arranque)
-~/.termux/boot/autopublicador   arranque al encender       /sdcard/AutoPublicador/respaldos
+~/autopublicador/*.log          registros: registro.log (app y vigilante), tunel.log, admin.log, arranque.log, resucitador.log
+~/.termux/boot/autopublicador   arranque al encender       Almacenamiento interno/AutoPublicador  copia visible
 ```
 
 ## 8. Seguridad de la conexión (desde v0.20.4)
@@ -196,6 +201,13 @@ teléfono-servidor ──túnel de SALIDA (cloudflared)──┘  se registra co
 
 * **Nada.** Todo arranca solo al encender (Termux:Boot), los vigilantes lo levantan si se cae y el resucitador lo revisa
   cada 15 minutos. El PC puede estar apagado.
+* **Actualizaciones:** cuando se publica una versión nueva de la app (GitHub Pages, `version.txt`), el teléfono la toma
+  solo en unos 10 minutos, **pero espera a que nadie tenga la app abierta**: actualizar reinicia el servidor (~30 s sin
+  fotos ni catálogo). Si la espera pasa de 12 h, se actualiza de madrugada (1 a 5 h). Si la versión nueva falla, vuelve
+  sola a la anterior. A mano: `autopublicador actualizar`.
+* **Si Tailscale del teléfono se cae** (pasó el 2026-12-04: un día sin SSH por Tailscale): el vigilante intenta
+  reconectarlo cada 10 minutos y `revisar` también. Si aun así no vuelve y estás en la misma Wi-Fi: `ssh autopublicador-casa`
+  (SSH de rescate por la red de casa) y ahí `autopublicador revisar`. Si no estás en casa: abrir Tailscale en el teléfono.
 * Para ver cómo está: `autopublicador estado`. Para revisar TODO y reparar lo que falte: `autopublicador revisar`
   (también lo hace `autopublicador iniciar` al terminar, y el panel tiene «Revisar todo»).
 * El panel (`http://<ip-tailscale>:8799`) es para mirar y administrar; no hace falta abrirlo para que funcione.
