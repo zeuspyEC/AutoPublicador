@@ -115,12 +115,29 @@ en_terminal() { [ -t 1 ] && [ -z "${AP_DESDE_PANEL:-}" ]; }
 clave_visible() { if en_terminal; then clave; else echo "••••"; fi; }
 dato()   { "$VENV/bin/python" -c "import json,sys; d=json.load(sys.stdin); print(d.get('$1', ''))" 2>/dev/null; }
 hay()    {
-  if [ -n "${AP_PRUEBA:-}" ]; then case "$1" in termux-*|sshd|cloudflared|pkill) return 1 ;; esac; fi
+  if [ -n "${AP_PRUEBA:-}" ]; then case "$1" in termux-*|sshd|cloudflared|pkill|am) return 1 ;; esac; fi
   command -v "$1" >/dev/null 2>&1
 }
 # IP de Tailscale (si la app Tailscale está conectada): la ruta hacia su DNS sale por la interfaz de la VPN
 ip_tailscale() {
   "$VENV/bin/python" -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('100.100.100.100', 53)); ip=s.getsockname()[0]; print(ip if ip.startswith('100.') else '')" 2>/dev/null
+}
+
+# Tailscale se puede caer sin aviso (2026-12-04: quedó desconectado un día entero y no había SSH por Tailscale). La app
+# Tailscale acepta la orden de conectar de las apps de automatización (Tasker): se la manda Termux, sin tocar el teléfono.
+reconectar_tailscale() {
+  [ -n "$(ip_tailscale)" ] && return 0
+  hay am || return 1
+  am broadcast -a com.tailscale.ipn.CONNECT_VPN -n com.tailscale.ipn/.IPNReceiver >/dev/null 2>&1 || return 1
+  local i; for i in 1 2 3 4 5 6; do sleep 5; [ -n "$(ip_tailscale)" ] && { anotar "Tailscale estaba caído: se reconectó solo."; return 0; }; done
+  return 1
+}
+# Cada 10 min desde el vigilante
+tailscale_si_cae() {
+  local marca="$BASE/ultima-revision-tailscale" ahora; ahora=$(date +%s)
+  [ $((ahora - $(cat "$marca" 2>/dev/null || echo 0))) -ge 600 ] || return 0
+  echo "$ahora" > "$marca"
+  reconectar_tailscale || anotar "Tailscale caído y no se pudo reconectar solo: abrir Tailscale → Conectar en el teléfono."
 }
 
 notificar() { # notificación fija con el estado (app Termux:API y «pkg install termux-api»)
@@ -232,6 +249,16 @@ actualizar_si_hay() {
   [ -n "$publicada" ] && [ -n "$instalada" ] || return 0
   case "$instalada" in "$publicada"*) return 0 ;; esac
   [ "$(cat "$BASE/version-fallida" 2>/dev/null)" = "$publicada" ] && return 0
+  # Actualizar reinicia el servidor (~30 s sin fotos ni catálogo). El 2026-12-05 se reinició mientras el dueño armaba un
+  # PDF frente a un cliente: las fotos no cargaron. Si hay alguien con la app abierta se espera a que no haya nadie; si
+  # la espera pasa de 12 h, se actualiza de madrugada (1 a 5 h).
+  local conectados desde hora; conectados="$(salud | dato conectados)"
+  if [ "${conectados:-0}" -gt 0 ] 2>/dev/null; then
+    [ "$(cut -d' ' -f1 "$BASE/version-en-espera" 2>/dev/null)" = "$publicada" ] || { echo "$publicada $(date +%s)" > "$BASE/version-en-espera"; anotar "Hay una versión publicada nueva ($publicada): se espera a que nadie esté usando la app ($conectados conectados)."; }
+    desde="$(cut -d' ' -f2 "$BASE/version-en-espera" 2>/dev/null)"; hora=$((10#$(date +%H)))
+    if [ $(( $(date +%s) - ${desde:-0} )) -lt 43200 ] || [ "$hora" -lt 1 ] || [ "$hora" -ge 5 ]; then return 0; fi
+  fi
+  rm -f "$BASE/version-en-espera"
   anotar "Hay una versión publicada nueva ($publicada): se actualiza sola."
   # Aparte del vigilante (actualizar lo reinicia): nohup para que siga aunque este proceso termine
   nohup bash -c "\"$YO\" actualizar >> \"$REG\" 2>&1 || { echo \"$publicada\" > \"$BASE/version-fallida\"; }" >/dev/null 2>&1 &
@@ -290,7 +317,7 @@ _vigilar() {
     while kill -0 "$hijo" 2>/dev/null; do
       sleep 5 & wait $!
       vuelta=$((vuelta + 1)); [ $((vuelta % 12)) -eq 0 ] || continue
-      [ -n "${AP_PRUEBA:-}" ] || { respaldo_diario; punto_si_toca; ensayo_si_toca; actualizar_si_hay; }
+      [ -n "${AP_PRUEBA:-}" ] || { respaldo_diario; punto_si_toca; ensayo_si_toca; actualizar_si_hay; tailscale_si_cae; }
       if s="$(salud)"; then
         sin_respuesta=0
         red="$(echo "$s" | dato red)"
@@ -428,6 +455,7 @@ revisar() {
   elif puerta_lista; then pendientes+=("La dirección del negocio está configurada pero cerrada: pon PUBLICO=1 en la configuración (o «autopublicador publico»).")
   fi
   ts="$(ip_tailscale)"
+  if [ -z "$ts" ] && reconectar_tailscale; then ts="$(ip_tailscale)"; ok "Tailscale estaba caído: se reconectó solo."; fi
   if [ -n "$ts" ]; then ok "Tailscale conectado ($ts): panel y SSH cifrados desde tus equipos."
   else pendientes+=("Tailscale NO está activo para Termux: abre Tailscale → Conectar; arriba debe verse la llave 🔑. Si ya dice conectado: en Tailscale, que Termux no esté en las apps excluidas y que «permitir conexiones entrantes» esté activo.")
   fi
@@ -672,6 +700,21 @@ instalar_python() {
     "$VENV/bin/python" -m pip install -q -r "$CODIGO/servidor-local/requisitos.txt" ||
   AIOHTTP_NO_EXTENSIONS=1 MULTIDICT_NO_EXTENSIONS=1 YARL_NO_EXTENSIONS=1 FROZENLIST_NO_EXTENSIONS=1 PROPCACHE_NO_EXTENSIONS=1 \
     "$VENV/bin/python" -m pip install -q aiohttp
+  fotos_reducidas_listas || aviso "No se pudo preparar Pillow: el PDF y las miniaturas usan las fotos originales (más lentas por internet)."
+  return 0
+}
+# Pillow reduce las fotos al tamaño que se muestra (PDF y miniaturas: ~4 veces menos datos por internet). Se usa el paquete
+# YA COMPILADO de Termux (pip tendría que compilarlo en el teléfono) y se enlaza al final del entorno de Python: las
+# librerías del servidor siguen teniendo prioridad. Si falta, el servidor entrega la foto original: nada deja de funcionar.
+fotos_reducidas_listas() {
+  "$VENV/bin/python" -c "import PIL" 2>/dev/null && return 0
+  [ -n "${AP_PRUEBA:-}" ] && return 1
+  python -c "import PIL" 2>/dev/null || pkg install -y python-pillow >/dev/null 2>&1 || return 1
+  local sitio_venv sitio_sistema
+  sitio_venv="$("$VENV/bin/python" -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")" || return 1
+  sitio_sistema="$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")" || return 1
+  echo "$sitio_sistema" > "$sitio_venv/zz-pillow-termux.pth"  # una ruta por línea: va al FINAL de la búsqueda
+  "$VENV/bin/python" -c "import PIL" 2>/dev/null
 }
 
 # Copia con archivo temporal + mv: el comando que se está ejecutando sigue leyendo su versión vieja

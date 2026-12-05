@@ -32,6 +32,11 @@ import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type 
 import { migrarAlServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
 import { Datos } from './Datos'
+import { fotoAlTamano } from './objetos'
+
+// Miniaturas de la lista y del editor (~120 px en pantalla, hasta 3× en el celular): la foto de 1600 px pesa ~400 KB y
+// esta ~45 KB. Con 25 vehículos eran ~10 MB solo para abrir la lista (medido: 23 de 25 no cargaban a tiempo).
+const MINIATURA = 360
 import { LogoMarca } from '../componentes/LogoMarca'
 
 const CLAVE_SELECCION = 'ap.catalogo.seleccion'
@@ -528,7 +533,7 @@ function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbri
       <div className="item-fila">
         <input type="checkbox" checked={elegido} disabled={u.estado === 'vendido'} onChange={(e) => alElegir(e.target.checked)} aria-label={`Incluir ${u.placa} en el catálogo`} />
         <button type="button" className="item-resumen" onClick={alAbrir} aria-expanded={abierta}>
-          <span className={`item-miniatura${fotos[0] ? '' : ' vacia'}`}>{fotos[0] ? <img src={fotos[0].url} crossOrigin="anonymous" alt="" loading="lazy" /> : <Ico i={Camera} />}</span>
+          <span className={`item-miniatura${fotos[0] ? '' : ' vacia'}`}>{fotos[0] ? <img src={fotoAlTamano(fotos[0].url, MINIATURA)} crossOrigin="anonymous" alt="" loading="lazy" /> : <Ico i={Camera} />}</span>
           <span className="item-texto">
             <span className="item-nombre">{u.consulta || u.manual?.marca || u.manual?.modelo ? nombreCorto(u) : u.error ? 'No se pudo consultar' : 'Consultando…'}</span>
             <span className="item-etiquetas">
@@ -703,7 +708,7 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
         <ol className="miniaturas">
           {fotos.map((f, i) => (
             <li key={f.id} className={`${i === 0 ? 'principal' : ''}${fuera[placa]?.includes(f.id) ? ' fuera-de-mi-pdf' : ''}`}>
-              <img src={f.url} crossOrigin="anonymous" alt={`Foto ${i + 1}`} loading="lazy" />
+              <img src={fotoAlTamano(f.url, MINIATURA)} crossOrigin="anonymous" alt={`Foto ${i + 1}`} loading="lazy" />
               {i === 0 && <span className="marca-principal"><Ico i={Star} /> Principal</span>}
               {(f.estado === 'pendiente' || f.estado === 'subiendo') && <span className={`estado-foto ${f.estado}`}>{f.estado === 'subiendo' ? 'Subiendo…' : 'Por subir'}</span>}
               <div className="acciones-foto">

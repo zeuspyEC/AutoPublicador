@@ -162,6 +162,10 @@ function imagenComoDato(src: string): Promise<string> {
   return p
 }
 
+// El CSS va dentro de un SVG (XML): un «<» o un «&» sueltos lo invalidan y el navegador no lo puede dibujar. El CSS
+// PUBLICADO trae «@media (width <= 480px)» (así lo reescribe la compilación; en desarrollo no): sin CDATA el dibujo
+// rápido fallaba SIEMPRE en producción y se usaba en silencio el lento (2026-12-05, medido con el catálogo real).
+const enCdata = (css: string) => css.replace(/\]\]>/g, ']]]]><![CDATA[>')
 const SIN_CAJA = 'display:block;margin:0;padding:0;border:0;border-radius:0;width:794px;height:1123px;transform:none;overflow:hidden;box-shadow:none;background:none;position:static;filter:none;clip-path:none;outline:0'
 const atributo = (t: string) => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 
@@ -179,7 +183,8 @@ async function dibujarComoSvg(hoja: HTMLElement, fontEmbedCSS: string, R: number
     html = `<${a.localName} xmlns="http://www.w3.org/1999/xhtml" class="${atributo(a.className)}" style="${SIN_CAJA}">${html}</${a.localName}>`
   }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${HOJA.ancho}" height="${HOJA.alto}"><foreignObject width="100%" height="100%">`
-    + `<div xmlns="http://www.w3.org/1999/xhtml" style="${SIN_CAJA}"><style>${fontEmbedCSS.replace(/<\//g, '<\/')}\n${estilosDeLaApp().replace(/<\//g, '<\/')}</style>${html}</div></foreignObject></svg>`
+    + `<div xmlns="http://www.w3.org/1999/xhtml" style="${SIN_CAJA}"><style><![CDATA[${enCdata(fontEmbedCSS)}
+${enCdata(estilosDeLaApp())}]]></style>${html}</div></foreignObject></svg>`
   const img = new Image()
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) // como data: (con blob: el lienzo quedaría bloqueado)
   await img.decode()
@@ -189,6 +194,15 @@ async function dibujarComoSvg(hoja: HTMLElement, fontEmbedCSS: string, R: number
   g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height)
   g.drawImage(img, 0, 0, c.width, c.height)
   return c
+}
+
+// Si el dibujo rápido falla se usa html-to-image (3–5 s por hoja en el celular). Antes pasaba EN SILENCIO y por eso nadie
+// supo que en producción siempre fallaba: ahora queda en la consola (una vez por página) con el motivo.
+let avisado = false
+function avisarDibujoLento(e: unknown) {
+  if (avisado) return
+  avisado = true
+  console.warn('PDF: el dibujo rápido falló y se usa el lento (html-to-image):', e)
 }
 
 const jpeg = (c: HTMLCanvasElement, calidad: number) => new Promise<Uint8Array>((ok, mal) =>
@@ -207,10 +221,10 @@ function dibujarHoja(hoja: HTMLElement): Promise<{ d: HojaDibujada; sinCargar: n
     const sinCargar = await fotosQueNoCargan(hoja)
     const R = CALIDAD.escala
     const aMm = MM.ancho / (HOJA.ancho * R) // px del dibujo → mm
-    const dibujo = await dibujarComoSvg(hoja, fontEmbedCSS, R).catch(() => toCanvas(hoja, {
+    const dibujo = await dibujarComoSvg(hoja, fontEmbedCSS, R).catch((e) => { avisarDibujoLento(e); return toCanvas(hoja, {
       pixelRatio: R, backgroundColor: '#ffffff', fontEmbedCSS, cacheBust: false, imagePlaceholder: SIN_FOTO,
       width: HOJA.ancho, height: HOJA.alto, style: { transform: 'none', margin: '0', boxShadow: 'none' },
-    }))
+    }) })
     const recuadros = recuadrosDeFotos(hoja).map((r) => ({ x: Math.round(r.x * R), y: Math.round(r.y * R), w: Math.round(r.w * R), h: Math.round(r.h * R) }))
     const fotos = await Promise.all(recuadros.map(async (f) => {
       const c = document.createElement('canvas')

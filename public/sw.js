@@ -20,6 +20,11 @@ async function guardarApp() {
       for (const m of html.matchAll(/(?:src|href)="([^"]+\.(?:js|css|png|svg|webmanifest))"/g)) archivos.add(new URL(m[1], new URL(pagina, self.location.href)).pathname)
     } catch { /* sin red al instalar: se guarda en el próximo uso */ }
   }
+  // Todos los archivos de la versión, también los que se cargan recién al usarse (lista generada al compilar)
+  try {
+    const lista = await (await fetch(RAIZ + 'archivos-app.json', { cache: 'no-cache' })).json()
+    for (const a of lista) archivos.add(RAIZ + a)
+  } catch { /* versión sin lista: se guardan al usarse */ }
   // Las letras (woff2) van dentro de los CSS
   for (const a of [...archivos].filter((x) => x.endsWith('.css'))) {
     try {
@@ -31,8 +36,18 @@ async function guardarApp() {
 }
 
 self.addEventListener('install', (e) => { e.waitUntil(guardarApp().then(() => self.skipWaiting())) })
+// Se conservan esta versión y la ANTERIOR: una pestaña abierta antes de publicar sigue encontrando sus archivos (la
+// búsqueda mira todos los almacenes). Las más viejas se borran. El orden se guarda en «ap-app-orden».
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('ap-app-') && k !== ALMACEN).map((k) => caches.delete(k)))).then(() => self.clients.claim()))
+  e.waitUntil((async () => {
+    const meta = await caches.open('ap-app-orden')
+    const previo = await meta.match('orden').then((r) => (r ? r.json() : [])).catch(() => [])
+    const orden = [ALMACEN, ...previo.filter((k) => k !== ALMACEN)].slice(0, 2)
+    await meta.put('orden', new Response(JSON.stringify(orden)))
+    const ks = await caches.keys()
+    await Promise.all(ks.filter((k) => k.startsWith('ap-app-') && k !== 'ap-app-orden' && !orden.includes(k)).map((k) => caches.delete(k)))
+    await self.clients.claim()
+  })())
 })
 
 self.addEventListener('fetch', (e) => {

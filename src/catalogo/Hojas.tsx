@@ -6,6 +6,8 @@ import { dinero, precio } from '../dominio/formato'
 import { SRI_PAGINA } from '../servicios/placa'
 import { cuentasDe, esMoto, fichaDe, FILAS_PORTADA, fuentesDe, listaFuentes, razonesDe, type Unidad } from './inventario'
 import { LOGO, whatsappCon, type Contacto } from './marca'
+import { fotoAlTamano } from './objetos'
+import { CALIDAD } from './pdf'
 
 export interface Comun { contacto: Contacto; fecha: string; ventajas: string[] }
 
@@ -46,6 +48,29 @@ export function mensajeVehiculo(u: Unidad, numero: number): string {
 }
 
 export const mensajePortada = (para: string) => `Hola${para ? `, soy ${para}` : ''}. Vi el catálogo que me enviaste y me interesa un vehículo.`
+
+/**
+ * Foto de una hoja del PDF. Mide su recuadro en la hoja (tamaño real, sin la escala de la vista previa) y pide al servidor
+ * la foto con el lado corto = 2 × el lado mayor del recuadro: los mismos píxeles que se dibujan en el PDF (al doble),
+ * así que al hacer zoom no hay diferencia, pero se bajan 2 a 4 veces menos datos por internet. Si la foto no llega (el
+ * servidor reiniciándose, sin señal un momento) se vuelve a pedir sola hasta 3 veces (a los 2, 4 y 8 s).
+ */
+function FotoHoja({ src, alt }: { src: string; alt: string }) {
+  const ref = useRef<HTMLImageElement>(null)
+  const [lado, setLado] = useState(0)
+  const [intento, setIntento] = useState(0)
+  useLayoutEffect(() => {
+    const caja = ref.current?.parentElement
+    if (caja) setLado(Math.max(caja.offsetWidth, caja.offsetHeight) * CALIDAD.escala)
+  }, [])
+  useEffect(() => { setIntento(0) }, [src])
+  const url = lado ? fotoAlTamano(src, lado) : ''
+  const final = url && intento ? `${url}${url.includes('?') ? '&' : '?'}reintento=${intento}` : url
+  return (
+    <img ref={ref} src={final || undefined} crossOrigin="anonymous" alt={alt}
+      onError={() => { if (intento < 3) window.setTimeout(() => setIntento((x) => Math.min(3, x + 1)), 2000 * 2 ** intento) }} />
+  )
+}
 
 function Chapa({ placa, grande }: { placa: string; grande?: boolean }) {
   return <span className={`h-chapa${grande ? ' grande' : ''}`}><small>ECUADOR</small>{placa}</span>
@@ -186,7 +211,7 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
       <div className="h-cuerpo" ref={cuerpo}>
         <div className="h-heroe">
           <div className={`h-foto${foto ? '' : ' sin-foto'}`}>
-            {foto ? <img src={foto} crossOrigin="anonymous" alt={`${f.marca} ${f.modelo}`} /> : (
+            {foto ? <FotoHoja src={foto} alt={`${f.marca} ${f.modelo}`} /> : (
               <div className="h-foto-vacia"><span>{f.marca || 'Vehículo'}</span><strong>{f.anio || u.placa}</strong><em>Pide fotos y video por WhatsApp</em></div>
             )}
             {u.estado === 'reservado' && <span className="h-reservado">Reservado</span>}
@@ -274,7 +299,7 @@ export function HojaGaleria({ u, fotos, numero, n, total, comun }: { u: Unidad; 
       <Cabecera contacto={comun.contacto} titulo="Fotos del vehículo" subtitulo={`${[f.marca, f.modelo, f.anio].filter(Boolean).join(' ')} · vehículo ${String(numero).padStart(2, '0')}`} placa={u.placa} />
       <div className="h-cuerpo">
         <div className={`h-fotos g${lista.length}`}>
-          {lista.map((x, i) => <figure key={x.id}><img src={x.url} crossOrigin="anonymous" alt={`Foto ${i + 2} de ${f.marca} ${f.modelo}`} /></figure>)}
+          {lista.map((x, i) => <figure key={x.id}><FotoHoja src={x.url} alt={`Foto ${i + 2} de ${f.marca} ${f.modelo}`} /></figure>)}
         </div>
         <div className="h-galeria-pie">
           <div><small>{f.marca} {f.modelo} {f.anio}</small><strong>{precio(u.precio)}</strong></div>
