@@ -83,9 +83,9 @@ CAMPOS: dict[str, dict[str, Any]] = {
     "HORA_RESPALDO": {"tipo": "entero", "min": 0, "max": 23, "defecto": "3", "aplica": "", "ayuda": "Hora del respaldo diario (0–23)."},
     "ACTUALIZAR_SOLO": {"tipo": "bool", "defecto": "1", "aplica": "",
                         "ayuda": "1 = el servidor sigue solo a la versión publicada de la app (la que pasó todas las pruebas), revisando cada 10 min; si una versión falla se revierte sola. 0 = solo a mano."},
-    "ADMIN_SOLO_TAILSCALE": {"tipo": "bool", "defecto": "0", "aplica": "",
+    "ADMIN_SOLO_TAILSCALE": {"tipo": "bool", "defecto": "1", "aplica": "",
                              "ayuda": "1 = el panel solo acepta conexiones por Tailscale (y del propio teléfono), no de la red Wi-Fi."},
-    "APP_SOLO_TAILSCALE": {"tipo": "bool", "defecto": "0", "aplica": "servidor",
+    "APP_SOLO_TAILSCALE": {"tipo": "bool", "defecto": "1", "aplica": "servidor",
                            "ayuda": "1 = la APP solo atiende por Tailscale (cifrado) y el propio teléfono; el Wi-Fi sin cifrar queda fuera. El acceso https (Cloudflare) sigue."},
 }
 LINEA_CONF = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)=(\"[^\"]*\"|'[^']*'|[^#\s]*)\s*(#.*)?$")
@@ -306,6 +306,9 @@ class Entorno:
     http: ClientSession | None = None
     bateria: tuple[float, dict | None] = (0.0, None)
     llaves: Path | None = None  # ~/.ssh/authorized_keys de Termux
+    # Referencias a las tareas en curso: asyncio solo guarda una débil y el recolector podría cortar una restauración a
+    # mitad, dejando «en curso» para siempre (auditoría 2026-12-05)
+    fondo: set = field(default_factory=set)
 
     @property
     def admin(self) -> Path:
@@ -463,7 +466,12 @@ async def revocar_sesion(request: web.Request):
 
 async def cambiar_mi_clave(request: web.Request):
     e, s = request.app[ENTORNO], request[SESION]
-    datos = await request.json()
+    try:
+        datos = await request.json()
+    except ValueError:  # JSON roto o codificación inválida: 400, no 500
+        return json_r({"error": "Datos no válidos."}, 400)
+    if not isinstance(datos, dict):
+        return json_r({"error": "Datos no válidos."}, 400)
     us = Usuarios(e.admin / "usuarios.json")
     if not us.verificar(s.usuario, str(datos.get("actual", ""))):
         auditar(e, s.usuario, request.remote or "?", "cambiar contraseña", "rechazado")
@@ -804,7 +812,7 @@ async def accion(request: web.Request):
     t = Tarea(id=secrets.token_hex(4), accion=nombre, titulo=titulo, usuario=s.usuario)
     e.tareas[t.id] = t
     auditar(e, s.usuario, ip, titulo, "iniciada", {"id": t.id})
-    asyncio.create_task(correr_tarea(request.app, t, args, tiempo))
+    tarea = asyncio.create_task(correr_tarea(request.app, t, args, tiempo)); e.fondo.add(tarea); tarea.add_done_callback(e.fondo.discard)
     return json_r(t.resumen(), 202)
 
 
@@ -906,7 +914,7 @@ async def revertir_config(request: web.Request):
     e, s = request.app[ENTORNO], request[SESION]
     try:
         nombre = (await request.json()).get("version") if request.can_read_body else None
-    except ValueError:
+    except (ValueError, AttributeError):  # JSON roto o que no es un objeto
         nombre = None
     carpeta = e.admin / "config-historial"
     versiones = sorted(carpeta.glob("ajustes-*.conf")) if carpeta.is_dir() else []
@@ -960,7 +968,7 @@ async def restaurar_respaldo(request: web.Request):
     t = Tarea(id=secrets.token_hex(4), accion="restaurar", titulo=f"Restaurar {r.name} (antes se respalda lo actual)", usuario=s.usuario)
     e.tareas[t.id] = t
     auditar(e, s.usuario, request.remote or "?", "restaurar respaldo", "iniciada", {"id": t.id, "respaldo": r.name})
-    asyncio.create_task(correr_tarea(request.app, t, ["importar", str(r)], 900))
+    tarea = asyncio.create_task(correr_tarea(request.app, t, ["importar", str(r)], 900)); e.fondo.add(tarea); tarea.add_done_callback(e.fondo.discard)
     return json_r(t.resumen(), 202)
 
 
@@ -1047,7 +1055,7 @@ async def restaurar_punto(request: web.Request):
     t = Tarea(id=secrets.token_hex(4), accion="restaurar", titulo=f"Volver todo al punto {ident} (antes se guarda lo actual)", usuario=s.usuario)
     e.tareas[t.id] = t
     auditar(e, s.usuario, ip, "restaurar punto completo", "iniciada", {"id": t.id, "punto": ident, "conAjustes": len(args) == 3})
-    asyncio.create_task(correr_tarea(request.app, t, args, 900))
+    tarea = asyncio.create_task(correr_tarea(request.app, t, args, 900)); e.fondo.add(tarea); tarea.add_done_callback(e.fondo.discard)
     return json_r(t.resumen(), 202)
 
 
@@ -1102,7 +1110,7 @@ async def agregar_llave(request: web.Request):
     assert e.llaves
     try:
         llave = str((await request.json()).get("llave", "")).strip()
-    except ValueError:
+    except (ValueError, AttributeError):  # JSON roto o que no es un objeto
         return json_r({"error": "Datos no válidos."}, 400)
     m = LLAVE_SSH.match(llave)
     try:

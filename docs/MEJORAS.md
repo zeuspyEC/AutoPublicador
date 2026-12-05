@@ -1,7 +1,7 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-169 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-05 (v0.31.0).
+175 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-05 (v0.32.0).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
@@ -210,7 +210,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 
 ---
 
-**Resumen (contado de las filas, 2026-12-05):** 169 mejoras · 136 hechas · 6 parciales · 5 pendientes de una acción concreta · 22 en plan (fases B a F).
+**Resumen (contado de las filas, 2026-12-05):** 175 mejoras · 142 hechas · 6 parciales · 5 pendientes de una acción concreta · 22 en plan (fases B a F).
 
 ## AUD · Auditoría de punta a punta (v0.23)
 
@@ -249,3 +249,9 @@ Hallazgos de las cuatro revisiones de §0 de [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-P
 | AUD-29 | El autocompletado de placas solo existía en AutoPublicador | También en Consulta de placas y en «Agregar vehículos», con las placas del equipo | App, Cat, Placas | AUD-28 | B | E2E placas y catalogo-casos | ✔ 0.24 |
 | AUD-30 | «Traer del historial» traía todas las publicaciones de golpe | Elegir una, varias o todas; borrar del historial lo que ya no sirve | Cat | — | B | E2E catalogo-historial | ✔ 0.24 |
 | AUD-31 | La fecha de los puntos de restauración se partía a la mitad en el celular | Fecha y hora en dos líneas limpias | Pan | — | B | Visto a 390 px | ✔ 0.24 |
+| AUD-32 | Una foto enorme o un JSON roto podían tumbar o dar 500 al servidor | Rechazo a tiempo (40 MP) y 400 claro | Srv | — | A | Defensas, test_cuerpos_rotos | ✔ 0.32 |
+| AUD-33 | La tarea de encuadre podía morir en silencio y el modelo caído marcaba fotos para siempre | Sigue viva, reintenta con espera, no marca fotos | Srv | — | M | EncuadreEnElServidor | ✔ 0.32 |
+| AUD-34 | Un corte de red bloqueaba la actualización del teléfono para siempre («versión fallida») | Solo se marca si falló después de aplicarla | Tel | — | M | pruebas_comando.sh | ✔ 0.32 |
+| AUD-35 | Fotos del PDF que no llegaban salían como recuadro gris sin reintentar | Reintento solo, el PDF las espera y avisa si faltan | Cat | — | M | Vivo con servidor local | ✔ 0.32 |
+| AUD-36 | Botones de la cola y conflictos fallaban sin decir nada | El error se ve junto al botón | Cat | — | B | Revisión React + vivo | ✔ 0.32 |
+| AUD-37 | Encuadre con el servidor caído: diálogo congelado ~20 s | Responde al instante, queda «Por subir» y se envía solo | Cat | AUD-36 | B | Vivo: 0,1 s y sincronizado en 11 s | ✔ 0.32 |

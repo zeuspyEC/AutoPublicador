@@ -29,6 +29,13 @@ except ImportError:  # pragma: no cover - depende del equipo
 VEHICULOS = {2: "carro", 3: "moto", 5: "bus", 7: "camioneta"}
 VERSION_ENCUADRE = 1  # sube si cambia el criterio: las fotos se vuelven a analizar
 PUNTAJE_MINIMO = 0.6  # ver protagonista()
+# YOLOX-tiny oficial (Megvii, release 0.1.1rc0). El comando del teléfono lo comprueba al bajarlo y el servidor al cargarlo.
+MODELO_SHA256 = "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7"
+MAX_PIXELES = 40_000_000
+
+
+class ErrorModelo(Exception):
+    """El modelo no se pudo cargar o usar: no es culpa de la foto (se reintenta más tarde, la foto no se marca)."""
 
 
 @dataclass
@@ -145,6 +152,9 @@ def foco_de(d: Deteccion, ancho: int, alto: int) -> dict:
 def analizar(detector: Detector, ruta: Path | str) -> dict | None:
     """Foco del vehículo protagonista de la foto, o None si no hay uno claro."""
     with Image.open(ruta) as im:
+        if im.width * im.height > MAX_PIXELES:  # no se decodifica una foto enorme (memoria del teléfono)
+            return None
+        im.draft("RGB", (detector.lado * 2, detector.lado * 2))  # JPEG: se decodifica ya reducida, basta para detectar
         im = ImageOps.exif_transpose(im)
         ancho, alto = im.size
         d = protagonista(detector.detectar(im), ancho, alto)

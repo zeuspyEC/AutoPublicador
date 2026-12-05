@@ -596,7 +596,9 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     },
     async encuadrarFoto(placa, id, valor) {
       await ponerOp({ ...nueva(placa), tipo: 'encuadre', foto: id, valor })
-      await procesar()
+      // Ya quedó en la cola (y se ve así en pantalla): el envío sigue aparte. Con el servidor caído el diálogo esperaba
+      // ~20 s congelado (prueba de la auditoría 2026-12-05)
+      void procesar()
       return fotosVista(placa)
     },
     async ordenarFotos(placa, ids) {

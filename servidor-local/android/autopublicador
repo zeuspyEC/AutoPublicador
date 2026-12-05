@@ -57,8 +57,8 @@ GUARDAR_RESPALDOS=7  # copias completas diarias (los puntos de restauración cub
 HORA_RESPALDO=3
 HORAS_RESPALDO=3-13-20  # puntos de restauración (horas separadas por guion)
 ACTUALIZAR_SOLO=1        # sigue sola a la versión publicada de la app (la que pasó todas las pruebas)
-ADMIN_SOLO_TAILSCALE=0
-APP_SOLO_TAILSCALE=0
+ADMIN_SOLO_TAILSCALE=1   # por defecto SOLO por Tailscale (cifrado); igual que admin.py y que lo que escribe la instalación
+APP_SOLO_TAILSCALE=1
 ADMIN_PUERTO=8799
 # Respaldos en la carpeta privada de Termux (en /sdcard cualquier app podría leerlos o dejar uno preparado para
 # restaurar). Para sacar uno: panel → Respaldos → Descargar, o «scp autopublicador:autopublicador/respaldos/… .»
@@ -267,7 +267,9 @@ actualizar_si_hay() {
   rm -f "$BASE/version-en-espera"
   anotar "Hay una versión publicada nueva ($publicada): se actualiza sola."
   # Aparte del vigilante (actualizar lo reinicia): nohup para que siga aunque este proceso termine
-  nohup bash -c "\"$YO\" actualizar >> \"$REG\" 2>&1 || { echo \"$publicada\" > \"$BASE/version-fallida\"; }" >/dev/null 2>&1 &
+  # Se marca «fallida» (y no se reintenta sola) solo si falló DESPUÉS de aplicarla (código 1: se volvió a la anterior).
+  # Un corte de red al bajarla (código 2) se reintenta en la próxima vuelta (auditoría 2026-12-05: antes la bloqueaba para siempre).
+  nohup bash -c "\"$YO\" actualizar >> \"$REG\" 2>&1; [ \$? -eq 1 ] && echo \"$publicada\" > \"$BASE/version-fallida\"" >/dev/null 2>&1 &
 }
 ensayo_si_toca() {
   local marca="$BASE/ultimo-ensayo" edad=999999 h
@@ -694,6 +696,7 @@ descargar_app() {
     ok "App descargada: versión $(cut -d' ' -f2 "$APP/version.txt" 2>/dev/null)"
   else
     aviso "No se pudo descargar la app compilada; el servidor funciona igual (la app se abre desde $SITIO)."
+    rm -rf "$tmp"; return 1
   fi
   rm -rf "$tmp"
 }
@@ -706,6 +709,8 @@ instalar_python() {
     "$VENV/bin/python" -m pip install -q -r "$CODIGO/servidor-local/requisitos.txt" ||
   AIOHTTP_NO_EXTENSIONS=1 MULTIDICT_NO_EXTENSIONS=1 YARL_NO_EXTENSIONS=1 FROZENLIST_NO_EXTENSIONS=1 PROPCACHE_NO_EXTENSIONS=1 \
     "$VENV/bin/python" -m pip install -q aiohttp
+  # Si no quedó lo indispensable, falla (antes devolvía 0 siempre y «actualizar» nunca volvía a la versión anterior)
+  "$VENV/bin/python" -c "import aiohttp, yarl, multidict" 2>/dev/null || { falla "Faltan las dependencias de Python del servidor."; return 1; }
   fotos_reducidas_listas || aviso "No se pudo preparar Pillow: el PDF y las miniaturas usan las fotos originales (más lentas por internet)."
   encuadre_listo || aviso "No se pudo preparar el encuadre automático: las fotos se muestran centradas (se puede ajustar a mano)."
   return 0
@@ -815,17 +820,20 @@ actualizar() {
   echo "$previo" > "$BASE/version-anterior"
   rm -rf "$APP.anterior"; [ -d "$APP" ] && cp -r "$APP" "$APP.anterior"
   info "Código (desde $(git -C "$CODIGO" rev-parse --short HEAD))…"
-  git -C "$CODIGO" fetch -q origin || { falla "No se pudo traer el código nuevo (¿hay internet?)."; return 1; }
+  git -C "$CODIGO" fetch -q origin || { falla "No se pudo traer el código nuevo (¿hay internet?)."; return 2; }
   # Se va a la versión PUBLICADA (la misma de la app del equipo); si no se puede saber, a la última del repositorio
   destino="$(version_publicada)"
   if [ -n "$destino" ] && git -C "$CODIGO" cat-file -e "$destino^{commit}" 2>/dev/null; then :; else destino="origin/main"; aviso "No se pudo leer la versión publicada: se usa la última del repositorio."; fi
-  git -C "$CODIGO" merge -q --ff-only "$destino" || { falla "No se pudo pasar a la versión $destino."; return 1; }
+  # Solo versiones que están en la rama principal del repositorio (auditoría de seguridad 2026-12-05): un version.txt
+  # alterado no puede llevar el teléfono a un commit cualquiera.
+  git -C "$CODIGO" merge-base --is-ancestor "$destino" origin/main 2>/dev/null || { falla "La versión publicada ($destino) no está en la rama principal: no se actualiza."; alerta "Actualización rechazada: la versión publicada no está en la rama principal."; return 2; }
+  git -C "$CODIGO" merge -q --ff-only "$destino" || { falla "No se pudo pasar a la versión $destino."; return 2; }
   if [ "$(git -C "$CODIGO" rev-parse HEAD)" = "$previo" ]; then ok "El código ya estaba al día."; else ok "Código nuevo: $(git -C "$CODIGO" log --oneline -1)"; fi
   info "Dependencias…"
   instalar_python || { falla "Fallaron las dependencias: se vuelve a la versión anterior."; revertir; return 1; }
   "$VENV/bin/python" -m py_compile "$CODIGO/servidor-local/servidor.py" "$CODIGO/servidor-local/admin.py" "$CODIGO/servidor-local/respaldos.py" \
     && bash -n "$CODIGO/servidor-local/android/autopublicador" || { falla "El código nuevo tiene errores: se vuelve a la versión anterior."; revertir; return 1; }
-  info "App…"; descargar_app
+  info "App…"; descargar_app || alerta "Se actualizó el servidor pero no se pudo bajar la app nueva: el teléfono sirve la anterior (se reintenta en la próxima actualización)."
   copiar_comandos
   info "Reiniciando AutoPublicador con la versión nueva…"
   bash "$YO" reiniciar >/dev/null 2>&1

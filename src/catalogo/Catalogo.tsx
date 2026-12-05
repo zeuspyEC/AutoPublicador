@@ -731,7 +731,7 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
       )}
       {encuadrando && (
         <AjustarEncuadre foto={encuadrando} alCerrar={() => setEncuadrando(null)}
-          alGuardar={async (valor) => { try { alFotos(await repo.encuadrarFoto(placa, encuadrando.id, valor)) } catch (e) { setAviso(`No se pudo guardar el encuadre: ${(e as Error).message}`) } }} />
+          alGuardar={async (valor) => { alFotos(await repo.encuadrarFoto(placa, encuadrando.id, valor)) }} /* si falla, el diálogo lo dice y sigue abierto */ />
       )}
     </section>
   )
@@ -752,11 +752,17 @@ const QUE_ES: Record<string, string> = { guardar: 'Datos', borrar: 'Quitar del c
 /** Cambios que el servidor no aceptó: siguen en el teléfono (con su foto) hasta que la persona decide. */
 function NoAceptados({ lista, repo }: { lista: NoAceptado[]; repo: Repositorio }) {
   const [ocupado, setOcupado] = useState('')
-  const hacer = async (id: string, f?: (id: string) => Promise<void>) => { setOcupado(id); try { await f?.(id) } finally { setOcupado('') } }
+  const [error, setError] = useState('')
+  // Si falla (sin conexión, servidor caído) se dice aquí mismo: antes el botón volvía a quedar igual, sin ninguna señal
+  const hacer = async (id: string, f?: (id: string) => Promise<void>) => {
+    setOcupado(id); setError('')
+    try { await f?.(id) } catch (e) { setError(`No se pudo: ${(e as Error).message}. Revisa la conexión y vuelve a intentar.`) } finally { setOcupado('') }
+  }
   return (
     <section className="tarjeta conflictos" aria-labelledby="t-no-aceptados">
       <h2 id="t-no-aceptados">No aceptados por el servidor <small>({lista.length})</small></h2>
       <p className="ayuda">Siguen guardados en este teléfono: nada se borró. Corrige lo que diga el motivo y reintenta, o descártalo si ya no hace falta.</p>
+      {error && <p className="aviso" role="alert">{error}</p>}
       {lista.map((x) => (
         <div className="conflicto" key={x.id}>
           <p><span className="chapa">{x.placa}</span> {QUE_ES[x.tipo] ?? x.tipo}: {x.motivo}</p>
@@ -811,10 +817,13 @@ function Conflictos({ conflictos, repo }: { conflictos: Conflicto[]; repo: Repos
 function ConflictoVehiculo({ c, repo }: { c: Conflicto; repo: Repositorio }) {
   const [eleccion, setEleccion] = useState<Record<string, 'servidor' | 'mia'>>(() => Object.fromEntries(c.campos.map((k) => [k, 'servidor'])))
   const [guardando, setGuardando] = useState(false)
+  const [error, setError] = useState('')
   const s = (c.servidor ?? {}) as unknown as Record<string, unknown>, m = c.mia as unknown as Record<string, unknown>
   async function resolver(elegida: Unidad | null) {
-    setGuardando(true)
-    try { await repo.resolverConflicto?.(c.id, elegida) } finally { setGuardando(false) }
+    setGuardando(true); setError('')
+    try { await repo.resolverConflicto?.(c.id, elegida) }
+    catch (e) { setError(`No se pudo guardar tu elección: ${(e as Error).message}. Sigue aquí: vuelve a intentar.`) }
+    finally { setGuardando(false) }
   }
   const aplicar = () => {
     const base = { ...(c.propuesta ?? c.servidor ?? c.mia) } as unknown as Record<string, unknown>
@@ -825,6 +834,7 @@ function ConflictoVehiculo({ c, repo }: { c: Conflicto; repo: Repositorio }) {
     return (
       <div className="conflicto">
         <p><span className="chapa">{c.placa}</span> Se quitó del catálogo en otro teléfono, pero aquí tenías cambios sin enviar.</p>
+        {error && <p className="aviso" role="alert">{error}</p>}
         <div className="fila">
           <button type="button" className="boton principal" disabled={guardando} onClick={() => void resolver({ ...c.mia, edicion: 0 })}>Volver a agregarlo con mis datos</button>
           <button type="button" className="boton secundario" disabled={guardando} onClick={() => void resolver(null)}>Dejarlo quitado</button>
@@ -835,6 +845,7 @@ function ConflictoVehiculo({ c, repo }: { c: Conflicto; repo: Repositorio }) {
   return (
     <div className="conflicto">
       <p><span className="chapa">{c.placa}</span> {nombreCorto(c.servidor)}</p>
+      {error && <p className="aviso" role="alert">{error}</p>}
       <table className="tabla-conflicto">
         <thead><tr><th>Dato</th><th>En el servidor</th><th>En este teléfono</th></tr></thead>
         <tbody>
@@ -925,7 +936,9 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
 
   async function compartirListo() {
     if (!porCompartir) return
-    const r = await entregarArchivo(porCompartir.blob, porCompartir.nombre, true)
+    let r: Awaited<ReturnType<typeof entregarArchivo>>
+    try { r = await entregarArchivo(porCompartir.blob, porCompartir.nombre, true) }
+    catch (e) { setResultado(`No se pudo compartir: ${(e as Error).message}. Usa «Descargar PDF».`); return }
     if (r !== 'cancelado') { anotarUso('catalogo', 'pdf-generado', { valor: elegidos.length, detalle: { hojas: total, galeria, entrega: r, mb: Math.round(porCompartir.blob.size / 104857.6) / 10 } }); setPorCompartir(null) }
     setResultado({ app: 'PDF listo: elige con qué aplicación enviarlo.', compartido: 'PDF compartido.', descargado: 'PDF descargado.', cancelado: '' }[r])
   }
@@ -948,7 +961,10 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
             </MarcoHoja>
           ))}
         </div>
-  ), [elegidos, indices.length, hojasVehiculos.map((h) => `${h.tipo}${h.u.placa}${h.f.map((f) => f.url).join()}`).join(), escala, comun, destinatario, galeria, total]) // eslint-disable-line react-hooks/exhaustive-deps
+  ), [elegidos, indices.length, hojasVehiculos.map((h) => `${h.tipo}${h.u.placa}${h.f.map((f) => `${f.url}|${f.ancho ?? ''}x${f.alto ?? ''}|${JSON.stringify(f.encuadre ?? null)}|${f.estado ?? ''}`).join()}`).join(), escala, comun, destinatario, galeria, total]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Si cambia lo que se ve (otro vehículo, otra foto, otro encuadre, otro cliente), el PDF guardado para «un toque más» ya no
+  // corresponde: se descarta para no enviar uno viejo
+  useEffect(() => { setPorCompartir(null) }, [vista, destinatario])
 
   return (
     <section className="tarjeta exportar" aria-labelledby="t-exportar">
