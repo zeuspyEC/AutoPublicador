@@ -10,63 +10,86 @@
 
 ---
 
-## 0. Dónde estamos (actualizado el 2026-12-05, v0.28.0)
+## 0. Dónde estamos (actualizado el 2026-12-05, v0.30.0)
 
-> **Para retomar sin más contexto:** lee esta sección, luego las reglas (§6) y la bitácora (§11, **lo más nuevo
-> arriba**). Cada cambio importante actualiza estas tres partes en el mismo commit.
+> **Para retomar sin más contexto:** lee esta sección, luego las reglas (§6), la arquitectura (§3) y la bitácora (§11,
+> **lo más nuevo arriba**). Cada cambio importante actualiza estas partes en el mismo commit.
 
 **Qué hay y dónde corre**
 
 | Pieza | Dónde | Versión | Cómo se actualiza |
 |---|---|---|---|
-| AutoPublicador (publicaciones de Marketplace), Consulta de placas y Catálogo para clientes (PDF) | GitHub Pages | app 0.28.0 | `git push` → GitHub corre las pruebas y publica (si fallan, no publica) |
-| Servidor del negocio (catálogo compartido, fotos, AMT, copias) y su panel | Teléfono Android con Termux, alcanzable solo por Tailscale (`ssh autopublicador`) | servidor 1.5.0, contrato 4 | Solo, a la versión publicada, cuando está en línea; a mano: `autopublicador actualizar` y comprobar con `autopublicador revisar` |
-| Puerta pública del servidor | Cloudflare Worker | ver bitácora v0.24.0 | `wrangler deploy` |
+| AutoPublicador (publicaciones de Marketplace), Consulta de placas y Catálogo para clientes (PDF) | GitHub Pages | app 0.30.0 | `git push` → GitHub corre las pruebas y publica (si fallan, no publica) |
+| Servidor del negocio (catálogo compartido, fotos y fotos reducidas, AMT, copias) y su panel | Teléfono Android (Galaxy S7 edge) con Termux | servidor 1.5.0, contrato 4, código 0.30.0 | Solo, a la versión publicada, cuando nadie usa la app (§3, «Teléfono-servidor»); a mano: `ssh autopublicador "autopublicador actualizar"` y comprobar con `autopublicador revisar` |
+| Puerta pública del servidor (dirección fija del negocio) | Cloudflare Worker `autopublicador-placas.tuprimercarro.workers.dev` | ver bitácora v0.24.0 | `wrangler deploy` en `servidor/` |
 
-**Pendiente inmediato (2026-12-05):** el teléfono aparece *desconectado* en Tailscale desde el 2026-12-04 (SSH sin
-respuesta). Cuando vuelva (abrir Tailscale y Termux en el teléfono), comprobar con `autopublicador revisar` que tenga
-la app 0.28.0 y que diga «Todo en orden».
+**Cómo se llega al teléfono desde la PC** (todo probado el 2026-12-05): `ssh autopublicador` por Tailscale. Si
+Tailscale del teléfono se cayó (pasó del 2026-12-04 al 05), el vigilante lo reconecta solo cada 10 min; si no, desde la
+misma Wi-Fi: `ssh autopublicador-casa` (SSH de rescate) y ahí `autopublicador revisar`. El panel nunca sale a internet.
+La app y el equipo usan la puerta pública; `curl …/_puerta/estado` dice si el teléfono está conectado.
 
-**Lo último que se hizo (v0.26 → v0.28): el PDF del catálogo**, porque el dueño lo usa frente a los clientes:
-peso a la mitad, nombre del archivo con el cliente, solo el sector del patio, WhatsApp con el mensaje ya escrito,
-hojas que nunca se desbordan, preparación por adelantado y compartir al instante. Además, a las motos ya no se les
-piden transmisión ni combustible.
+**Estado al 2026-12-05:** teléfono con la app 0.30.0, «Todo en orden», Tailscale conectado, Pillow 13 instalado (fotos
+reducidas). Catálogo real: 25 vehículos y 302 fotos. PDF del catálogo completo (52 hojas) medido con la app publicada,
+el S7 real y las fotos reales: 52 hojas listas en 18 s, 0 fotos rotas y compartir en 0,47 s en la PC; con CPU 4× lenta
+~70 s. **Falta medirlo en el celular del dueño** (PDF-17 en `docs/MEJORAS.md`).
+
+**Lo último que se hizo (v0.26 → v0.30): el PDF del catálogo**, porque el dueño lo usa frente a los clientes: peso a
+la mitad, nombre del archivo con el cliente y sin tildes, catálogo general o para un cliente, solo el sector del patio,
+WhatsApp con el mensaje ya escrito, hojas que nunca se desbordan, hojas preparadas por adelantado, fotos reducidas,
+dibujo rápido que de verdad funciona en producción, y compartir al instante. A las motos ya no se les piden
+transmisión ni combustible. Lo que se aprendió por el camino está en §6 («Cómo se trabaja») y en la bitácora.
 
 **Cómo funciona el PDF por dentro** (lo más delicado del proyecto ahora):
 
-1. `src/catalogo/Hojas.tsx` arma cada hoja A4 en React (794 × 1123 px). Las hojas se miden a sí mismas en la página
-   real y se ajustan para no desbordarse: el título del cliente se achica, la nota de la portada se recorta, los
-   motivos de la ficha se reducen.
-2. `src/catalogo/pdf.ts` dibuja cada hoja como una imagen SVG con sus clases, las reglas de estilo de la app, las
-   letras y las imágenes incrustadas (no usa los estilos calculados de html-to-image, que eran lo lento; html-to-image
-   queda solo como respaldo). La hoja pasa a un lienzo al doble de resolución y se separa en dos capas: el fondo en
-   JPEG 0,8 y cada foto recortada a 1,5× y 0,75.
-3. Cada hoja dibujada se guarda con la **huella de su HTML**, en memoria y en IndexedDB (`ap.pdf`, hasta 200 hojas).
-   Si cambia el cliente, un precio o el sector, solo las hojas afectadas cambian de huella y se vuelven a dibujar. Las
-   fotos guardadas en el teléfono usan el id de la foto en la huella (`objetos.ts`), no su dirección temporal.
-4. `AvisoPreparado` (en `Catalogo.tsx`) prepara en segundo plano lo que falta y, con todas las hojas listas, arma
-   también el PDF completo. Al tocar «Compartir» sale de una. Si tarda más de 4 s, Chrome ya no deja abrir el menú de
-   compartir, y el botón pasa a «PDF listo: tocar para compartir».
-5. Medido con el procesador 4 veces más lento (como un celular), con 26 hojas: preparar todo pasó de 146 s a 21 s,
-   reabrir con hojas guardadas tarda 0,5 s, y compartir tarda 0,4 s (2,6 s si se acaba de cambiar el nombre del
-   cliente).
+1. `src/catalogo/Hojas.tsx` arma cada hoja A4 en React (794 × 1123 px). Las hojas se miden en la página real y se
+   ajustan para no desbordarse: el título del cliente se achica, la nota de la portada se recorta, los motivos de la
+   ficha se reducen.
+2. Las fotos las pone `src/catalogo/FotoServidor.tsx`: mide su recuadro y pide al servidor `?lado=` = 2 × su lado
+   mayor (los mismos píxeles que se dibujan), de a 8 a la vez en el orden de la página (el túnel rechaza más de ~200
+   pedidos a la vez) y con reintentos a los 2, 4 y 8 s. Las miniaturas piden `?lado=360`.
+3. `src/catalogo/pdf.ts` dibuja cada hoja como un SVG con sus clases y las reglas de estilo de la app **en CDATA** (el
+   CSS publicado trae «<»), con las letras y el logo incrustados. Las fotos de los recuadros que solo tienen la foto
+   (hoja de fotos) NO van en el SVG: se recortan y reescalan con `createImageBitmap` fuera del hilo principal y se
+   pintan encima con las mismas esquinas, ajustadas a píxel. La foto principal de la ficha sí va en el SVG (lleva
+   «+12 fotos» o «Reservado» encima). Si el dibujo rápido falla, se usa html-to-image y se avisa en la consola.
+4. La hoja se dibuja en un `OffscreenCanvas` al doble de resolución y pasa sin copiarse a `codificar.worker.ts`, que en
+   otro núcleo la separa en dos capas: el fondo en JPEG 0,8 (con el hueco de las fotos en blanco) y cada foto a 1,5× y
+   0,75. Como mucho 2 hojas esperando compresión (memoria).
+5. Cada hoja se guarda con la **huella de su HTML**, en memoria y en IndexedDB (`ap.pdf`, hasta 200 hojas). Si cambia
+   el cliente, un precio o el sector, solo las hojas afectadas cambian de huella y se vuelven a dibujar. Las fotos del
+   teléfono (`blob:`) entran en la huella por su id (`objetos.ts`).
+6. `AvisoPreparado` (en `Catalogo.tsx`) prepara en segundo plano lo que falta y, con todas las hojas listas, arma
+   también el PDF completo con jsPDF; «Compartir» lo entrega de una. Si armarlo tarda más de 4 s, Chrome ya no deja
+   abrir el menú de compartir, y el botón pasa a «PDF listo: tocar para compartir».
 
 **Pendientes y propuestas que el dueño aún no confirmó**
 
-- Fase E: historial de cambios visible en la app.
-- Fase F: copia automática fuera del teléfono (el destino lo decide el dueño; propuesta: copia nocturna al PC).
-- Tapar la clave en `autopublicador estado`, alertas del servidor, una clave por vendedor, versiones publicadas
-  de ServidorMovil.
+- Medir el PDF en el celular del dueño con el catálogo real (PDF-17).
+- Fase E: historial de cambios visible en la app. Fase F: copia automática fuera del teléfono (el destino lo decide el
+  dueño; propuesta: copia nocturna al PC).
+- Túnel con nombre (dominio propio) para quitar el límite de pedidos del túnel gratuito (PDF-18).
+- Tapar la clave en `autopublicador estado`, alertas del servidor, una clave por vendedor, versiones publicadas de
+  ServidorMovil.
+- Regrabar el GIF del catálogo del README (`docs/media/catalogo.gif`) con la pantalla nueva del PDF (perfil de prueba).
 - CRM, respuestas rápidas y precio sugerido (§10).
 
-**Cómo se trabaja aquí** (además de §9):
+**Cómo se trabaja aquí** (además de §9; lo aprendido a golpes):
 
 - Antes de subir: `npm run verificar` (5 pasos; el gancho pre-push lo corre solo).
-- Nada se da por bueno en Android sin probarlo en el teléfono real.
-- No se dejan servidores corriendo en el PC. En Windows, al detener `npx vite` puede quedar un `node` escuchando en
-  el puerto 5173; hay que cerrarlo.
-- Las pruebas de rendimiento y de que nada se desborde se hacen en Chrome con datos de prueba inventados, midiendo
-  la hoja real (posición de cada elemento, píxeles distintos entre un método y otro), no a ojo.
+- **Lo que tiene que ver con el PDF, el rendimiento, las fotos o el trabajo sin conexión se prueba con la app
+  COMPILADA (`vite preview` o la publicada) y con el catálogo REAL del servidor por la puerta pública** (procedimiento
+  en `docs/AUDITORIA-Y-PLAN.md` §8). En la v0.28 se midió con datos inventados en `npm run dev` y todo parecía rápido:
+  publicado, el dibujo rápido fallaba siempre y, con fotos reales, el túnel rechazaba la mitad.
+- **Antes de optimizar, medir dónde se va el tiempo** (traza de rendimiento de Chrome con CPU 4× lenta y, si hace falta,
+  las muestras por función). En la v0.30 la traza mostró que lo lento no era lo que se suponía.
+- **Calidad del PDF:** se compara contra la foto original (error medio por píxel) y los bordes con zoom; «se ve bien» no
+  basta. El dueño revisa cada detalle.
+- Nada se da por bueno en Android sin probarlo en el teléfono real. No se simula ni se «mockea» lo que se puede probar
+  de verdad.
+- La clave del negocio nunca va en un comando, un mensaje ni un archivo del repositorio: para usarla en una prueba se
+  copia a un archivo temporal, se carga en el navegador y se borra; al terminar se quita del navegador de pruebas.
+- No se dejan servidores corriendo en la PC. En Windows, al detener `npx vite` queda un `node` escuchando en 5173/4173:
+  hay que cerrarlo (`netstat -ano | grep 5173` y `taskkill`).
 
 ## 1. Qué problema resuelve
 
@@ -114,13 +137,17 @@ catálogo y las fotos con todo el equipo. Fuera de alcance por ahora: respuestas
 | RF28 | **Catálogo para clientes** (página propia `/catalogo/`): lista «PLACA -> PRECIO» (también trae del historial las publicaciones con placa y precio) → datos oficiales SRI + ATM → filtros por precio, marca/modelo, año y «sin deudas» → PDF A4 con la marca del negocio (portada con índice, una ficha por vehículo: ficha técnica, valores pendientes del SRI, resumen del precio con «deudas aparte/incluidas», razones solo con hechos, foto opcional guardada en el teléfono, marca de agua) **idéntico a la vista previa**, enlaces tocables a WhatsApp y al SRI, y lista de texto para WhatsApp. El número sale del perfil guardado en el teléfono; el nombre del vendedor nunca aparece. En la app instalada el PDF se comparte con el menú de Android (GeneradorAPK: puente `compartirArchivo`). | ✅ |
 | RF29 | **Servidor propio** (`servidor-local/servidor.py`, Python + aiohttp, sin servicios de pago): mismas rutas que Cloudflare (`/consulta`, `/amt`, `/placa`) con SRI directo (respaldo Cloudflare si la red lo filtra), ATM y **AMT Quito** (solo responde desde Ecuador); catálogo y **fotos** en SQLite + carpetas; **tiempo real** por WebSocket; clave de acceso; también sirve la app en la red Wi-Fi. La app lo usa si está configurado (`ap.servidor`); si no, todo sigue en el teléfono (`catalogo/repositorio.ts`: misma interfaz local/servidor). Migrar = cambiar la dirección. Guía: `servidor-local/LEEME.md`. Ideas: `RECOMENDACIONES.md`. | ✅ |
 | RF30 | **Títulos por tipo** (`GRUPOS_TITULO` en `plantillas.ts`): Nuevo precio, Vendo, Vendo o cambio, Oportunidad, Remate, Llévate, Buen precio, Se vende ya, De contado, Papeles y confianza, Equipado, Pregunta, Directo y Lo destacado, cada uno con 2–4 redacciones (≈45). **Todos llevan el precio y el número** (el recorte quita lo opcional, nunca vehículo, precio ni teléfono); pestañas por tipo en la app. | ✅ |
+| RF32 | **PDF del catálogo impecable y al instante** (v0.26–v0.30): «Catálogo general» o «Para un cliente»; nombre del archivo con el cliente y la fecha, sin tildes; solo el sector del patio; WhatsApp de cada ficha con el vehículo y la placa ya escritos; ninguna hoja se desborda; hojas preparadas por adelantado y guardadas (IndexedDB); compartir en menos de 1 s con todo listo. Detalle técnico en §0. | ✅ |
+| RF33 | **Fotos al tamaño que se muestran** (v0.29): el servidor entrega `?lado=N` (lado corto en N px) para el PDF y las miniaturas; la original no se toca. | ✅ |
 | RF31 | **Un solo dato para todo el ecosistema** (`dominio/sincronia.ts` + `servicios/sincronizar.ts`): misma placa = mismo vehículo en AutoPublicador, su historial y el catálogo (local o servidor propio). Precio, **precio anterior** (rebaja detectada sola al bajar el precio; anunciada en títulos, descripciones, respuestas, PDF y WhatsApp), kilometraje, color, versión, transmisión, combustible, puntos a favor y las **correcciones de la ficha** (marca, modelo, año, cilindraje, carrocería, puertas, tracción, país) viajan al instante en los dos sentidos; solo se aplica lo que cambió y nada si ya es igual (sin bucles). | ✅ |
 | RF26 | **Comodidades**: copiar título + descripción, enviar por WhatsApp, contador de caracteres, última pestaña recordada, aviso sin conexión, «Ir arriba», vibración al copiar, «Nuevo vehículo» con «Deshacer». | ✅ |
 | RF16 | **Comentarios y respuestas rápidas** para la publicación (disponible, cita, precio, cambio, papeles, horario, subir). | ✅ |
 
 ### No funcionales
 - Uso principal desde el **celular** (diseño móvil, botones ≥ 44 px, modo oscuro).
-- **Sin servidor propio** ni costos: sitio estático en GitHub Pages; datos en el navegador (localStorage).
+- **Sin costos ni servicios de pago:** sitio estático en GitHub Pages; sin servidor del negocio todo queda en el navegador
+  (localStorage e IndexedDB); con él, catálogo y fotos viven en un teléfono Android propio (Termux) y se llega por una
+  puerta gratuita de Cloudflare. Sin servicios de Google (decisión del dueño).
 - **Nada inventado:** las plantillas omiten las líneas sin datos; lo investigado se marca con su fuente.
 - Control de versiones con commits por etapas y despliegue automático probado (CI).
 
@@ -147,10 +174,26 @@ flowchart LR
 | Interfaz (React) | `src/App.tsx`, `src/componentes/*.tsx`, `src/index.css` | Flujo en 4 pasos, ajustes, historial |
 | Servidor | `servidor/src/index.js`, `servidor/wrangler.toml` | `/placa/X`: SRI para la app · `/consulta/X`: SRI + ATM Guayaquil para la página de placas (CORS solo para zeuspyec.github.io, sin datos personales, caché 6 h, `?nuevo=1` la salta) |
 | Consulta de placas | `placas/index.html`, `src/placas/*` | Segunda página del mismo sitio: informe completo de una placa |
-| Despliegue | `.github/workflows/desplegar.yml`, `vite.config.ts` (`base: /AutoPublicador/`) | Pruebas → build → GitHub Pages |
+| Catálogo y PDF | `catalogo/index.html`, `src/catalogo/*`: `Catalogo.tsx` (pantalla), `Hojas.tsx` (hojas A4), `pdf.ts` (dibujo, huella, caché, armado), `FotoServidor.tsx`, `codificar.worker.ts`, `repositorio.ts` (misma interfaz local o servidor, cola sin conexión), `inventario.ts` (fichas, filtros, cuentas), `marca.ts` (contacto del negocio) | Tercera página: inventario compartido y PDF para clientes |
+| Servidor del negocio | `servidor-local/servidor.py` (API, SQLite, fotos, tiempo real), `admin.py` (panel), `respaldos.py` (puntos y copias), `datos.py` (bitácora e indicadores), `comun.py` | Corre en el teléfono (Termux) o en una PC |
+| Teléfono-servidor | `servidor-local/android/autopublicador` (comando: instalar, vigilantes, actualizar, revisar, respaldos, túnel, Tailscale), `arranque.sh`, `instalar.sh` | Encendido 24/7 con arranque automático (guía: `servidor-local/android/LEEME.md`) |
+| Puerta pública | `servidor/src/puerta.js` (Worker) | Dirección fija https; reenvía solo las rutas de la app por el túnel del teléfono |
+| Trabajo sin conexión | `public/sw.js`, `src/servicios/sinConexion.ts`, `recargarSiFalta.ts`, `archivos-app.json` (generado al compilar) | La app abre sin señal; guarda todos los archivos de cada versión y la anterior |
+| Despliegue | `.github/workflows/desplegar.yml`, `vite.config.ts` (`base: /AutoPublicador/`), `version.txt` | Pruebas → build → GitHub Pages; el teléfono sigue `version.txt` |
 
-**Tecnologías:** React 19 + TypeScript + Vite 8, Vitest para pruebas, GitHub Actions + GitHub Pages.
-Sin dependencias de ejecución aparte de React.
+```text
+Teléfonos del equipo ──► app en GitHub Pages ──https──► puerta (Cloudflare Worker) ──túnel de salida──► teléfono-servidor
+   (navegador o APK)        (React, sin servidor)         dirección fija del negocio      (cloudflared)       Galaxy S7 + Termux:
+   catálogo local,                                        solo rutas de la app                                 servidor.py :8790
+   cola sin conexión,                                     (~200 pedidos a la vez)                              SQLite + fotos +
+   hojas del PDF (IndexedDB)                                                                                   fotos-reducidas
+PC de desarrollo ──── Tailscale (cifrado) ──► SSH :8022 y panel :8799 del teléfono (nunca por internet)
+                └──── misma Wi-Fi ──► `ssh autopublicador-casa` (rescate si Tailscale cae)
+```
+
+**Tecnologías:** React 19 + TypeScript + Vite 8, Vitest para pruebas, GitHub Actions + GitHub Pages. En el navegador
+además: jsPDF (armar el PDF), html-to-image (solo las fuentes y el respaldo del dibujo), lucide-react (íconos). Servidor:
+Python 3.14 + aiohttp; Pillow (paquete de Termux) para las fotos reducidas; SQLite; cloudflared; Tailscale.
 
 ## 4. Patrón de las publicaciones que funcionan (base de las plantillas)
 
@@ -261,17 +304,28 @@ plantillas, convierte `{{ubl|…}}`, `{{convert|…}}`/`{{convertir|…}}` y `&n
   Wikipedia, aplicar un dato, cambiar de plantilla, copiar al portapapeles, historial, recarga con persistencia,
   sin desbordamiento horizontal, sin errores de consola.
 - CI: cada push ejecuta pruebas y build; si fallan, no se publica.
+- **PDF con el catálogo real** (rendimiento, fotos, calidad): no hay prueba automática que lo reemplace; procedimiento
+  y cifras de referencia en `docs/AUDITORIA-Y-PLAN.md` §8.
 
 ## 9. Cómo trabajar en el proyecto
 
 ```bash
 npm install
-npm run dev            # http://localhost:5173/AutoPublicador/
-npm test               # pruebas unitarias
+npm run dev            # http://localhost:5173/AutoPublicador/ (desarrollo: el CSS y el código NO son los publicados)
+npm run verificar      # antes de subir (lo corre el gancho pre-push): tipos, app, servidor, panel, respaldos, comandos
+npm test               # solo pruebas de la app
 npm run test:integracion
-npm run build          # dist/
-git push               # despliega solo (GitHub Actions → Pages)
+npm run build && npx vite preview   # la app compilada, igual que la publicada (puerto 4173)
+git push               # despliega solo (GitHub Actions → Pages); el teléfono la toma cuando nadie usa la app
+
+ssh autopublicador "autopublicador revisar"   # el teléfono-servidor (Tailscale); rescate en la Wi-Fi: autopublicador-casa
 ```
+
+**Mapa de la documentación:** `README.md` (uso) · este archivo (todo, empezando por §0) · `docs/AUDITORIA-Y-PLAN.md`
+(auditoría, plan, criterios y cómo medir) · `docs/MEJORAS.md` (mejoras con estado) · `docs/DATOS-Y-KPIS.md` (bitácora de
+eventos e indicadores) · `docs/AUDITORIA-UX.md` · `docs/REVISION-DUPLICADOS.md` · `servidor-local/LEEME.md` y
+`servidor-local/android/LEEME.md` (servidor y teléfono) · `servidor/README.md` (puerta) · `RECOMENDACIONES.md` (histórico).
+Fuera del repositorio: `Documentos\ServidorMovil` (contexto del teléfono-servidor y su estado).
 
 Normas del autor: commits por etapas con mensajes en español, sin atribución de IA; no subir capturas con datos
 de terceros, `.env` ni claves; mantener este archivo al día (sección 11).
@@ -285,7 +339,7 @@ vale para los demás proyectos (índice general: `Documentos\ProyectoGeneral\PRO
 > Lista completa y priorizada de 100 funcionalidades con el servidor propio: [RECOMENDACIONES.md](RECOMENDACIONES.md).
 
 > **Desde v0.22:** auditoría, diagnóstico, plan por fases, escenarios y 25 criterios de aceptación en
-> [docs/AUDITORIA-Y-PLAN.md](docs/AUDITORIA-Y-PLAN.md); 118 mejoras con estado en [docs/MEJORAS.md](docs/MEJORAS.md).
+> [docs/AUDITORIA-Y-PLAN.md](docs/AUDITORIA-Y-PLAN.md); 167 mejoras con estado en [docs/MEJORAS.md](docs/MEJORAS.md).
 > Sin servicios de Google (decisión del dueño): todo lo compartido vive en el servidor propio.
 
 1. ✔ **Sin conexión (fase B, v0.23):** cola persistente de cambios, sincronización incremental y conflictos visibles (nunca gana el último).
@@ -305,6 +359,7 @@ vale para los demás proyectos (índice general: `Documentos\ProyectoGeneral\PRO
 
 | Fecha | Cambio |
 |---|---|
+| 2026-12-05 | (documentación, sin cambio de versión) — **Revisión de TODOS los .md para que cualquiera retome sin más contexto.** CONTEXTO: §0 reescrita (qué corre dónde, cómo llegar al teléfono también si cae Tailscale, estado real medido, cómo funciona el PDF paso a paso, pendientes y «Cómo se trabaja» con lo aprendido: probar el PDF con la app compilada y el catálogo real, medir antes de optimizar, comparar contra la foto original); arquitectura con el ecosistema completo (catálogo, servidor del teléfono, puerta, trabajo sin conexión) y las dependencias reales; RF32–RF33; requisitos no funcionales corregidos («sin servidor propio» ya no era cierto); §9 con `verificar`, `vite preview`, el acceso al teléfono y el mapa de la documentación. README: el PDF nuevo, la tabla de documentos y por qué no basta probar en `npm run dev`. LEEME del servidor y del teléfono: `?lado=`, Pillow, WebSocket sin la clave en la dirección, 7 copias completas (decía 14), carpetas reales, actualización que espera y Tailscale que se reconecta. Puerta: límite de ~200 pedidos del túnel. MEJORAS: sección PDF (18 filas), FOT-07 y FOT-11 hechas, resumen contado de las filas (167; antes decía 140 en el encabezado y 118 en el resumen). AUDITORIA-Y-PLAN: versión, cifras reales del 2026-12-05, dónde se guardan las hojas del PDF y las fotos reducidas, y el procedimiento para medir el PDF con el catálogo real. Notas de vigencia en AUDITORIA-UX, DATOS-Y-KPIS, REVISION-DUPLICADOS (código nuevo y gemelos a propósito) y RECOMENDACIONES (histórico). ServidorMovil/ESTADO.md con lo comprobado hoy en el teléfono físico. |
 | 2026-12-05 | v0.30.0 — **Fotos de a pocas y dibujo con el hilo principal libre (medido con traza y con el catálogo real).** (1) **Límite del túnel**: la vista previa pedía ~290 fotos a la vez y el túnel rápido de Cloudflare admite unas 200 en curso; el resto se rechazaba (120 rotas en los primeros 5 s). Ahora `FotoServidor.tsx` pide de a 8, en el orden de la página (las hojas se completan de la portada al final), con el tamaño justo y reintentos; las miniaturas (perezosas) no esperan turno. Resultado: 0 fotos rotas. (2) **Traza de rendimiento con CPU 4×** (como un celular): el hilo principal estaba ocupado 61,7 de 63,8 s. Lo caro: meter las fotos como base64 en el SVG (SVG de 5,4 MB, ~3,3 s por hoja de fotos) y, al probar pintarlas con el lienzo, el reescalado `drawImage` de calidad alta (14,5 s) y volver a decodificar las fotos (10,5 s). Ahora las fotos de los recuadros que solo tienen la foto (hoja de fotos) se recortan y reescalan con `createImageBitmap` (fuera del hilo principal) mientras se decodifica el SVG, y se pintan encima con las mismas esquinas redondeadas, ajustadas a píxel como el navegador. La foto principal de la ficha (lleva «+12 fotos» o «Reservado» encima) sigue dentro del SVG. (3) La compresión JPEG va en otro núcleo (`codificar.worker.ts`, mismo codificador y calidades); la hoja se dibuja en un `OffscreenCanvas` y se entrega sin copiar (`transferToImageBitmap`); como mucho 2 hojas esperando compresión (memoria). (4) **Calidad comprobada**: comparadas con la foto ORIGINAL de 1600 px reescalada con calidad alta, las fotos del PDF se alejan en promedio 13,8 (antes 15,9) en 19 fotos reales: igual o más fiel; con zoom 6× los bordes y esquinas caen en el mismo píxel. Medido con el catálogo real (52 hojas, 287 fotos) y CPU 4×: todo listo en ~70 s (antes de v0.29 más de 190 s y con fotos rotas; v0.29 sin estos cambios ~110 s). |
 | 2026-12-05 | v0.29.0 (servidor: fotos reducidas) — **PDF lento con el catálogo REAL: causas medidas y corregidas.** Medido con los datos reales del teléfono (24 vehículos, 302 fotos de ~400 KB = 120 MB) por la puerta pública, con la versión publicada: a los 189 s había 41 de 52 hojas, 85 fotos rotas en las hojas y 23 de 25 miniaturas sin cargar. Causas: (1) **el dibujo rápido de v0.28 fallaba SIEMPRE en producción**: la compilación reescribe el CSS como `@media (width <= 480px)` y ese «<» invalida el SVG; se usaba en silencio html-to-image (lento y además volvía a bajar todas las fotos). En desarrollo el CSS no se reescribe, por eso la prueba local no lo mostró. Ahora el CSS va en CDATA y si algo falla se avisa en la consola. (2) **Todas las fotos a 1600 px por internet**: el teléfono las sube por el internet de la casa (~2 MB/s medido, ~1 s por foto). El servidor ahora entrega `?lado=N` (lado corto en N px, múltiplos de 120; Pillow de Termux, versión guardada en `fotos-reducidas/` fuera de `datos`: no entra en respaldos y se borra con la foto). Cada foto de las hojas mide su recuadro y pide 2× su lado mayor (los mismos píxeles que se dibujan: sin diferencia al hacer zoom); las miniaturas piden 360. Medido en el S7: 552 KB → 261 KB (lado 840) y 47 KB (lado 360). (3) **Fotos que fallaban quedaban rotas**: ahora se reintentan solas (2, 4 y 8 s). Medido: 41 rotas al inicio, 0 a los 20 s. (4) **El teléfono se actualizaba solo en pleno uso** (10:38, reinició el servidor mientras el dueño armaba el PDF): ahora espera a que nadie tenga la app abierta (máximo 12 h; luego de madrugada). (5) **«Failed to fetch dynamically imported module …jspdf»**: la página abierta antes de publicar pedía un archivo borrado. El trabajador sin conexión guarda TODOS los archivos de la versión (`archivos-app.json`) y conserva la versión anterior; si aun así falta uno, la página se recarga sola una vez. (6) Tailscale del teléfono estaba caído desde el 2026-12-04: se entró por el SSH de rescate del Wi-Fi (`ssh autopublicador-casa`) y se reconectó con la orden de automatización de Tailscale (`am broadcast … CONNECT_VPN`); ahora el vigilante lo hace solo cada 10 min y `revisar` también. Resultado con la app nueva y el catálogo real (antes de reducir fotos): 52 hojas listas en 90 s sin fotos rotas; compartir 0,14 s (52 hojas, 19,2 MB). |
 | 2026-12-05 | v0.28.0 — **Compartir el PDF al instante (también en el celular) y documentación al día.** (1) Las hojas ya dibujadas se guardan también en el navegador (IndexedDB `ap.pdf`, hasta 200, por la huella de su HTML): al volver a abrir la app el mismo día están listas en 0,5 s. Las fotos del teléfono entran en la huella por su id (`objetos.ts`), no por su dirección temporal `blob:`. (2) Dibujo de cada hoja sin html-to-image: la hoja va a un SVG con sus clases y las reglas de estilo de la app (html-to-image copiaba ~360 estilos calculados por elemento, y leerlos era lo lento); se comparó píxel a píxel: solo cambia el borde de algunas letras porque html-to-image las achicaba 0,1 px. html-to-image queda de respaldo. (3) El aviso «hojas listas» es un componente aparte y la vista previa está memorizada: antes cada cambio del aviso o del botón repintaba las 26 hojas (segundos en el celular). (4) Con todas las hojas listas se arma también el PDF completo; si nada cambió, «Compartir» lo entrega de una. Medido con el procesador 4 veces más lento y 26 hojas: preparar todo 146 s → 21 s; compartir 0,4 s (2,6 s recién cambiado el nombre del cliente). (5) CONTEXTO: nueva §0 «Dónde estamos», reglas del catálogo en §6, fases hechas marcadas en §10 y bitácora ordenada con lo más nuevo arriba. |

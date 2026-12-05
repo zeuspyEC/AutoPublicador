@@ -29,8 +29,12 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
 **3. [Catálogo para clientes](https://zeuspyec.github.io/AutoPublicador/catalogo/)**
 1. Pega una lista `PLACA -> PRECIO` (una por línea).
 2. Se consultan las fuentes oficiales, completas lo que falte y agregas fotos. **Carros y motos por separado**: las
-   motos llevan el cilindraje en cc y no piden puertas ni tracción; el PDF de solo motos sale como «Catálogo de motos».
-3. Descarga o comparte el PDF con la marca de tu negocio, o la lista por WhatsApp.
+   motos llevan el cilindraje en cc y no piden puertas, tracción, transmisión ni combustible (con placa son a gasolina);
+   el PDF de solo motos sale como «Catálogo de motos».
+3. Elige **«Catálogo general»** o **«Para un cliente»** (con su nombre) y **comparte el PDF**: se prepara solo mientras
+   miras la vista previa, así que al tocar «Compartir» sale al instante. Cada hoja lleva tu número con un mensaje de
+   WhatsApp ya escrito (qué vehículo y qué placa) y solo el **sector** del patio, nunca la dirección exacta: el cliente
+   te escribe para agendar la visita. También puedes copiar la lista para WhatsApp.
 4. Con el servidor del negocio, **sin señal se sigue trabajando**: lo cambiado queda «por subir» y se envía solo al volver;
    si otro teléfono cambió lo mismo, eliges dato por dato. Lo quitado del catálogo queda 30 días en «Quitados».
 
@@ -54,20 +58,37 @@ configurar nada.
 
 ## Documentación
 
-Todo el proyecto (requisitos, arquitectura, flujo, decisiones y bitácora) está en [`CONTEXTO.md`](CONTEXTO.md).
-Auditoría, plan, escenarios y criterios de aceptación: [`docs/AUDITORIA-Y-PLAN.md`](docs/AUDITORIA-Y-PLAN.md) · auditoría de uso: [`docs/AUDITORIA-UX.md`](docs/AUDITORIA-UX.md) · revisión de duplicados: [`docs/REVISION-DUPLICADOS.md`](docs/REVISION-DUPLICADOS.md) ·
-catálogo de 118 mejoras con estado: [`docs/MEJORAS.md`](docs/MEJORAS.md).
+**Empieza por [`CONTEXTO.md`](CONTEXTO.md)**: su sección 0 dice en qué punto está el proyecto, qué corre dónde y qué
+sigue; luego requisitos, arquitectura, flujo, reglas del dueño y la bitácora (lo más nuevo arriba).
+
+| Documento | Qué tiene |
+|---|---|
+| [`docs/AUDITORIA-Y-PLAN.md`](docs/AUDITORIA-Y-PLAN.md) | Auditoría, causas raíz, plan por fases, escenarios y criterios de aceptación |
+| [`docs/MEJORAS.md`](docs/MEJORAS.md) | Catálogo de mejoras con su estado |
+| [`docs/DATOS-Y-KPIS.md`](docs/DATOS-Y-KPIS.md) | Qué datos se guardan, bitácora de eventos e indicadores |
+| [`docs/AUDITORIA-UX.md`](docs/AUDITORIA-UX.md) | Auditoría de uso en el celular |
+| [`docs/REVISION-DUPLICADOS.md`](docs/REVISION-DUPLICADOS.md) | Revisión de código duplicado |
+| [`servidor-local/LEEME.md`](servidor-local/LEEME.md) · [`servidor-local/android/LEEME.md`](servidor-local/android/LEEME.md) | Servidor del negocio en una PC y en el teléfono Android |
+| [`servidor/README.md`](servidor/README.md) | Puerta pública en Cloudflare (dirección fija del negocio) |
+| [`RECOMENDACIONES.md`](RECOMENDACIONES.md) | Lista inicial de 100 ideas con el servidor propio (histórica) |
 
 ## Desarrollo
 
 ```bash
 npm install
 npm run dev                # http://localhost:5173/AutoPublicador/
-npm test                   # pruebas unitarias
+npm run verificar          # lo que se corre ANTES de subir (el gancho pre-push lo hace solo): tipos, pruebas de la app,
+                           # servidor del teléfono, panel, respaldos y comandos del teléfono
+npm test                   # solo las pruebas de la app
 npm run test:integracion   # pruebas contra Wikipedia real
-npm run build
+npm run build && npx vite preview   # la app COMPILADA, igual que la publicada
 node pruebas/e2e/placas-historial.cjs   # ejemplo de prueba de punta a punta (Chrome, 390 px)
 ```
 
-Cada push a `main` ejecuta las pruebas y publica en GitHub Pages (`.github/workflows/desplegar.yml`).
+Cada push a `main` ejecuta las pruebas y publica en GitHub Pages (`.github/workflows/desplegar.yml`); el teléfono-servidor
+se actualiza solo a esa versión cuando nadie está usando la app.
+
+**Ojo con probar solo en `npm run dev`:** la compilación cambia el CSS y el código. En la v0.28 el PDF rápido funcionaba
+en desarrollo y fallaba siempre en la versión publicada. Lo que tiene que ver con el PDF, el rendimiento o el trabajo sin
+conexión se prueba con la app compilada (`vite preview`) y con el catálogo real del servidor por la puerta pública.
 Los GIF de este README se graban de la app real con Chrome a tamaño celular (perfil de prueba, número `0987654321`).

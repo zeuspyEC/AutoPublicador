@@ -1,6 +1,7 @@
 # Auditoría, diagnóstico y plan — AutoPublicador / Tu Primer Carro
 
-Versión 0.24.0 (app) · servidor y panel 1.4.0 · contrato app↔servidor 3 · fecha: 2026-12-02.
+Versión 0.30.0 (app) · servidor 1.5.0 · contrato app↔servidor 4 · actualizado: 2026-12-05 (la auditoría original es del
+2026-11-30; lo posterior está marcado con su fecha).
 Fases: **Auditoría → Diagnóstico → Plan → Respaldo y reversión → Implementación progresiva → Pruebas → Integración → Documentación**.
 El catálogo de mejoras (más de 100, con estado) está en [MEJORAS.md](MEJORAS.md). Este repositorio es público: aquí solo
 hay cifras, nunca placas, precios, claves ni direcciones del inventario real.
@@ -66,8 +67,19 @@ GitHub no publica si fallan las pruebas del servidor.
 | **Servidor del negocio** (teléfono-servidor) | Vehículos (`unidades`), fotos (`fotos`, con `sha256`, `huella` y `origen`), historial de cambios (`cambios`), caché de consultas; archivos de fotos; clave de la app; ajustes; usuarios del panel (hash scrypt); secreto de la puerta; respaldos | SQLite `autopublicador.db` + `datos/fotos/<placa>/<id>.jpg` + `clave.txt` (600) + `ajustes.conf` + `admin/usuarios.json` + `puerta.conf` (600) + `respaldos/` | Solo con los respaldos (ver §5) |
 | **Puerta** (Worker de Cloudflare) | La dirección del túnel vigente y el secreto de registro. **No** guarda vehículos, fotos ni la clave de la app | KV + secreto del Worker | Nada del negocio vive ahí |
 
+**Además (desde v0.28):** cada navegador guarda las hojas del PDF ya dibujadas en IndexedDB (`ap.pdf`, hasta 200, por la
+huella de su HTML); se pueden borrar sin perder nada (se vuelven a dibujar). El servidor guarda las versiones reducidas de
+las fotos en `~/autopublicador/fotos-reducidas/` (fuera de `datos`: no entran en respaldos; se regeneran solas).
+
 **Consecuencia clave:** el navegador y la app instalada son **dos copias locales distintas**. Lo que se agrega sin
 conexión en cada uno hay que pasarlo al servidor desde ese mismo lugar («Pasar de este teléfono al servidor»).
+
+### Cifras reales (2026-12-05, sin datos identificables)
+
+- Servidor: **25 vehículos, 302 fotos (~120 MB; ~400 KB cada una, lado mayor 1600 px)** y 3 copias completas; las
+  versiones reducidas para el PDF y las miniaturas ocupan ~32 MB aparte (`fotos-reducidas/`, regenerables).
+- Catálogo completo con hoja de fotos: **52 hojas**, PDF de ~19 MB.
+- Por la puerta pública, una foto tarda ~1 s y la vía da ~2 a 2,7 MB/s (medido desde la PC).
 
 ### Cifras reales (2026-11-30, sin datos identificables)
 
@@ -122,6 +134,8 @@ conexión en cada uno hay que pasarlo al servidor desde ese mismo lugar («Pasar
 
 **Siguientes fases** (detalle en MEJORAS.md): **E** historial de cambios visible en la app · **F** copia automática fuera
 del teléfono (cuando el dueño decida el destino). Hechas en v0.24: **C** fotos por vendedor y la puerta más segura.
+De v0.26 a v0.30 (fuera de las fases): el PDF del catálogo, medido y corregido con el catálogo real (sección «PDF» de
+MEJORAS.md).
 
 ## 4. Pase seguro de los teléfonos al servidor
 
@@ -233,6 +247,30 @@ En el teléfono-servidor (de verdad, sin tocar producción):
 bash ~/autopublicador/codigo/servidor-local/prueba_real.sh      # 32 comprobaciones de punta a punta en Android
 bash ~/autopublicador/codigo/servidor-local/pruebas_comando.sh  # restaurar e importar con datos de prueba (10)
 ```
+
+Si Tailscale del teléfono está caído y la PC está en la misma Wi-Fi: `ssh autopublicador-casa` (SSH de rescate).
+
+### Medir el PDF con el catálogo real (lo que hay que hacer antes de decir que el PDF «es rápido»)
+
+Las pruebas con datos inventados y en `npm run dev` NO sirven para esto (en la v0.28 el PDF rápido funcionaba en desarrollo
+y fallaba siempre publicado; sin fotos reales no se ven ni el límite del túnel ni el costo de las fotos). Procedimiento
+usado el 2026-12-05:
+
+1. `npm run build && npx vite preview --port 4173` (la app COMPILADA) o directamente la página publicada.
+2. En Chrome, la conexión al servidor real por la puerta pública. La clave no se escribe en ningún comando ni mensaje:
+   `scp autopublicador:autopublicador/datos/clave.txt` a una carpeta temporal, un `<input type=file>` en la página la lee
+   y guarda `ap.servidor` = `{url: <puerta>, clave}`, y el archivo temporal se borra enseguida.
+3. Borrar `ap.pdf` (IndexedDB), el trabajador sin conexión y sus cachés; recargar sin caché; «Todos».
+4. Registrar cada 3–5 s desde la misma página (un `setInterval`, para que no se corte si la página está ocupada): hojas
+   listas, fotos cargadas y rotas. Repetir con CPU 4× lenta (Chrome DevTools) como aproximación a un celular, y grabar una
+   traza de rendimiento para saber QUÉ ocupa el hilo principal antes de cambiar nada.
+5. Calidad: comparar cada foto del PDF con la foto ORIGINAL reescalada con calidad alta (error medio por píxel) y mirar
+   los bordes con zoom; no basta con «se ve bien».
+6. Al terminar: quitar `ap.servidor` del navegador de pruebas, borrar las bases de prueba y cerrar `vite` (en Windows queda
+   un `node` escuchando en 4173/5173).
+
+Resultado de referencia (v0.30.0, catálogo real, PC): 52 hojas listas en 18 s, 0 fotos rotas, compartir en 0,47 s; con
+CPU 4× lenta ~70 s.
 
 Y para el día a día: `autopublicador revisar` · `autopublicador puntos` · `autopublicador restaurar` (sin argumentos
 muestra los puntos y cómo usarlo) · `autopublicador copia-visible`.

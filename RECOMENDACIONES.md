@@ -1,5 +1,8 @@
 # 100 funcionalidades recomendadas con el servidor propio
 
+> **Histórico** (lista inicial de la v0.18, 2026-11-28). El estado vigente de lo hecho y lo pendiente está en
+> [`docs/MEJORAS.md`](docs/MEJORAS.md) y en la sección 0 de [`CONTEXTO.md`](CONTEXTO.md).
+
 El servidor propio (carpeta `servidor-local`) cambia lo que se puede hacer: datos que antes solo vivían en un teléfono
 ahora se comparten, se guardan y se pueden procesar. ✅ = ya hecho en v0.18.0. Prioridad: **A** (mayor impacto en ventas,
 poco trabajo), **B** (útil), **C** (cuando el negocio crezca). Ninguna pide servicios de pago.

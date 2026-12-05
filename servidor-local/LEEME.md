@@ -11,9 +11,10 @@ Un solo archivo de Python (`servidor.py`) que hace todo lo que la página no pue
 | Revisión técnica AMT Quito | `GET /amt/ABC1234` | Kilometraje y defectos de cada revisión. **Solo responde desde Ecuador.** |
 | Solo SRI (app principal) | `GET /placa/ABC1234` | |
 | Catálogo de vehículos | `GET /catalogo` · `PUT/DELETE /catalogo/ABC1234` | Pide la clave. |
-| Fotos | `GET/POST /fotos/ABC1234` · `PUT /fotos/ABC1234/orden` · `DELETE /fotos/ABC1234/ID` | Hasta 15 por vehículo, 6 MB cada una. |
-| Tiempo real | `WS /ws?clave=…` | Avisa cada cambio a todos los teléfonos conectados. |
-| Estado | `GET /salud` | Versión, fuentes y conectados. |
+| Fotos | `GET/POST /fotos/ABC1234` · `PUT /fotos/ABC1234/orden` · `DELETE /fotos/ABC1234/ID` | Hasta 15 por vehículo, 6 MB cada una. La app las guarda reducidas a 1600 px. |
+| Una foto | `GET /fotos/ABC1234/ID.jpg` · `?lado=N` | Pública con su identificador (imposible de adivinar). Con `?lado=N` entrega una versión con el lado corto en N px (múltiplos de 120), para el PDF y las miniaturas: se genera una vez con Pillow y queda en `fotos-reducidas/`, junto a `datos/` (no entra en respaldos; si se borra, se vuelve a generar). Sin Pillow entrega la original. |
+| Tiempo real | `WS /ws` (la clave va en el primer mensaje, no en la dirección) | Avisa cada cambio a todos los teléfonos conectados. |
+| Estado | `GET /salud` | Versión, contrato, fuentes y conectados (por el túnel, sin detalles internos). |
 
 Nada de datos del propietario: los campos personales se quitan siempre. No se saltan captchas ni se imita el origen de
 ningún sitio. Sin servicios de pago: todo queda en `datos/` (una base SQLite y las fotos en carpetas).
@@ -61,8 +62,12 @@ vehículos en el teléfono, **«Pasar N de este teléfono al servidor»** (no bo
 ## Pruebas
 
 ```
-.venv\Scripts\python -m unittest pruebas_servidor -v          (lectores, clave, CORS, catálogo, fotos y WebSocket)
+npm run verificar                                              (desde la raíz: todo, también lo del servidor)
+.venv\Scripts\python -m unittest pruebas_servidor -v          (lectores, clave, CORS, catálogo, fotos, fotos reducidas y WebSocket)
 node ..\pruebas\e2e\catalogo-servidor.cjs                     (dos teléfonos reales sincronizados, AMT y PDF)
 ```
+
+Para la prueba de fotos reducidas el entorno de la PC necesita Pillow (`.venv\Scripts\python -m pip install pillow`); sin
+él esa prueba se salta. En el teléfono se usa el Pillow ya compilado de Termux (lo instala `autopublicador`).
 
 Respaldo: copia la carpeta `datos/` (con el servidor apagado, o usa `sqlite3 datos/autopublicador.db .backup copia.db`).

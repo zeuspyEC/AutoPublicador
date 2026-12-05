@@ -1,5 +1,8 @@
 # Datos, auditoría e indicadores — v0.25.0 (2026-12-03)
 
+> Vigente en v0.30.0 (2026-12-05): desde la v0.25 no cambió qué se guarda. El evento `pdf-generado` sigue anotando
+> vehículos, hojas, si lleva hoja de fotos, cómo se entregó (compartido, descargado, app) y los MB.
+
 Todo lo que pasa en el catálogo y en las tres apps queda en una **bitácora permanente** con fecha y hora. De ella salen los
 indicadores del negocio, que se pueden ver en el teléfono y descargar para auditar en Excel.
 

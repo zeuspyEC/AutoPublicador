@@ -109,6 +109,24 @@ La bitácora y los indicadores (`servidor-local/datos.py`) se escribieron reusan
 clave de `servidorPropio.ts`, el almacenamiento de `almacen.ts` y los formatos de `formato.ts`. Para entregar el Excel se
 generalizó `entregarPdf` → `entregarArchivo` (`catalogo/pdf.ts`) en vez de escribir otra descarga.
 
+## Después de v0.26 a v0.30 (PDF del catálogo, 2026-12-05)
+
+Código nuevo y dónde vive cada cosa (una sola casa):
+
+| Qué | Dónde | Lo usan |
+|---|---|---|
+| Foto del servidor con turno (de a 8), tamaño justo (`?lado=`) y reintentos | `src/catalogo/FotoServidor.tsx` | Hojas del PDF y miniaturas de la lista y del editor |
+| Dirección de una foto al tamaño pedido; ids de las fotos guardadas en el teléfono (`blob:`) | `src/catalogo/objetos.ts` | `FotoServidor`, la huella de las hojas (`pdf.ts`) y `repositorio.ts` (crear y soltar direcciones `blob:`) |
+| Dibujo, huella, caché en memoria y en IndexedDB, armado del PDF | `src/catalogo/pdf.ts` | `Catalogo.tsx` (`AvisoPreparado`, `Exportar`) |
+| Compresión JPEG en otro núcleo | `src/catalogo/codificar.worker.ts` | `pdf.ts` |
+| Recarga si falta un archivo tras publicar | `src/servicios/recargarSiFalta.ts` | Las tres páginas (`main.tsx`) |
+| Versión reducida de una foto | `servidor.py` (`lado_pedido`, `reducir_foto`, `ruta_reducida`) | `GET /fotos/{placa}/{id}.jpg?lado=N` |
+
+**Gemelos a propósito:** la compresión existe dos veces, en `codificar.worker.ts` y en `comprimirAqui` (`pdf.ts`), con
+las mismas calidades (`CALIDAD`) y el mismo margen (`MARGEN_FOTO`, que el trabajador recibe en el mensaje): la segunda es el
+respaldo para navegadores sin `OffscreenCanvas` o si el trabajador falla. El dibujo también: el rápido (SVG con las clases
+de la app) y html-to-image como respaldo, que ahora avisa en la consola si se usa.
+
 ## Cómo repetir
 
 ```bash
