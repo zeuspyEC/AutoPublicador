@@ -1,7 +1,7 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-167 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-05 (v0.30.0).
+169 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-05 (v0.31.0).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
@@ -42,6 +42,8 @@
 | FOT-09 | El límite de 15 fotos se descubre al fallar | Aviso antes de subir | App | — | B | Unitaria | ○ |
 | FOT-10 | Orden de fotos distinto entre teléfonos | Orden guardado en el servidor | Srv, App | — | B | Srv | ✔ (anterior) |
 | FOT-11 | Fotos pesadas en datos móviles | Miniaturas para la lista | Srv, App | — | M | Srv + E2E | ✔ 0.29 (`?lado=360`: ~45 KB en vez de ~400 KB) |
+| FOT-13 | En muchas fotos el vehículo queda pequeño, abajo o a un lado | Encuadre automático (YOLOX-tiny en el teléfono) en miniaturas, vista previa y PDF | Srv, App, Cat, Cmd | FOT-11 | M | Srv (53) + unitarias + producción (302 fotos) | ✔ 0.31 |
+| FOT-14 | Ningún detector acierta siempre | «Ajustar encuadre» por foto (manual, automático o completa), también sin conexión | App, Srv | FOT-13 | B | Srv + producción | ✔ 0.31 |
 | FOT-12 | Fotos sin archivo o archivos sin registro pasaban inadvertidos | Detectados en la revisión | Srv | — | B | Srv | ✔ 0.22 |
 
 ## RES · Respaldos y recuperación
@@ -208,7 +210,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 
 ---
 
-**Resumen (contado de las filas, 2026-12-05):** 167 mejoras · 134 hechas · 6 parciales · 5 pendientes de una acción concreta · 22 en plan (fases B a F).
+**Resumen (contado de las filas, 2026-12-05):** 169 mejoras · 136 hechas · 6 parciales · 5 pendientes de una acción concreta · 22 en plan (fases B a F).
 
 ## AUD · Auditoría de punta a punta (v0.23)
 

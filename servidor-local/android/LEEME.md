@@ -154,6 +154,7 @@ Comprime `servidor-local\datos` de la PC, cópialo al teléfono y: `autopublicad
 ```text
 ~/autopublicador/codigo         código (git)               ~/autopublicador/app          app compilada
 ~/autopublicador/datos          catálogo, fotos, clave     ~/autopublicador/ajustes.conf configuración
+~/autopublicador/modelos        modelo del encuadre (YOLOX-tiny, Apache-2.0; se baja una vez y se comprueba su SHA-256)
 ~/autopublicador/fotos-reducidas  versiones reducidas de las fotos (PDF y miniaturas; se regeneran solas, sin respaldo)
 ~/autopublicador/respaldos      copias completas y puntos de restauración (privada de Termux)
 ~/autopublicador/admin          usuarios, auditoría, tareas, historial de configuración
@@ -205,6 +206,9 @@ teléfono-servidor ──túnel de SALIDA (cloudflared)──┘  se registra co
   solo en unos 10 minutos, **pero espera a que nadie tenga la app abierta**: actualizar reinicia el servidor (~30 s sin
   fotos ni catálogo). Si la espera pasa de 12 h, se actualiza de madrugada (1 a 5 h). Si la versión nueva falla, vuelve
   sola a la anterior. A mano: `autopublicador actualizar`.
+* **Encuadre de las fotos:** cada foto nueva se analiza sola en segundo plano (~0,5 s) para que el vehículo se vea centrado
+  en el catálogo y el PDF; usa `python-numpy` y `python-onnxruntime` de Termux (los instala `autopublicador actualizar` o
+  `autopublicador dependencias`). En la app, «Ajustar encuadre» en cada foto lo corrige a mano.
 * **Si Tailscale del teléfono se cae** (pasó el 2026-12-04: un día sin SSH por Tailscale): el vigilante intenta
   reconectarlo cada 10 minutos y `revisar` también. Si aun así no vuelve y estás en la misma Wi-Fi: `ssh autopublicador-casa`
   (SSH de rescate por la red de casa) y ahí `autopublicador revisar`. Si no estás en casa: abrir Tailscale en el teléfono.
