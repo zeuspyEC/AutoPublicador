@@ -384,11 +384,6 @@ export function textoWhatsApp(lista: Unidad[], contacto: { telefono: string; ubi
   return l.join('\n')
 }
 
-/** Publicaciones del historial con placa y precio → unidades del catálogo (se conservan los datos del vendedor). */
-export function desdeHistorial(pubs: Publicacion[], ya: Unidad[]): Unidad[] {
-  return candidatosHistorial(pubs, ya).map((c) => c.unidad)
-}
-
 /** Publicaciones del historial que se pueden traer al catálogo, con su id (para traerlas de a una o borrarlas del historial). */
 export function candidatosHistorial(pubs: Publicacion[], ya: Unidad[]): { id: string; titulo: string; fecha: string; unidad: Unidad }[] {
   const hay = new Set(ya.map((u) => u.placa))

@@ -171,7 +171,7 @@ export async function investigarWikipedia(v: Vehiculo, pedir: Pedir = fetch): Pr
     if (motores.length && !motores.includes(v.motor))
       res.avisos.push(`El motor ${v.motor} L no aparece entre los motores conocidos del modelo (${motores.join(', ')} L). Verifícalo.`)
   }
-  if (!es && !en) res.avisos.push(`No se encontró «${nombre}» en Wikipedia. Revisa la marca y el modelo o usa la búsqueda en Google.`)
+  if (!es && !en) res.avisos.push(`No se encontró «${nombre}» en Wikipedia. Revisa cómo están escritos la marca y el modelo.`)
   return res
 }
 

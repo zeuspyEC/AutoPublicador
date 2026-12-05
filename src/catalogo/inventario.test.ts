@@ -6,7 +6,7 @@ import type { Publicacion } from '../servicios/almacen'
 import { VEHICULO_VACIO, vehiculoEsMoto } from '../dominio/tipos'
 import { pendientes } from '../dominio/pendientes'
 import type { AmtConsulta, RespuestaConsulta } from '../placas/informe'
-import { alertasDe, camposDe, esMoto, faltantesDe, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, desdeHistorial, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precioDeTexto, problemaPrecio, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
+import { alertasDe, camposDe, candidatosHistorial, esMoto, faltantesDe, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precioDeTexto, problemaPrecio, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
 
 // Misma forma que /consulta/PLACA (valores inventados)
 const consulta = (cambios: Partial<RespuestaConsulta['sri']> = {}): RespuestaConsulta => ({
@@ -154,7 +154,7 @@ describe('catálogo: elegir y enviar', () => {
     const pub = (placa: string, precio: string, estado?: Publicacion['estado']): Publicacion => ({
       id: placa, fecha: '', texto: '', origenes: {}, titulo: '', descripcion: '', placa, estado, vehiculo: { ...VEHICULO_VACIO, precio, kilometraje: '90000', color: 'Gris' },
     })
-    const nuevas = desdeHistorial([pub('ABC1234', '5000'), pub('XYZ9876', '4200'), pub('XYZ9876', '4100'), pub('DEF5555', ''), pub('GHI7777', '3000', 'vendido')], [unidad()])
+    const nuevas = candidatosHistorial([pub('ABC1234', '5000'), pub('XYZ9876', '4200'), pub('XYZ9876', '4100'), pub('DEF5555', ''), pub('GHI7777', '3000', 'vendido')], [unidad()]).map((c) => c.unidad)
     expect(nuevas.map((u) => [u.placa, u.precio, u.kilometraje, u.color])).toEqual([['XYZ9876', 4200, '90000', 'Gris']])
   })
   it('índice: hasta 10 en la portada y 22 por hoja después', () => {
