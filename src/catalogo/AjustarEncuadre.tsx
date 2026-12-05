@@ -1,0 +1,83 @@
+// Ajustar a mano el encuadre de una foto: se marca el vehículo arrastrando un rectángulo sobre la foto. Lo elegido a mano
+// manda sobre el encuadre automático del servidor (servidor-local/encuadre.py) en las miniaturas, la vista previa y el PDF.
+// «Automático» vuelve al detectado; «Foto completa» la muestra centrada, sin acercar.
+import { useEffect, useRef, useState, type PointerEvent as EventoPuntero } from 'react'
+import { estiloRecorte, fotoAlTamano, recorteFoto, type Encuadre } from './objetos'
+import type { EncuadrePedido, Foto } from './repositorio'
+
+type Rect = { x: number; y: number; w: number; h: number }
+const MINIMO = 0.05 // el servidor no acepta encuadres más chicos (fracción de la foto)
+const ASPECTO_FICHA = 410 / 290 // foto principal de la ficha del PDF
+
+const rectDe = (e: Encuadre | null | undefined): Rect | null =>
+  e && !e.ninguno && [e.x, e.y, e.w, e.h].every((v) => typeof v === 'number') ? { x: e.x!, y: e.y!, w: e.w!, h: e.h! } : null
+
+export function AjustarEncuadre({ foto, alGuardar, alCerrar }: {
+  foto: Foto
+  alGuardar: (valor: EncuadrePedido) => Promise<void>
+  alCerrar: () => void
+}) {
+  const dialogo = useRef<HTMLDialogElement>(null)
+  const area = useRef<HTMLDivElement>(null)
+  const inicio = useRef<{ x: number; y: number } | null>(null)
+  const [rect, setRect] = useState<Rect | null>(() => rectDe(foto.encuadre))
+  const [cambiado, setCambiado] = useState(false)
+  const [guardando, setGuardando] = useState('')
+  const [medidas, setMedidas] = useState<{ ancho: number; alto: number } | null>(foto.ancho && foto.alto ? { ancho: foto.ancho, alto: foto.alto } : null)
+
+  useEffect(() => {
+    const d = dialogo.current
+    if (d && !d.open) d.showModal()
+  }, [])
+
+  const punto = (ev: EventoPuntero<HTMLDivElement>) => {
+    const r = area.current!.getBoundingClientRect()
+    return { x: Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height)) }
+  }
+  const mover = (ev: EventoPuntero<HTMLDivElement>) => {
+    if (!inicio.current) return
+    const p = punto(ev), a = inicio.current
+    setRect({ x: Math.min(a.x, p.x), y: Math.min(a.y, p.y), w: Math.abs(p.x - a.x), h: Math.abs(p.y - a.y) })
+    setCambiado(true)
+  }
+  const valido = !!rect && rect.w >= MINIMO && rect.h >= MINIMO
+
+  async function guardar(valor: EncuadrePedido, texto: string) {
+    setGuardando(texto)
+    try { await alGuardar(valor); alCerrar() } finally { setGuardando('') }
+  }
+  const vista = medidas && rect && valido ? recorteFoto(rect, medidas.ancho, medidas.alto, ASPECTO_FICHA) : null
+  const origen = foto.encuadre?.manual ? (foto.encuadre.ninguno ? 'Elegiste mostrarla completa.' : 'Encuadre elegido a mano.')
+    : rectDe(foto.encuadre) ? 'Encuadre automático (detectado por el servidor).' : 'Sin encuadre: se muestra centrada.'
+
+  return (
+    <dialog ref={dialogo} className="dialogo-encuadre" aria-labelledby="t-encuadre" onClose={alCerrar} onCancel={alCerrar}>
+      <h2 id="t-encuadre">Encuadre de la foto</h2>
+      <p className="ayuda">{origen} Arrastra sobre la foto para marcar el vehículo: es lo que siempre se verá entero y centrado en
+        las miniaturas y en el PDF.</p>
+      <div ref={area} className="area-encuadre" role="application" aria-label="Arrastra para marcar el vehículo"
+        onPointerDown={(ev) => { ev.currentTarget.setPointerCapture(ev.pointerId); inicio.current = punto(ev); setRect(null); setCambiado(true) }}
+        onPointerMove={mover}
+        onPointerUp={(ev) => { mover(ev); inicio.current = null }}
+        onPointerCancel={() => { inicio.current = null }}>
+        <img src={fotoAlTamano(foto.url, 720)} crossOrigin="anonymous" alt="" draggable={false}
+          onLoad={(e) => { if (!medidas) setMedidas({ ancho: e.currentTarget.naturalWidth, alto: e.currentTarget.naturalHeight }) }} />
+        {rect && <span className={`marco-encuadre${valido ? '' : ' chico'}`} style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.w * 100}%`, height: `${rect.h * 100}%` }} />}
+      </div>
+      {rect && !valido && <p className="aviso" role="status">El recuadro es muy chico: marca el vehículo completo.</p>}
+      {vista && (
+        <figure className="vista-encuadre">
+          <div><img src={fotoAlTamano(foto.url, 720)} crossOrigin="anonymous" alt="" style={estiloRecorte(vista)} /></div>
+          <figcaption>Así queda en la ficha del PDF</figcaption>
+        </figure>
+      )}
+      <div className="acciones-encuadre">
+        <button type="button" className="boton principal" disabled={!valido || !cambiado || !!guardando}
+          onClick={() => void guardar({ x: rect!.x, y: rect!.y, w: rect!.w, h: rect!.h }, 'Guardando…')}>{guardando === 'Guardando…' ? guardando : 'Guardar encuadre'}</button>
+        <button type="button" className="boton secundario" disabled={!!guardando} onClick={() => void guardar({ auto: true }, 'auto')}>Automático</button>
+        <button type="button" className="boton secundario" disabled={!!guardando} onClick={() => void guardar({ ninguno: true }, 'ninguno')}>Foto completa</button>
+        <button type="button" className="boton secundario" disabled={!!guardando} onClick={alCerrar}>Cancelar</button>
+      </div>
+    </dialog>
+  )
+}

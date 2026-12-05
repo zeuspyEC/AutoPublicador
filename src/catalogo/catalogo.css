@@ -407,3 +407,17 @@
 .lista-datos { margin: 0; padding-left: 1.1rem; display: grid; gap: .35rem; }
 .descargas-datos { border-top: 1px dashed var(--borde); margin-top: 1rem; padding-top: .25rem; display: grid; gap: .5rem; justify-items: start; }
 .descargas-datos .campo { width: 100%; max-width: 420px; }
+
+/* Ajustar el encuadre de una foto (AjustarEncuadre.tsx) */
+.dialogo-encuadre { width: min(640px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; border: 1px solid var(--borde); border-radius: 14px; padding: 1rem; background: var(--superficie); color: var(--texto); }
+.dialogo-encuadre::backdrop { background: rgb(0 0 0 / 60%); }
+.dialogo-encuadre h2 { margin: 0 0 .4rem; }
+.area-encuadre { position: relative; margin: .6rem 0; touch-action: none; user-select: none; cursor: crosshair; border-radius: 10px; overflow: hidden; background: var(--superficie-2); }
+.area-encuadre img { display: block; width: 100%; height: auto; pointer-events: none; }
+.marco-encuadre { position: absolute; border: 3px solid #ffe600; box-shadow: 0 0 0 9999px rgb(0 0 0 / 45%); border-radius: 4px; pointer-events: none; }
+.marco-encuadre.chico { border-color: #ff6b6b; }
+.vista-encuadre { margin: .4rem 0 .6rem; display: grid; gap: .3rem; justify-items: start; }
+.vista-encuadre div { position: relative; width: min(280px, 100%); aspect-ratio: 410 / 290; overflow: hidden; border-radius: 10px; background: var(--superficie-2); }
+.vista-encuadre figcaption { font-size: .85rem; color: var(--texto-2); }
+.acciones-encuadre { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+@media (min-width: 640px) { .acciones-encuadre { grid-template-columns: 2fr 1fr 1fr 1fr; } }

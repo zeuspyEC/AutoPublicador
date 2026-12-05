@@ -1,7 +1,8 @@
 // Página «Catálogo para clientes»: placas con precio → datos oficiales → fotos → se eligen por precio, marca o año → PDF con
 // la marca del negocio (idéntico a la vista previa) o texto para WhatsApp. Todo pasa por el repositorio: en este teléfono o
 // en el servidor propio, siempre sincronizado en tiempo real (otras pestañas y otros teléfonos).
-import { Bell, Camera, CloudUpload, Eye, EyeOff, KeyRound, RotateCcw, Smartphone, Star, TrendingDown, Trash2, TriangleAlert, X } from 'lucide-react'
+import { Bell, Camera, CloudUpload, Crop, Eye, EyeOff, KeyRound, RotateCcw, Smartphone, Star, TrendingDown, Trash2, TriangleAlert, X } from 'lucide-react'
+import { AjustarEncuadre } from './AjustarEncuadre'
 import { Ico, Punto } from '../componentes/Ico'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Copiar } from '../componentes/Copiar'
@@ -671,6 +672,7 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
 /** Fotos del vehículo: la primera es la principal (portada de su ficha); las demás van a su hoja de fotos. */
 function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string; fotos: Foto[]; repo: Repositorio; alFotos: (l: Foto[]) => void; setAviso: (s: string) => void }) {
   const [subiendo, setSubiendo] = useState('')
+  const [encuadrando, setEncuadrando] = useState<Foto | null>(null)
   const fuera = useFotosFuera()
   const fueraAqui = fotos.filter((f) => fuera[placa]?.includes(f.id)).length
   async function subir(archivos: FileList | null) {
@@ -718,11 +720,18 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
                 <button type="button" aria-pressed={!fuera[placa]?.includes(f.id)} onClick={() => alternarEnMiPdf(placa, f.id)}
                   title={fuera[placa]?.includes(f.id) ? 'Fuera de mi PDF: tocar para incluirla' : 'En mi PDF: tocar para dejarla fuera'} aria-label={fuera[placa]?.includes(f.id) ? 'Incluir en mi PDF' : 'Dejar fuera de mi PDF'}>
                   <Ico i={fuera[placa]?.includes(f.id) ? EyeOff : Eye} /></button>
+                {f.estado !== 'pendiente' && f.estado !== 'subiendo' && (
+                  <button type="button" onClick={() => setEncuadrando(f)} title="Ajustar encuadre (que el vehículo se vea centrado)" aria-label="Ajustar encuadre"><Ico i={Crop} /></button>
+                )}
                 <button type="button" onClick={async () => { if (!confirm('¿Quitar esta foto del vehículo para TODO el equipo? (Para que no salga solo en tu PDF, usa el ojo)')) return; try { alFotos(await repo.borrarFoto(placa, f.id)) } catch (e) { setAviso((e as Error).message) } }} title="Quitar para todos" aria-label="Quitar foto"><Ico i={X} /></button>
               </div>
             </li>
           ))}
         </ol>
+      )}
+      {encuadrando && (
+        <AjustarEncuadre foto={encuadrando} alCerrar={() => setEncuadrando(null)}
+          alGuardar={async (valor) => { try { alFotos(await repo.encuadrarFoto(placa, encuadrando.id, valor)) } catch (e) { setAviso(`No se pudo guardar el encuadre: ${(e as Error).message}`) } }} />
       )}
     </section>
   )
@@ -738,7 +747,7 @@ const valorLegible = (v: unknown) => (v === undefined || v === null || v === '' 
   : typeof v === 'number' ? v.toLocaleString('es-EC') : typeof v === 'object' ? 'datos distintos' : String(v))
 
 /** Otro teléfono cambió los mismos datos mientras este no tenía señal: se elige qué queda en cada dato (nada se pisa solo). */
-const QUE_ES: Record<string, string> = { guardar: 'Datos', borrar: 'Quitar del catálogo', foto: 'Foto nueva', borrarFoto: 'Quitar una foto', ordenar: 'Orden de las fotos' }
+const QUE_ES: Record<string, string> = { guardar: 'Datos', borrar: 'Quitar del catálogo', foto: 'Foto nueva', borrarFoto: 'Quitar una foto', ordenar: 'Orden de las fotos', encuadre: 'Encuadre de una foto' }
 
 /** Cambios que el servidor no aceptó: siguen en el teléfono (con su foto) hasta que la persona decide. */
 function NoAceptados({ lista, repo }: { lista: NoAceptado[]; repo: Repositorio }) {
