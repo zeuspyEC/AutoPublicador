@@ -28,7 +28,7 @@ Tailscale del teléfono se cayó (pasó del 2026-12-04 al 05), el vigilante lo r
 misma Wi-Fi: `ssh autopublicador-casa` (SSH de rescate) y ahí `autopublicador revisar`. El panel nunca sale a internet.
 La app y el equipo usan la puerta pública; `curl …/_puerta/estado` dice si el teléfono está conectado.
 
-**Estado al 2026-12-05:** teléfono con la app 0.31.0 (las 302 fotos ya tienen su encuadre: 248 con vehículo, 54 sin, 0 errores), «Todo en orden», Tailscale conectado, Pillow 13 instalado (fotos
+**Estado al 2026-12-05:** teléfono con la app 0.33.0 (las 302 fotos con el encuadre automático, criterio 3: 219 con vehículo, 83 completas —interiores, motores, detalles—, 0 errores; idéntico a la PC), «Todo en orden», Tailscale conectado, Pillow 13 instalado (fotos
 reducidas). Catálogo real: 25 vehículos y 302 fotos. PDF del catálogo completo (52 hojas) medido con la app publicada,
 el S7 real y las fotos reales: 52 hojas listas en 18 s, 0 fotos rotas y compartir en 0,47 s en la PC; con CPU 4× lenta
 ~70 s. **Falta medirlo en el celular del dueño** (PDF-17 en `docs/MEJORAS.md`).
