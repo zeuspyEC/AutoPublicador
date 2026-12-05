@@ -56,7 +56,10 @@ export function AjustarEncuadre({ foto, alGuardar, alCerrar }: {
       <p className="ayuda">{origen} Arrastra sobre la foto para marcar el vehículo: es lo que siempre se verá entero y centrado en
         las miniaturas y en el PDF.</p>
       <div ref={area} className="area-encuadre" role="application" aria-label="Arrastra para marcar el vehículo"
-        onPointerDown={(ev) => { ev.currentTarget.setPointerCapture(ev.pointerId); inicio.current = punto(ev); setRect(null); setCambiado(true) }}
+        onPointerDown={(ev) => {
+          try { ev.currentTarget.setPointerCapture(ev.pointerId) } catch { /* sin captura el arrastre funciona igual dentro de la foto */ }
+          inicio.current = punto(ev); setRect(null); setCambiado(true)
+        }}
         onPointerMove={mover}
         onPointerUp={(ev) => { mover(ev); inicio.current = null }}
         onPointerCancel={() => { inicio.current = null }}>
