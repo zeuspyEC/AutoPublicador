@@ -2,7 +2,7 @@ import { TrendingDown, X } from 'lucide-react'
 import { Ico } from './Ico'
 import { useRef, useState } from 'react'
 import { motivoInvalida, partirLista } from '../dominio/etiquetas'
-import { TIPO_MOTO, type Origen, type Origenes, type Vehiculo } from '../dominio/tipos'
+import { vehiculoEsMoto, type Origen, type Origenes, type Vehiculo } from '../dominio/tipos'
 import { miles, plano } from '../dominio/formato'
 
 
@@ -51,7 +51,7 @@ export function FormVehiculo({ v, origenes, faltantes, cambiar, cambiarPrecio, e
   )
 
   // Una moto no tiene puertas ni tracción; su «carrocería» es el tipo (moto, scooter, enduro…) y el motor va en cc
-  const moto = TIPO_MOTO.test(v.carroceria)
+  const moto = vehiculoEsMoto(v)
   return (
     <div className="form-vehiculo">
       <div className="rejilla">
@@ -60,13 +60,15 @@ export function FormVehiculo({ v, origenes, faltantes, cambiar, cambiarPrecio, e
         {texto('version', 'Versión', { placeholder: 'XT, GLS, LTZ…' })}
         {texto('anio', 'Año', { inputMode: 'numeric', placeholder: '2015' })}
         {texto('motor', 'Motor', { placeholder: moto ? '150 cc' : '1.6 o 150 cc' })}
-        <label className={`campo ${faltantes.includes('transmision') && !v.transmision ? 'faltante' : ''}`}>
-          <span>Transmisión {marca('transmision')}</span>
-          <select value={v.transmision} onChange={(e) => cambiar('transmision', e.target.value as Vehiculo['transmision'])}>
-            <option value="">—</option><option>Manual</option><option>Automática</option>
-          </select>
-        </label>
-        {texto('combustible', 'Combustible', { lista: 'lista-combustible' })}
+        {!moto && (
+          <label className={`campo ${faltantes.includes('transmision') && !v.transmision ? 'faltante' : ''}`}>
+            <span>Transmisión {marca('transmision')}</span>
+            <select value={v.transmision} onChange={(e) => cambiar('transmision', e.target.value as Vehiculo['transmision'])}>
+              <option value="">—</option><option>Manual</option><option>Automática</option>
+            </select>
+          </label>
+        )}
+        {!moto && texto('combustible', 'Combustible', { lista: 'lista-combustible' })}
         {texto('kilometraje', 'Kilometraje', { inputMode: 'numeric', placeholder: '120000' })}
         {!moto && texto('traccion', 'Tracción', { placeholder: 'Delantera, 4x4…' })}
         {texto('carroceria', moto ? 'Tipo' : 'Carrocería', { placeholder: moto ? 'Moto, scooter, enduro…' : 'Sedán, SUV…' })}

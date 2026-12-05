@@ -4,7 +4,7 @@ import { fichaDe, precioDeTexto, type Unidad } from '../catalogo/inventario'
 import type { Publicacion } from '../servicios/almacen'
 import { normalizarPlaca } from '../servicios/placa'
 import { motorDeCilindraje } from './sincronia'
-import type { Vehiculo } from './tipos'
+import { vehiculoEsMoto, type Vehiculo } from './tipos'
 
 export type CampoPendiente = 'precio' | 'marca' | 'modelo' | 'anio' | 'cilindraje' | 'kilometraje' | 'transmision' | 'combustible' | 'color' | 'fotos'
 export type TipoCampo = 'numero' | 'texto' | 'transmision' | 'combustible' | 'fotos'
@@ -55,7 +55,7 @@ export function pendientes(pubs: Publicacion[], unidades: Unidad[], fotos?: Reco
     if (u.estado === 'vendido') continue
     const f = fichaDe(u)
     const tiene = new Set(f.datos.map(([k]) => k))
-    const faltan = (Object.entries(ETIQUETA_FICHA) as [CampoPendiente, string][]).filter(([, k]) => !tiene.has(k)).map(([c]) => c)
+    const faltan = (Object.entries(ETIQUETA_FICHA) as [CampoPendiente, string][]).filter(([c, k]) => !tiene.has(k) && !(f.moto && c === 'transmision')).map(([c]) => c)
     if (!(u.precio > 0)) faltan.push('precio')
     if (fotos && !(fotos[u.placa] > 0)) faltan.push('fotos')
     const p = armar(u.placa, u.placa, [f.marca, f.modelo, f.anio].filter(Boolean).join(' ') || `Placa ${u.placa}`, faltan, recientePorPlaca.get(u.placa)?.id, true)
@@ -74,7 +74,7 @@ export function pendientes(pubs: Publicacion[], unidades: Unidad[], fotos?: Reco
     if (!v.anio) faltan.push('anio')
     if (!v.motor) faltan.push('cilindraje')
     if (!v.kilometraje) faltan.push('kilometraje')
-    if (!v.transmision) faltan.push('transmision')
+    if (!v.transmision && !vehiculoEsMoto(v, placa)) faltan.push('transmision')
     const x = armar(placa || p.id, placa, [v.marca, v.modelo, v.anio].filter(Boolean).join(' ') || (placa ? `Placa ${placa}` : 'Publicación sin nombre'), faltan, p.id, false)
     if (x) lista.push(x)
   }

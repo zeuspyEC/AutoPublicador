@@ -2,7 +2,7 @@
 // la AMT de Quito) y lo que el vendedor completa. De aquí salen la ficha técnica, el resumen del precio con las deudas y el texto para WhatsApp.
 // Solo datos del VEHÍCULO: el servidor ya quita cualquier dato del propietario.
 import { ALIAS_MARCA } from '../dominio/catalogo'
-import { PLACA_MOTO, TIPO_MOTO } from '../dominio/tipos'
+import { COMBUSTIBLE_MOTO, PLACA_MOTO, TIPO_MOTO } from '../dominio/tipos'
 import type { Publicacion } from '../servicios/almacen'
 import { normalizarPlaca, placaValida } from '../servicios/placa'
 import { titulo } from '../placas/consulta'
@@ -253,8 +253,10 @@ export function faltantesDe(u: Unidad): string[] {
   const falta: string[] = []
   for (const c of CAMPOS_MANUALES.filter((x) => ['marca', 'modelo', 'anio', 'cilindraje', 'carroceria'].includes(x.campo))) if (!valorFicha(u, c.campo, o)) falta.push(c.nombre.toLowerCase())
   if (!u.kilometraje && !kilometraje(u.amt).ultima) falta.push('kilometraje')
-  if (!u.transmision) falta.push('transmisión')
-  if (!u.combustible) falta.push('combustible')
+  if (!esMoto(u, o)) { // una moto con placa es a gasolina y su caja no se pregunta
+    if (!u.transmision) falta.push('transmisión')
+    if (!u.combustible) falta.push('combustible')
+  }
   if (!u.color) falta.push('color')
   return falta
 }
@@ -277,7 +279,7 @@ export function fichaDe(u: Unidad): Ficha {
   const datos: [string, string][] = [
     ['Marca', marca], ['Modelo', modelo], ['Versión', u.version], ['Año', anio], ['Cilindraje', val('cilindraje')],
     ['Kilometraje', km ? kmTexto(+km) : odometro ? `${kmTexto(odometro.km)} (RTV ${odometro.fecha.slice(5, 7)}/${odometro.fecha.slice(0, 4)})` : ''],
-    ['Transmisión', u.transmision || de('transmision')], ['Combustible', u.combustible], ['Color', u.color || de('color')], ['Matrícula pagada hasta', pagado],
+    ['Transmisión', moto ? '' : u.transmision || de('transmision')], ['Combustible', u.combustible || (moto ? COMBUSTIBLE_MOTO : '')], ['Color', u.color || de('color')], ['Matrícula pagada hasta', pagado],
     ['Revisión técnica', rev ? `${estadoRtv(rev.estado)} · ${fecha(rev.fecha)}` : ''], ['RTV vigente hasta', rt?.vigenteHasta ? fecha(rt.vigenteHasta) : ''],
     // Una moto no tiene puertas ni tracción, y su carrocería es el tipo (moto, scooter, enduro…)
     ['Uso promedio', uso ? `${kmTexto(uso)} por año` : ''], [moto ? 'Tipo' : 'Carrocería', val('carroceria')],

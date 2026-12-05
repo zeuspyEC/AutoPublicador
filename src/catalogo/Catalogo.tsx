@@ -25,7 +25,7 @@ import { CAMPOS_PENDIENTE, completarUnidad, pendientes } from '../dominio/pendie
 import { Pendientes } from '../componentes/Pendientes'
 import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
 import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion, pareceDireccion } from './marca'
-import { entregarArchivo, generarPdf, HOJA, nombrePdf, puedeEntregar } from './pdf'
+import { entregarArchivo, esCatalogoGeneral, generarPdf, HOJA, hojaLista, nombrePdf, prepararHojas, puedeEntregar } from './pdf'
 import { alternarEnMiPdf, paraMiPdf, useFotosFuera } from './miSeleccion'
 import { anotarUso } from '../servicios/uso'
 import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado } from './repositorio'
@@ -601,16 +601,19 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
         {entrada('kilometraje', 'Kilometraje', u.amt?.encontrada ? 'Se usa el de la RTV' : '150000')}
         {entrada('color', 'Color')}
         {entrada('version', 'Versión')}
-        <label className="campo"><span>Transmisión</span>
-          <select className="entrada" value={u.transmision} onChange={(e) => cambiar({ transmision: e.target.value })}>
-            <option value="">—</option><option>Manual</option><option>Automática</option>
-          </select>
-        </label>
-        <label className="campo"><span>Combustible</span>
-          <select className="entrada" value={u.combustible} onChange={(e) => cambiar({ combustible: e.target.value })}>
-            <option value="">—</option><option>Gasolina</option><option>Diésel</option><option>Híbrido</option><option>Eléctrico</option><option>GLP</option>
-          </select>
-        </label>
+        {/* Una moto con placa es a gasolina y su caja no se pregunta: sin transmisión ni combustible */}
+        {!esMoto(u, oficiales) && <>
+          <label className="campo"><span>Transmisión</span>
+            <select className="entrada" value={u.transmision} onChange={(e) => cambiar({ transmision: e.target.value })}>
+              <option value="">—</option><option>Manual</option><option>Automática</option>
+            </select>
+          </label>
+          <label className="campo"><span>Combustible</span>
+            <select className="entrada" value={u.combustible} onChange={(e) => cambiar({ combustible: e.target.value })}>
+              <option value="">—</option><option>Gasolina</option><option>Diésel</option><option>Híbrido</option><option>Eléctrico</option><option>GLP</option>
+            </select>
+          </label>
+        </>}
         <label className="campo"><span>Estado</span>
           <select className="entrada" value={u.estado} onChange={(e) => cambiar({ estado: e.target.value as Unidad['estado'] }, true)}>
             <option value="disponible">Disponible</option><option value="reservado">Reservado</option><option value="vendido">Vendido</option>
@@ -853,6 +856,14 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
   const [trabajando, setTrabajando] = useState('')
   const [resultado, setResultado] = useState('')
   const entorno = puedeEntregar()
+  const [listas, setListas] = useState({ hechas: 0, total: 0 })
+  const generando = useRef(false)
+  // Si armarlo tardó y el navegador ya no deja abrir el menú de compartir, el PDF queda listo para un toque más
+  const [porCompartir, setPorCompartir] = useState<{ blob: Blob; nombre: string } | null>(null)
+  // ¿Para quién? El catálogo general no lleva nombre; si en el nombre escriben «catálogo completo», también es el general
+  const [paraCliente, setParaCliente] = useState(() => !!para.trim())
+  const destinatario = paraCliente && !esCatalogoGeneral(para) ? para.trim() : ''
+  const recontar = useRef(() => {})
   const comun: Comun = useMemo(() => ({ contacto, fecha: fechaLarga(), ventajas }), [contacto, ventajas])
   const indices = paginasIndice(elegidos.length)
   // Hojas en orden: portada (+ índice), y por cada vehículo su ficha y, si tiene más fotos, su hoja de fotos
@@ -874,20 +885,57 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
     return () => o.disconnect()
   }, [])
 
+  // Las hojas se dibujan por adelantado mientras se ve la vista previa: cada cambio (cliente, precio, fotos…) vuelve a
+  // dibujar solo las hojas que cambiaron, un momento después de dejar de escribir. Al compartir, el PDF ya está casi armado.
+  useEffect(() => {
+    const el = caja.current
+    if (!el) return
+    let vuelta = 0, espera = 0
+    const contar = (hojas: HTMLElement[]) => setListas({ hechas: hojas.filter(hojaLista).length, total: hojas.length })
+    const correr = (mia: number) => {
+      const hojas = [...el.querySelectorAll<HTMLElement>('.hoja')]
+      contar(hojas)
+      void prepararHojas(hojas, () => mia === vuelta && !generando.current, () => contar(hojas))
+    }
+    // Al cambiar algo, el aviso se pone al día enseguida; el dibujo empieza un momento después de dejar de escribir
+    const programar = () => { clearTimeout(espera); const mia = ++vuelta; contar([...el.querySelectorAll<HTMLElement>('.hoja')]); espera = window.setTimeout(() => correr(mia), 1200) }
+    recontar.current = programar
+    const o = new MutationObserver(programar)
+    o.observe(el, { subtree: true, childList: true, attributes: true, characterData: true })
+    programar()
+    return () => { o.disconnect(); clearTimeout(espera); vuelta++ }
+  }, [])
+
   async function pdf(compartir: boolean) {
     const hojas = [...(caja.current?.querySelectorAll<HTMLElement>('.hoja') ?? [])]
     if (!hojas.length) return
     setResultado('')
+    setPorCompartir(null)
+    generando.current = true
+    const inicio = Date.now()
     try {
-      const nombre = nombrePdf(contacto.negocio, para)
+      const nombre = nombrePdf(contacto.negocio, destinatario)
       const { pdf: blob, sinCargar } = await generarPdf(hojas, nombre.replace(/\.pdf$/, ''), (h, t) => setTrabajando(h < t ? `Preparando hoja ${h + 1} de ${t}…` : 'Guardando…'))
+      // Chrome solo abre el menú de compartir unos segundos después del toque: si tardó más, se pide un toque más
+      if (compartir && entorno === 'web' && Date.now() - inicio > 4000 && navigator.canShare?.({ files: [new File([blob], nombre, { type: 'application/pdf' })] })) {
+        setPorCompartir({ blob, nombre })
+        setResultado(sinCargar ? `PDF listo, pero ${sinCargar} ${sinCargar === 1 ? 'foto no cargó' : 'fotos no cargaron'} (salen como recuadro gris).` : '')
+        return
+      }
       const r = await entregarArchivo(blob, nombre, compartir)
       if (r !== 'cancelado') anotarUso('catalogo', 'pdf-generado', { valor: elegidos.length, detalle: { hojas: total, galeria, entrega: r, mb: Math.round(blob.size / 104857.6) / 10 } })
       const fotos = sinCargar ? ` Ojo: ${sinCargar} ${sinCargar === 1 ? 'foto no cargó y salió' : 'fotos no cargaron y salieron'} como recuadro gris (¿sin señal o el servidor reiniciándose?): vuelve a generarlo en un momento.` : ''
       setResultado(({ app: 'PDF listo: elige con qué aplicación enviarlo.', compartido: 'PDF compartido.', descargado: `PDF descargado (${(blob.size / 1048576).toFixed(1)} MB).`, cancelado: '' }[r] + fotos).trim())
     } catch (e) {
       setResultado(`No se pudo crear el PDF: ${(e as Error).message}`)
-    } finally { setTrabajando('') }
+    } finally { setTrabajando(''); generando.current = false; recontar.current() }
+  }
+
+  async function compartirListo() {
+    if (!porCompartir) return
+    const r = await entregarArchivo(porCompartir.blob, porCompartir.nombre, true)
+    if (r !== 'cancelado') { anotarUso('catalogo', 'pdf-generado', { valor: elegidos.length, detalle: { hojas: total, galeria, entrega: r, mb: Math.round(porCompartir.blob.size / 104857.6) / 10 } }); setPorCompartir(null) }
+    setResultado({ app: 'PDF listo: elige con qué aplicación enviarlo.', compartido: 'PDF compartido.', descargado: 'PDF descargado.', cancelado: '' }[r])
   }
 
   return (
@@ -895,22 +943,35 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
       <h2 id="t-exportar">Catálogo: {elegidos.length} {elegidos.length === 1 ? 'vehículo' : 'vehículos'} · {total} hojas</h2>
       {elegidos.length > 40 && <p className="aviso" role="status">Son {total} hojas: en el teléfono el PDF puede tardar varios minutos y pesar demasiado para WhatsApp. Para un cliente conviene elegir menos (filtra por precio, marca o año).</p>}
       <div className="campos-negocio">
-        <label className="campo"><span>Para (opcional: nombre del cliente)</span><input className="entrada" value={para} onChange={(e) => setPara(e.target.value)} placeholder="Ej.: Juan Pérez" /></label>
+        <fieldset className="campo para-quien">
+          <legend>¿Para quién es?</legend>
+          <label className="opcion-cat"><input type="radio" name="para-quien" checked={!paraCliente} onChange={() => setParaCliente(false)} /> Catálogo general</label>
+          <label className="opcion-cat"><input type="radio" name="para-quien" checked={paraCliente} onChange={() => setParaCliente(true)} /> Para un cliente</label>
+        </fieldset>
+        {paraCliente && <label className="campo"><span>Nombre del cliente</span><input className="entrada" value={para} onChange={(e) => setPara(e.target.value)} placeholder="Ej.: Juan Pérez" autoFocus /></label>}
+        {paraCliente && para.trim() && esCatalogoGeneral(para) && <p className="ayuda">Eso no es un nombre: sale como catálogo general.</p>}
       </div>
       <label className="opcion-cat"><input type="checkbox" checked={galeria} onChange={(e) => setGaleria(e.target.checked)} /> Incluir la hoja de fotos de cada vehículo (si tiene más de una)</label>
       <div className="acciones-catalogo">
-        <button type="button" className="boton principal grande" disabled={!!trabajando || entorno === 'app-antigua'} onClick={() => void pdf(true)}>{trabajando || 'Compartir PDF'}</button>
+        {porCompartir
+          ? <button type="button" className="boton principal grande" onClick={() => void compartirListo()}>PDF listo: tocar para compartir</button>
+          : <button type="button" className="boton principal grande" disabled={!!trabajando || entorno === 'app-antigua'} onClick={() => void pdf(true)}>{trabajando || 'Compartir PDF'}</button>}
         <button type="button" className="boton secundario" disabled={!!trabajando || entorno !== 'web'} onClick={() => void pdf(false)}>Descargar PDF</button>
         <Copiar texto={texto} etiqueta="Copiar lista" />
         <a className="boton secundario" href={`https://wa.me/?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer" onClick={() => anotarUso('catalogo', 'lista-compartida', { valor: elegidos.length })}>Lista por WhatsApp</a>
       </div>
       {entorno === 'app-antigua' && <p className="aviso">Esta versión de la app instalada no puede guardar archivos. Actualiza la app, o abre esta página en Chrome para crear el PDF.</p>}
+      {!trabajando && !porCompartir && listas.total > 0 && (
+        <p className="ayuda" role="status" aria-live="polite">{listas.hechas >= listas.total
+          ? 'PDF preparado: se comparte al instante.'
+          : `Preparando el PDF por adelantado: ${listas.hechas} de ${listas.total} hojas listas. Puedes compartir cuando quieras; solo faltará dibujar las que queden.`}</p>
+      )}
       {resultado && <p className="aviso" role="status">{resultado}</p>}
       <p className="ayuda">Vista previa: el PDF sale exactamente así.</p>
       <div className="vista-hojas" ref={caja}>
         {indices.map((idx, i) => (
           <MarcoHoja key={`i${i}`} escala={escala}>
-            {i === 0 ? <Portada unidades={elegidos} indice={idx} para={para.trim()} comun={comun} total={total} />
+            {i === 0 ? <Portada unidades={elegidos} indice={idx} para={destinatario} comun={comun} total={total} />
               : <HojaIndice unidades={elegidos} indice={idx} n={i + 1} total={total} comun={comun} />}
           </MarcoHoja>
         ))}

@@ -1,7 +1,7 @@
 // Analizador de texto libre: «peugeot 206 xt 2008 1.6 techo pantalla 4990 negociable matrícula 2025»
 // → campos del vehículo. Todo lo que se detecta queda marcado con origen «texto».
 import { ALIAS_MARCA, COLORES, EQUIPAMIENTO, MARCA_POR_MODELO, MODELOS, PROCEDENCIAS, VERSIONES } from './catalogo'
-import { VEHICULO_VACIO, type Origenes, type Vehiculo } from './tipos'
+import { VEHICULO_VACIO, vehiculoEsMoto, type Origenes, type Vehiculo } from './tipos'
 import { sinMarcas } from './formato'
 
 export interface Analisis {
@@ -185,5 +185,5 @@ export function analizar(texto: string): Analisis {
   if (notas.length) poner('notas', notas.join(', '))
 
   const importantes: (keyof Vehiculo)[] = ['marca', 'modelo', 'anio', 'motor', 'transmision', 'precio']
-  return { vehiculo: v, origenes: o, faltantes: importantes.filter((k) => !v[k]), correcciones }
+  return { vehiculo: v, origenes: o, faltantes: importantes.filter((k) => !v[k] && !(k === 'transmision' && vehiculoEsMoto(v))), correcciones }
 }
