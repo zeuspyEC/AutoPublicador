@@ -169,10 +169,75 @@ const enCdata = (css: string) => css.replace(/\]\]>/g, ']]]]><![CDATA[>')
 const SIN_CAJA = 'display:block;margin:0;padding:0;border:0;border-radius:0;width:794px;height:1123px;transform:none;overflow:hidden;box-shadow:none;background:none;position:static;filter:none;clip-path:none;outline:0'
 const atributo = (t: string) => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 
-async function dibujarComoSvg(hoja: HTMLElement, fontEmbedCSS: string, R: number): Promise<HTMLCanvasElement> {
+// Fotos que se pintan ENCIMA del dibujo en vez de ir dentro del SVG. Meter 10 fotos como texto (base64) en el SVG y que
+// el navegador lo decodifique costaba ~3,3 s por hoja de fotos en un celular (medido con CPU 4× lenta: SVG de 5,4 MB).
+// Solo si el recuadro tiene SOLO la foto, sin bordes, con «object-fit: cover» centrado y la foto lo llena: entonces el
+// resultado es el mismo (recorte «cover» y esquinas redondeadas del recuadro). Si no (p. ej. la foto principal de la
+// ficha, que lleva encima «+12 fotos» o «Reservado»), va dentro del SVG como antes.
+interface FotoEncima { img: HTMLImageElement; x: number; y: number; w: number; h: number; radios: { x: number; y: number }[] }
+function fotoParaPintarEncima(img: HTMLImageElement, hoja: HTMLElement): FotoEncima | null {
+  const caja = img.parentElement
+  if (!caja || caja === hoja || caja.children.length !== 1 || !img.complete || !(img.naturalWidth > 0)) return null
+  const ec = getComputedStyle(caja), ei = getComputedStyle(img)
+  if (ei.objectFit !== 'cover' || ei.objectPosition !== '50% 50%' || ei.visibility !== 'visible' || ei.opacity !== '1') return null
+  if (['Top', 'Right', 'Bottom', 'Left'].some((l) => parseFloat(ec.getPropertyValue(`border-${l.toLowerCase()}-width`)) > 0)) return null
+  const escala = hoja.getBoundingClientRect().width / HOJA.ancho
+  const rh = hoja.getBoundingClientRect(), ri = img.getBoundingClientRect(), rc = caja.getBoundingClientRect()
+  if (Math.abs(ri.width - rc.width) > 0.5 || Math.abs(ri.height - rc.height) > 0.5) return null
+  const radios = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map((e) => {
+    const [x, y = x] = ec.getPropertyValue(`border-${e}-radius`).split(' ').map((v) => parseFloat(v) || 0)
+    return { x, y }
+  })
+  return { img, x: (ri.left - rh.left) / escala, y: (ri.top - rh.top) / escala, w: ri.width / escala, h: ri.height / escala, radios }
+}
+// Recorte «cover» y reescalado al tamaño exacto del recuadro con createImageBitmap: Chrome decodifica y reescala FUERA del
+// hilo principal (medido: hacerlo con drawImage en el lienzo costaba 14,5 s de hilo principal en 35 hojas con CPU 4×).
+// La foto sale de la caché del navegador (ya se mostró en la vista previa).
+// El recuadro ajustado a píxeles enteros como lo hace el navegador al pintar (cada borde al entero más cercano). Con la
+// posición fraccionaria quedaba 1 px de diferencia en el borde, visible con zoom.
+const ajustado = (f: FotoEncima, R: number) => {
+  const x = Math.round(f.x * R), y = Math.round(f.y * R)
+  return { x, y, w: Math.round((f.x + f.w) * R) - x, h: Math.round((f.y + f.h) * R) - y }
+}
+const cubrir = (f: FotoEncima, R: number) => { const a = ajustado(f, R); return { resizeWidth: a.w, resizeHeight: a.h } }
+async function fotoRecortada(f: FotoEncima, R: number): Promise<ImageBitmap | null> {
+  try {
+    const { img } = f
+    const escalaFoto = Math.max(f.w / img.naturalWidth, f.h / img.naturalHeight) // «cover»
+    const sw = Math.round(f.w / escalaFoto), sh = Math.round(f.h / escalaFoto)
+    const fuente = await (await fetch(img.currentSrc || img.src, { mode: 'cors' })).blob()
+    return await createImageBitmap(fuente, Math.round((img.naturalWidth - sw) / 2), Math.round((img.naturalHeight - sh) / 2), sw, sh,
+      { ...cubrir(f, R), resizeQuality: 'high' })
+  } catch { return null }
+}
+function pintarFotoEncima(g: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, f: FotoEncima, R: number, lista: ImageBitmap | null) {
+  const { img } = f
+  g.save()
+  g.beginPath()
+  const a = ajustado(f, R)
+  g.roundRect(a.x, a.y, a.w, a.h, f.radios.map((r) => ({ x: r.x * R, y: r.y * R })))
+  g.clip()
+  if (lista) { g.drawImage(lista, a.x, a.y); lista.close() }
+  else { // sin el bitmap (no se pudo leer la foto otra vez): como antes, con el lienzo
+    const escalaFoto = Math.max(f.w / img.naturalWidth, f.h / img.naturalHeight)
+    const sw = f.w / escalaFoto, sh = f.h / escalaFoto
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'
+    g.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, f.x * R, f.y * R, f.w * R, f.h * R)
+  }
+  g.restore()
+}
+
+async function dibujarComoSvg(hoja: HTMLElement, fontEmbedCSS: string, R: number): Promise<HTMLCanvasElement | OffscreenCanvas> {
   const clon = hoja.cloneNode(true) as HTMLElement
   clon.style.cssText += ';margin:0;box-shadow:none;transform:none;border-radius:0'
-  await Promise.all([...clon.querySelectorAll('img')].map(async (img) => {
+  const vivas = [...hoja.querySelectorAll('img')], clonadas = [...clon.querySelectorAll('img')]
+  const encima: FotoEncima[] = []
+  vivas.forEach((img, i) => {
+    const f = fotoParaPintarEncima(img, hoja)
+    if (f && clonadas[i]) { encima.push(f); clonadas[i].removeAttribute('src'); clonadas[i].style.visibility = 'hidden' }
+  })
+  const recortes = Promise.all(encima.map((f) => fotoRecortada(f, R))) // en paralelo, mientras se arma y decodifica el SVG
+  await Promise.all(clonadas.map(async (img) => {
     const src = img.getAttribute('src')
     if (src && !src.startsWith('data:')) img.setAttribute('src', await imagenComoDato(new URL(src, location.href).href))
     img.removeAttribute('crossorigin'); img.removeAttribute('srcset'); img.removeAttribute('loading')
@@ -188,11 +253,13 @@ ${enCdata(estilosDeLaApp())}]]></style>${html}</div></foreignObject></svg>`
   const img = new Image()
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) // como data: (con blob: el lienzo quedaría bloqueado)
   await img.decode()
-  const c = document.createElement('canvas')
-  c.width = HOJA.ancho * R; c.height = HOJA.alto * R
-  const g = c.getContext('2d')!
+  // Lienzo fuera de pantalla: se entrega al trabajador de compresión sin copiar sus 14 MB (transferToImageBitmap)
+  const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(HOJA.ancho * R, HOJA.alto * R) : Object.assign(document.createElement('canvas'), { width: HOJA.ancho * R, height: HOJA.alto * R })
+  const g = c.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
   g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height)
   g.drawImage(img, 0, 0, c.width, c.height)
+  const listas = await recortes
+  encima.forEach((f, i) => pintarFotoEncima(g, f, R, listas[i]))
   return c
 }
 
@@ -208,55 +275,117 @@ function avisarDibujoLento(e: unknown) {
 const jpeg = (c: HTMLCanvasElement, calidad: number) => new Promise<Uint8Array>((ok, mal) =>
   c.toBlob((b) => (b ? b.arrayBuffer().then((x) => ok(new Uint8Array(x)), mal) : mal(new Error('No se pudo dibujar la hoja'))), 'image/jpeg', calidad))
 
-/** Dibuja la hoja (o la toma de la memoria o del navegador si no cambió). Las que tienen fotos sin cargar no se guardan. */
-function dibujarHoja(hoja: HTMLElement): Promise<{ d: HojaDibujada; sinCargar: number }> {
-  return enCola(async () => {
+// ── Compresión en otro núcleo (codificar.worker.ts). Si el navegador no tiene trabajadores con lienzo, se hace aquí ──
+type Recuadro = { x: number; y: number; w: number; h: number }
+let trabajador: Worker | null | undefined
+const pendientes = new Map<number, { ok: (r: { fondo: Uint8Array; fotos: Uint8Array[] }) => void; mal: (e: Error) => void }>()
+let siguienteId = 0
+function elTrabajador(): Worker | null {
+  if (trabajador !== undefined) return trabajador
+  try {
+    if (typeof OffscreenCanvas === 'undefined' || !('convertToBlob' in OffscreenCanvas.prototype)) return (trabajador = null)
+    const t = new Worker(new URL('./codificar.worker.ts', import.meta.url), { type: 'module' })
+    t.onmessage = (e) => {
+      const p = pendientes.get(e.data.id)
+      if (!p) return
+      pendientes.delete(e.data.id)
+      if (e.data.error) p.mal(new Error(e.data.error)); else p.ok(e.data)
+    }
+    t.onerror = () => { for (const p of pendientes.values()) p.mal(new Error('El trabajador de compresión falló')); pendientes.clear(); trabajador = null }
+    return (trabajador = t)
+  } catch { return (trabajador = null) }
+}
+async function comprimirAqui(fuente: HTMLCanvasElement | ImageBitmap, recuadros: Recuadro[]) {
+  let dibujo: HTMLCanvasElement
+  if (fuente instanceof HTMLCanvasElement) dibujo = fuente
+  else { dibujo = Object.assign(document.createElement('canvas'), { width: fuente.width, height: fuente.height }); dibujo.getContext('2d')!.drawImage(fuente, 0, 0); fuente.close() }
+  const fotos = await Promise.all(recuadros.map(async (f) => {
+    const c = document.createElement('canvas')
+    c.width = Math.max(1, Math.round(f.w * CALIDAD.escalaFoto)); c.height = Math.max(1, Math.round(f.h * CALIDAD.escalaFoto))
+    const cg = c.getContext('2d')!
+    cg.imageSmoothingQuality = 'high'
+    cg.drawImage(dibujo, f.x, f.y, f.w, f.h, 0, 0, c.width, c.height)
+    return jpeg(c, CALIDAD.foto)
+  }))
+  const g = dibujo.getContext('2d')!
+  g.fillStyle = '#ffffff'
+  for (const f of recuadros) g.fillRect(f.x + MARGEN_FOTO, f.y + MARGEN_FOTO, f.w - 2 * MARGEN_FOTO, f.h - 2 * MARGEN_FOTO)
+  const fondo = await jpeg(dibujo, CALIDAD.fondo)
+  dibujo.width = dibujo.height = 0
+  return { fondo, fotos }
+}
+async function comprimir(dibujo: HTMLCanvasElement | OffscreenCanvas, recuadros: Recuadro[]): Promise<{ fondo: Uint8Array; fotos: Uint8Array[] }> {
+  const t = elTrabajador()
+  if (!t) return comprimirAqui(dibujo instanceof HTMLCanvasElement ? dibujo : dibujo.transferToImageBitmap(), recuadros)
+  // OffscreenCanvas: se entrega sin copiar. Lienzo normal (respaldo html-to-image): se copia
+  const bitmap = dibujo instanceof HTMLCanvasElement ? await createImageBitmap(dibujo) : dibujo.transferToImageBitmap()
+  const id = ++siguienteId
+  const r = new Promise<{ fondo: Uint8Array; fotos: Uint8Array[] }>((ok, mal) => pendientes.set(id, { ok, mal }))
+  t.postMessage({ id, dibujo: bitmap, recuadros, margen: MARGEN_FOTO, calidad: CALIDAD }, [bitmap])
+  return r.then((x) => { if (dibujo instanceof HTMLCanvasElement) dibujo.width = dibujo.height = 0; return x })
+    .catch(() => { // el trabajador falló: con el lienzo normal se hace aquí; el fuera de pantalla ya se entregó y se dibuja de nuevo al compartir
+      if (dibujo instanceof HTMLCanvasElement) return comprimirAqui(dibujo, recuadros)
+      throw new Error('No se pudo comprimir la hoja')
+    })
+}
+// Como mucho 2 hojas esperando compresión: cada una ocupa ~14 MB de memoria hasta comprimirse (en el celular importa)
+const COMPRIMIENDO_MAX = 2
+let comprimiendo = 0
+const esperanCompresion: (() => void)[] = []
+const turnoDeCompresion = () => (comprimiendo < COMPRIMIENDO_MAX ? (comprimiendo++, Promise.resolve()) : new Promise<void>((ok) => esperanCompresion.push(() => { comprimiendo++; ok() })))
+const soltarCompresion = () => { comprimiendo--; esperanCompresion.shift()?.() }
+const enProceso = new Map<string, Promise<{ d: HojaDibujada; sinCargar: number }>>()
+
+/**
+ * Dibuja la hoja (o la toma de la memoria o del navegador si no cambió). La cola solo cubre el DIBUJO (lo que lee la
+ * página); la compresión sigue en otro núcleo mientras se dibuja la siguiente. Las que tienen fotos sin cargar no se guardan.
+ */
+type Paso = { listo: { d: HojaDibujada; sinCargar: number }; trabajo?: undefined } | { trabajo: Promise<{ d: HojaDibujada; sinCargar: number }>; listo?: undefined }
+function iniciarDibujo(hoja: HTMLElement): Promise<Paso> {
+  return enCola(async (): Promise<Paso> => {
     const firma = huella(hoja) // al momento de dibujar: si cambió mientras esperaba en la cola, vale lo nuevo
     const ya = listas.get(firma) ?? await leerDeDisco(firma)
-    if (ya) { recordar(firma, ya); return { d: ya, sinCargar: 0 } }
-    const { toCanvas, getFontEmbedCSS } = await import('html-to-image')
-    await document.fonts.ready
-    fuentesIncrustadas ??= getFontEmbedCSS(hoja).catch(() => '') // las fuentes se incrustan una sola vez
-    const fontEmbedCSS = await fuentesIncrustadas
-    const sinCargar = await fotosQueNoCargan(hoja)
-    const R = CALIDAD.escala
-    const aMm = MM.ancho / (HOJA.ancho * R) // px del dibujo → mm
-    const dibujo = await dibujarComoSvg(hoja, fontEmbedCSS, R).catch((e) => { avisarDibujoLento(e); return toCanvas(hoja, {
-      pixelRatio: R, backgroundColor: '#ffffff', fontEmbedCSS, cacheBust: false, imagePlaceholder: SIN_FOTO,
-      width: HOJA.ancho, height: HOJA.alto, style: { transform: 'none', margin: '0', boxShadow: 'none' },
-    }) })
-    const recuadros = recuadrosDeFotos(hoja).map((r) => ({ x: Math.round(r.x * R), y: Math.round(r.y * R), w: Math.round(r.w * R), h: Math.round(r.h * R) }))
-    const fotos = await Promise.all(recuadros.map(async (f) => {
-      const c = document.createElement('canvas')
-      c.width = Math.max(1, Math.round(f.w * CALIDAD.escalaFoto)); c.height = Math.max(1, Math.round(f.h * CALIDAD.escalaFoto))
-      const cg = c.getContext('2d')!
-      cg.imageSmoothingQuality = 'high'
-      cg.drawImage(dibujo, f.x, f.y, f.w, f.h, 0, 0, c.width, c.height)
-      return { datos: await jpeg(c, CALIDAD.foto), x: f.x * aMm, y: f.y * aMm, w: f.w * aMm, h: f.h * aMm }
-    }))
-    // El fondo se pinta sobre el mismo dibujo (las fotos ya se recortaron): un lienzo menos por hoja
-    const g = dibujo.getContext('2d')!
-    g.fillStyle = '#ffffff'
-    for (const f of recuadros) g.fillRect(f.x + MARGEN_FOTO, f.y + MARGEN_FOTO, f.w - 2 * MARGEN_FOTO, f.h - 2 * MARGEN_FOTO)
-    const caja = hoja.getBoundingClientRect()
-    const escala = caja.width / HOJA.ancho // la vista previa puede estar reducida en el celular
-    const enlaces = [...hoja.querySelectorAll<HTMLElement>('[data-enlace]')].map((e) => {
-      const r = e.getBoundingClientRect()
-      return {
-        url: e.dataset.enlace!, x: ((r.left - caja.left) / escala) * (MM.ancho / HOJA.ancho), y: ((r.top - caja.top) / escala) * (MM.alto / HOJA.alto),
-        w: (r.width / escala) * (MM.ancho / HOJA.ancho), h: (r.height / escala) * (MM.alto / HOJA.alto),
-      }
-    })
-    const d: HojaDibujada = { fondo: await jpeg(dibujo, CALIDAD.fondo), fotos, enlaces }
-    dibujo.width = dibujo.height = 0 // suelta la memoria del lienzo grande enseguida (en el celular importa)
-    if (!sinCargar && firma === huella(hoja)) { recordar(firma, d); void guardarEnDisco(firma, d) }
-    return { d, sinCargar }
+    if (ya) { recordar(firma, ya); return { listo: { d: ya, sinCargar: 0 } } }
+    const enCurso = enProceso.get(firma)
+    if (enCurso) return { listo: await enCurso }
+    await turnoDeCompresion()
+    try {
+      const { toCanvas, getFontEmbedCSS } = await import('html-to-image')
+      await document.fonts.ready
+      fuentesIncrustadas ??= getFontEmbedCSS(hoja).catch(() => '') // las fuentes se incrustan una sola vez
+      const fontEmbedCSS = await fuentesIncrustadas
+      const sinCargar = await fotosQueNoCargan(hoja)
+      const R = CALIDAD.escala
+      const aMm = MM.ancho / (HOJA.ancho * R) // px del dibujo → mm
+      const dibujo = await dibujarComoSvg(hoja, fontEmbedCSS, R).catch((e) => { avisarDibujoLento(e); return toCanvas(hoja, {
+        pixelRatio: R, backgroundColor: '#ffffff', fontEmbedCSS, cacheBust: false, imagePlaceholder: SIN_FOTO,
+        width: HOJA.ancho, height: HOJA.alto, style: { transform: 'none', margin: '0', boxShadow: 'none' },
+      }) })
+      const recuadros = recuadrosDeFotos(hoja).map((r) => ({ x: Math.round(r.x * R), y: Math.round(r.y * R), w: Math.round(r.w * R), h: Math.round(r.h * R) }))
+      const caja = hoja.getBoundingClientRect()
+      const escala = caja.width / HOJA.ancho // la vista previa puede estar reducida en el celular
+      const enlaces = [...hoja.querySelectorAll<HTMLElement>('[data-enlace]')].map((e) => {
+        const r = e.getBoundingClientRect()
+        return {
+          url: e.dataset.enlace!, x: ((r.left - caja.left) / escala) * (MM.ancho / HOJA.ancho), y: ((r.top - caja.top) / escala) * (MM.alto / HOJA.alto),
+          w: (r.width / escala) * (MM.ancho / HOJA.ancho), h: (r.height / escala) * (MM.alto / HOJA.alto),
+        }
+      })
+      const vigente = firma === huella(hoja)
+      const trabajo = comprimir(dibujo, recuadros).then(({ fondo, fotos }) => {
+        const d: HojaDibujada = { fondo, fotos: fotos.map((datos, i) => ({ datos, x: recuadros[i].x * aMm, y: recuadros[i].y * aMm, w: recuadros[i].w * aMm, h: recuadros[i].h * aMm })), enlaces }
+        if (!sinCargar && vigente) { recordar(firma, d); void guardarEnDisco(firma, d) }
+        return { d, sinCargar }
+      }).finally(() => { soltarCompresion(); enProceso.delete(firma) })
+      enProceso.set(firma, trabajo)
+      return { trabajo }
+    } catch (e) { soltarCompresion(); throw e }
   })
 }
 
 const respiro = () => new Promise<void>((ok) => {
   const w = window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void }
-  if (w.requestIdleCallback) w.requestIdleCallback(() => ok(), { timeout: 600 }); else setTimeout(ok, 60)
+  if (w.requestIdleCallback) w.requestIdleCallback(() => ok(), { timeout: 150 }); else setTimeout(ok, 30)
 })
 
 /**
@@ -273,8 +402,9 @@ export async function prepararHojas(hojas: HTMLElement[], sigue: () => boolean, 
     await respiro()
     if (!sigue()) return
     if (!hoja.isConnected || hojaLista(hoja)) continue
-    await dibujarHoja(hoja).catch(() => undefined) // si una falla, se reintenta al compartir
-    avance?.()
+    // Se espera solo el DIBUJO: la compresión sigue en otro núcleo mientras se dibuja la siguiente
+    const paso = await iniciarDibujo(hoja).catch(() => null) // si una falla, se reintenta al compartir
+    if (paso?.trabajo) void paso.trabajo.then(() => avance?.(), () => undefined); else avance?.()
   }
 }
 
@@ -301,9 +431,15 @@ export async function generarPdf(hojas: HTMLElement[], titulo: string, avance?: 
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
   pdf.setProperties({ title: titulo.normalize('NFD').replace(/\p{M}/gu, ''), creator: 'AutoPublicador' }) // los metadatos del PDF no admiten tildes
   let sinCargar = 0
-  for (const [i, hoja] of hojas.entries()) {
-    avance?.(i, hojas.length)
-    const r = await dibujarHoja(hoja) // las ya dibujadas salen de la memoria (o del navegador) al instante
+  // Se dibujan en orden y se comprimen en paralelo (otro núcleo); las ya dibujadas salen de la memoria al instante
+  const resultados: Promise<{ d: HojaDibujada; sinCargar: number }>[] = []
+  for (const hoja of hojas) {
+    const paso = await iniciarDibujo(hoja)
+    resultados.push(paso.listo ? Promise.resolve(paso.listo) : paso.trabajo!)
+    avance?.(resultados.length - 1, hojas.length)
+  }
+  for (const [i] of hojas.entries()) {
+    const r = await resultados[i]
     sinCargar += r.sinCargar
     if (i) pdf.addPage('a4', 'portrait')
     pdf.addImage(r.d.fondo, 'JPEG', 0, 0, MM.ancho, MM.alto, undefined, 'NONE')
