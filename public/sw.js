@@ -59,7 +59,12 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(fetch(r).then((resp) => {
       if (resp.ok) { const copia = resp.clone(); caches.open(ALMACEN).then((c) => c.put(url.pathname, copia)) }
       return resp
-    }).catch(async () => (await caches.match(url.pathname, { ignoreSearch: true })) || (await caches.match(RAIZ)) || Response.error()))
+    }).catch(async () => {
+      // Sin señal: primero la página de ESTA versión (se guardan 2 versiones y la otra podría pedir archivos que esta no tiene)
+      const propio = await caches.open(ALMACEN)
+      return (await propio.match(url.pathname, { ignoreSearch: true })) || (await propio.match(RAIZ))
+        || (await caches.match(url.pathname, { ignoreSearch: true })) || (await caches.match(RAIZ)) || Response.error()
+    }))
     return
   }
   e.respondWith(caches.match(url.pathname).then((guardado) => guardado || fetch(r).then((resp) => {

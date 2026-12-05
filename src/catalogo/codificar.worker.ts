@@ -32,5 +32,7 @@ self.onmessage = async (e: MessageEvent<Pedido>) => {
     ;(self as unknown as Worker).postMessage({ id, fondo: datos, fotos }, [datos.buffer, ...fotos.map((f) => f.buffer)])
   } catch (err) {
     ;(self as unknown as Worker).postMessage({ id, error: String(err) })
+  } finally {
+    try { dibujo.close() } catch { /* ya se cerró */ }
   }
 }

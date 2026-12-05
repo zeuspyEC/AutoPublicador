@@ -45,10 +45,15 @@ try:  # Reducir fotos al tamaño que se muestra (PDF y miniaturas). Opcional: si
     from PIL import Image, ImageOps
 except ImportError:  # pragma: no cover - depende del teléfono
     Image = ImageOps = None  # type: ignore[assignment]
+# Límite de píxeles por foto (auditoría de seguridad 2026-12-05): una imagen de 6 MB puede declarar 20000×20000 px y, al
+# decodificarla, agotar la memoria del teléfono (Android cierra Termux). Las del catálogo se suben a 1600 px (~2 MP).
+MAX_PIXELES_FOTO = 40_000_000
+if Image is not None:
+    Image.MAX_IMAGE_PIXELS = MAX_PIXELES_FOTO  # por encima, Pillow se niega a decodificar
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 5  # 5: encuadre de las fotos (campo «encuadre» y PUT /fotos/{placa}/{id}/encuadre) · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
@@ -641,6 +646,7 @@ class Almacen:
             (self.carpeta / "fotos" / placa).rmdir()
         except OSError:
             pass
+        shutil.rmtree(self.carpeta.parent / "fotos-reducidas" / placa, ignore_errors=True)  # se regeneran si vuelve
 
     def papelera_lista(self) -> list[dict]:
         filas = self.db.execute("SELECT placa, quitado, datos, fotos FROM papelera ORDER BY quitado DESC").fetchall()
@@ -730,7 +736,7 @@ class Almacen:
     def borrar_reducidas(self, placa: str, ident: str) -> None:
         carpeta = self.carpeta.parent / "fotos-reducidas" / placa
         if carpeta.is_dir() and ID_FOTO.fullmatch(ident or ""):
-            for f in carpeta.glob(f"{ident}.*.jpg"):
+            for f in carpeta.glob(f"{ident}.*"):  # también los .parcial de un guardado cortado
                 f.unlink(missing_ok=True)
 
     def repetida(self, placa: str, sha: str, huella: str | None, contar_parecidas: bool) -> tuple[dict | None, str]:
@@ -939,6 +945,31 @@ def de_la_puerta(request: web.Request) -> bool:
     if not (secreto and dada):
         return False
     return hmac.compare_digest(dada.encode(), marca_puerta(secreto).encode()) or hmac.compare_digest(dada.encode(), secreto.encode())
+
+
+class DatosNoValidos(Exception):
+    """El cuerpo del pedido no es el JSON esperado: se responde 400, no 500."""
+
+
+async def cuerpo_json(request: web.Request) -> dict:
+    """El cuerpo como objeto JSON. Un JSON roto, con codificación inválida o que no es un objeto (una lista, un número)
+    responde 400 «datos no válidos» (antes podía caer en un error 500 sin explicación)."""
+    try:
+        d = await request.json()
+    except (ValueError, UnicodeDecodeError) as ex:
+        raise DatosNoValidos from ex
+    if not isinstance(d, dict):
+        raise DatosNoValidos
+    return d
+
+
+@web.middleware
+async def datos_validos(request: web.Request, handler):
+    """Encontrado en la auditoría del 2026-12-05 (fallas provocadas a propósito): un cuerpo con codificación inválida daba 500."""
+    try:
+        return await handler(request)
+    except (DatosNoValidos, UnicodeDecodeError, json.JSONDecodeError):
+        return json_r({"error": "Datos no válidos: el pedido no es un JSON correcto."}, 400)
 
 
 @web.middleware
@@ -1244,6 +1275,15 @@ async def subir_foto(request: web.Request):
     tipo, ancho, alto = medidas_imagen(datos)
     if not tipo or len(datos) > MAX_FOTO_BYTES:
         return json_r({"error": "La foto debe ser JPEG, PNG o WebP de hasta 6 MB."}, 400)
+    if (not ancho or not alto) and Image is not None:  # p. ej. WebP: se leen las medidas sin decodificar la imagen
+        try:
+            import io
+            with Image.open(io.BytesIO(datos)) as im:
+                ancho, alto = im.size
+        except Exception:
+            return json_r({"error": "No se pudo leer la foto."}, 400)
+    if ancho and alto and ancho * alto > MAX_PIXELES_FOTO:
+        return json_r({"error": "La foto tiene demasiados píxeles (máximo 40 megapíxeles). Súbela con la app: la reduce sola."}, 400)
     sha = hashlib.sha256(datos).hexdigest()
     esperado = (request.headers.get("X-Sha256") or "").lower()
     if esperado and esperado != sha:  # el teléfono dice qué mandó: si no coincide, la foto llegó incompleta o alterada
@@ -1286,7 +1326,7 @@ PASO_LADO, LADO_MIN, LADO_MAX = 120, 120, 1560
 
 def lado_pedido(texto: str | None) -> int:
     """«?lado=820» → 840 (múltiplo de 120 hacia arriba, entre 120 y 1560); 0 si no se pidió o no es un número."""
-    if not texto or not texto.isdigit():
+    if not texto or len(texto) > 5 or not (texto.isascii() and texto.isdigit()):  # «²» o «①» son «dígitos» para Python
         return 0
     n = int(texto)
     return 0 if n <= 0 else min(LADO_MAX, max(LADO_MIN, -(-n // PASO_LADO) * PASO_LADO))
@@ -1299,19 +1339,49 @@ def reducir_foto(origen: Path, destino: Path, lado: int) -> bool:
         return False
     try:
         with Image.open(origen) as im:
-            im = ImageOps.exif_transpose(im)
-            corto = min(im.size)
+            corto = min(im.size)  # sin decodificar (girarla no cambia el lado corto)
             if corto <= lado:
                 return False
             escala = lado / corto
+            im.draft("RGB", (math.ceil(im.width * escala), math.ceil(im.height * escala)))  # JPEG: decodifica ya reducida (menos memoria y CPU)
+            im = ImageOps.exif_transpose(im)
+            escala = lado / min(im.size)
             im = im.convert("RGB").resize((round(im.width * escala), round(im.height * escala)), Image.LANCZOS)
             destino.parent.mkdir(parents=True, exist_ok=True)
             parcial = destino.with_name(f"{destino.name}.{uuid.uuid4().hex[:8]}.parcial")  # uno por pedido: dos a la vez no se pisan
             im.save(parcial, "JPEG", quality=85, optimize=True, progressive=True)
             parcial.replace(destino)  # nunca queda una versión a medias con el nombre final
             return True
-    except Exception:  # foto dañada, sin espacio…: se entrega la original
+    except Exception as ex:  # foto dañada, sin espacio…: se entrega la original, pero queda el motivo en el registro
+        print(f"Foto reducida: no se pudo ({origen.name} → lado {lado}): {ex}", flush=True)
         return False
+
+
+# Varios pedidos de la misma versión a la vez comparten UN trabajo, y como mucho 2 reducciones corren a la vez: el teléfono
+# sigue atendiendo aunque alguien pida muchas (auditoría de seguridad 2026-12-05).
+_reduciendo: dict[Path, asyncio.Future] = {}
+_turno_reducir: asyncio.Semaphore | None = None
+
+
+async def reducir_una_vez(origen: Path, destino: Path, lado: int) -> bool:
+    global _turno_reducir
+    if destino in _reduciendo:
+        return await asyncio.shield(_reduciendo[destino])
+    bucle = asyncio.get_running_loop()
+    trabajo = bucle.create_future()
+    _reduciendo[destino] = trabajo
+    try:
+        _turno_reducir = _turno_reducir or asyncio.Semaphore(2)
+        async with _turno_reducir:
+            listo = await bucle.run_in_executor(None, reducir_foto, origen, destino, lado)
+        trabajo.set_result(listo)
+        return listo
+    except Exception as ex:
+        trabajo.set_result(False)
+        print(f"Foto reducida: no se pudo ({destino.name}): {ex}", flush=True)
+        return False
+    finally:
+        _reduciendo.pop(destino, None)
 
 
 async def ver_foto(request: web.Request):
@@ -1324,12 +1394,13 @@ async def ver_foto(request: web.Request):
         return json_r({"error": "Foto no encontrada"}, 404)
     if lado := lado_pedido(request.query.get("lado")):
         reducida = alm.ruta_reducida(placa, ident, lado)
-        if reducida.exists() or await asyncio.get_running_loop().run_in_executor(None, reducir_foto, ruta, reducida, lado):
+        if reducida.exists() or await reducir_una_vez(ruta, reducida, lado):
             ruta = reducida
-    datos = ruta.read_bytes()
-    tipo = medidas_imagen(datos)[0] or "jpeg"
-    return web.Response(body=datos, content_type=f"image/{tipo}", headers={"Cache-Control": "public, max-age=31536000, immutable",
-                                                                          "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
+    # Se entrega en partes, sin leer el archivo entero en el bucle (con muchos pedidos a la vez el servidor seguía lento)
+    with ruta.open("rb") as f:
+        tipo = medidas_imagen(f.read(64 * 1024))[0] or "jpeg"
+    return web.FileResponse(ruta, headers={"Content-Type": f"image/{tipo}", "Cache-Control": "public, max-age=31536000, immutable",
+                                           "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
 
 
 @con_clave
@@ -1383,12 +1454,18 @@ def encuadrador_del_telefono(carpeta: Path):
     ruta = Path(os.environ.get("AP_MODELO_ENCUADRE", str(carpeta.parent / "modelos" / "yolox_tiny.onnx")))
     if not (enc.disponible() and ruta.exists()):
         return None
+    if hashlib.sha256(ruta.read_bytes()).hexdigest() != enc.MODELO_SHA256:  # el mismo que comprueba el comando al bajarlo
+        print(f"Encuadre: el modelo {ruta.name} no es el esperado (SHA-256): no se usa.", flush=True)
+        return None
     detector = None
 
     def analizar(foto: Path) -> dict | None:
         nonlocal detector
         if detector is None:  # se carga una sola vez, en el hilo del analizador
-            detector = enc.Detector(ruta, hilos=2)
+            try:
+                detector = enc.Detector(ruta, hilos=2)
+            except Exception as ex:
+                raise enc.ErrorModelo(str(ex)) from ex
         return enc.analizar(detector, foto)
     return analizar
 
@@ -1400,8 +1477,10 @@ async def encuadrar_pendientes(app: web.Application):
     analizar, aviso, alm = app[CLAVE_ENCUADRADOR], app[CLAVE_AVISO_ENCUADRE], app[CLAVE_APP]
     ejecutor = ThreadPoolExecutor(1, thread_name_prefix="encuadre")
     bucle = asyncio.get_running_loop()
+    fallos_seguidos = 0
     try:
         while True:
+          try:
             pendientes = alm.fotos_por_encuadrar(20)
             if not pendientes:
                 aviso.clear()
@@ -1413,10 +1492,19 @@ async def encuadrar_pendientes(app: web.Application):
             tocadas: set[str] = set()
             for ident, placa in pendientes:
                 ruta = alm.ruta_foto(placa, ident)
+                # Se marca ANTES: si analizarla tumba el proceso (foto dañada o enorme), al reiniciar no se vuelve a intentar en bucle
+                alm.guardar_encuadre(placa, ident, {"v": enc.VERSION_ENCUADRE, "ninguno": True, "error": True}, manual=False)
                 try:
                     foco = await bucle.run_in_executor(ejecutor, analizar, ruta) if ruta.exists() else None
                     valor = foco or {"v": enc.VERSION_ENCUADRE, "ninguno": True}
-                except Exception as ex:  # foto dañada o el modelo falló: se marca para no reintentar en bucle
+                    fallos_seguidos = 0
+                except enc.ErrorModelo as ex:  # el MODELO no cargó (memoria, archivo): no es culpa de la foto, se reintenta después
+                    alm.guardar_encuadre(placa, ident, None, manual=False)
+                    fallos_seguidos += 1
+                    print(f"Encuadre: el modelo no está disponible ({ex}); se reintenta en {min(3600, 60 * fallos_seguidos)} s.", flush=True)
+                    await asyncio.sleep(min(3600, 60 * fallos_seguidos))
+                    break
+                except Exception as ex:  # esa foto no se puede analizar (dañada): queda marcada para no reintentar en bucle
                     print(f"Encuadre: no se pudo analizar {placa}/{ident[:8]}: {ex}", flush=True)
                     valor = {"v": enc.VERSION_ENCUADRE, "ninguno": True, "error": True}
                 if alm.guardar_encuadre(placa, ident, valor, manual=False):
@@ -1424,6 +1512,11 @@ async def encuadrar_pendientes(app: web.Application):
                 await asyncio.sleep(0.05)
             for placa in tocadas:
                 await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
+          except asyncio.CancelledError:
+            raise
+          except Exception:  # base ocupada, disco lleno…: la tarea NO muere (antes se apagaba en silencio hasta reiniciar)
+            traceback.print_exc()
+            await asyncio.sleep(30)
     finally:
         ejecutor.shutdown(wait=False, cancel_futures=True)
 
@@ -1432,7 +1525,9 @@ async def encuadrar_pendientes(app: web.Application):
 @idempotente
 async def ordenar_fotos(request: web.Request):
     placa, alm = placa_de(request), request.app[CLAVE_APP]
-    ids = (await request.json()).get("ids") or []
+    ids = (await cuerpo_json(request)).get("ids") or []
+    if not isinstance(ids, list):
+        return json_r({"error": "Datos no válidos"}, 400)
     alm.ordenar_fotos(placa, [str(i) for i in ids], dispositivo(request))
     await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)}, request.headers.get("X-Cliente"))
     return json_r(alm.fotos(placa))
@@ -1443,7 +1538,7 @@ async def poner_huella(request: web.Request):
     """Huella visual de una foto que no la tenía (fotos anteriores a v0.22). La calcula el teléfono —el mismo cálculo que
     al subir— y aquí solo se guarda si faltaba: nunca se reemplaza una que ya existe."""
     placa, ident = placa_de(request), request.match_info["id"]
-    huella = str((await request.json()).get("huella", "")).lower()
+    huella = str((await cuerpo_json(request)).get("huella", "")).lower()
     if not re.fullmatch(r"[0-9a-f]{32}", ident) or not re.fullmatch(r"[0-9a-f]{16}", huella):
         return json_r({"error": "Datos no válidos"}, 400)
     alm = request.app[CLAVE_APP]
@@ -1480,7 +1575,7 @@ async def ver_papelera(request: web.Request):
 @idempotente
 async def devolver_papelera(request: web.Request):
     placa, alm = placa_de(request), request.app[CLAVE_APP]
-    quitado = str(((await request.json()) or {}).get("quitado", ""))
+    quitado = str((await cuerpo_json(request)).get("quitado", ""))
     try:
         u = alm.devolver_de_papelera(placa, quitado, dispositivo(request))
     except LookupError as e:
@@ -1499,7 +1594,7 @@ async def revision_catalogo(request: web.Request):
 @con_clave
 async def unir_unidades(request: web.Request):
     """Une dos registros del mismo vehículo. Solo a pedido y con confirmación de la persona (la app la pide)."""
-    cuerpo = await request.json()
+    cuerpo = await cuerpo_json(request)
     de, a = normalizar(str(cuerpo.get("de", ""))), normalizar(str(cuerpo.get("a", "")))
     if not (placa_valida(de) and placa_valida(a)) or not cuerpo.get("confirmado"):
         return json_r({"error": "Indica las dos placas y confirma la unión."}, 400)
@@ -1608,7 +1703,7 @@ async def tiempo_real(request: web.Request):
 # ───────────────────────────── Arranque ─────────────────────────────
 
 def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuadrador="del-telefono") -> web.Application:
-    app = web.Application(middlewares=[red, cors], client_max_size=MAX_FOTO_BYTES + 1024)
+    app = web.Application(middlewares=[red, cors, datos_validos], client_max_size=MAX_FOTO_BYTES + 1024)
     app[CLAVE_APP] = Almacen(carpeta)
     app[CLAVE_ENCUADRADOR] = encuadrador_del_telefono(carpeta) if encuadrador == "del-telefono" else encuadrador
     app[CLAVE_AVISO_ENCUADRE] = asyncio.Event()

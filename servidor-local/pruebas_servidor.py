@@ -11,6 +11,11 @@ from aiohttp.test_utils import AioHTTPTestCase
 
 import servidor as s
 
+
+def uuid_texto() -> str:
+    import uuid
+    return str(uuid.uuid4())
+
 JPEG = bytes.fromhex("ffd8ffe000104a46494600010100000100010000ffc0001108000a001403012200021101031101ffd9")  # 20×10
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (64).to_bytes(4, "big") + (48).to_bytes(4, "big") + b"\x08\x02\x00\x00\x00"
 
@@ -116,6 +121,24 @@ class Api(AioHTTPTestCase):
         self.assertFalse(any((Path(self.tmp.name) / "fotos" / "ABC1234").glob("*.jpg")))
         await ws.close()
 
+    async def test_foto_bomba_rechazada(self):
+        """Una imagen chica en bytes pero enorme en píxeles agotaría la memoria del teléfono al decodificarla."""
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-05"}, headers=self.h())
+        bomba = PNG[:16] + (20000).to_bytes(4, "big") + (20000).to_bytes(4, "big") + PNG[24:]  # cabecera PNG de 20000×20000 px
+        r = await self.client.post("/fotos/ABC1234", data=bomba, headers=self.h(**{"Content-Type": "image/png"}))
+        self.assertEqual(r.status, 400)
+        self.assertIn("megapíxeles", (await r.json())["error"])
+
+    async def test_cuerpos_rotos_dan_400_no_500(self):
+        """Fallas provocadas a propósito (auditoría 2026-12-05): «Sedán» en Latin-1 daba 500 al guardar un vehículo."""
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-05"}, headers=self.h())
+        roto = '{"placa": "ABC1234", "precio": 1, "color": "Sedán"}'.encode("latin-1")
+        for metodo, ruta, cuerpo in [("PUT", "/catalogo/ABC1234", roto), ("PUT", "/catalogo/ABC1234", b"{no es json"),
+                                     ("PUT", "/fotos/ABC1234/orden", b"[1, 2]"), ("PUT", "/fotos/ABC1234/orden", b'{"ids": "abc"}'),
+                                     ("POST", "/catalogo/unir", b"[]"), ("POST", "/catalogo/papelera/ABC1234", b"5")]:
+            r = await self.client.request(metodo, ruta, data=cuerpo, headers=self.h(**{"Content-Type": "application/json", "X-Operacion": uuid_texto()}))
+            self.assertEqual(r.status, 400, (metodo, ruta, cuerpo, await r.text()))
+
     async def test_cache_de_consultas(self):
         alm = self.app[s.CLAVE_APP]
         alm.cache_guardar("consulta/ABC1234", {"placa": "ABC1234", "sri": {"encontrada": True}, "atm": {"encontrada": False}})
@@ -202,6 +225,22 @@ class Encuadre(unittest.TestCase):
         self.assertEqual(s.encuadre_publico('{"manual": true, "ninguno": true}'), {"ninguno": True, "manual": True})
         self.assertEqual(s.encuadre_publico('{"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.4, "clase": "carro", "puntaje": 0.9, "v": 1}'),
                          {"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.4})
+
+
+class Defensas(unittest.TestCase):
+    """Hallazgos de la revisión de seguridad del 2026-12-05."""
+
+    def test_lado_con_digitos_raros(self):
+        self.assertEqual([s.lado_pedido(x) for x in ("²", "①", "1" * 6000, "840")], [0, 0, 0, 840])
+
+    def test_modelo_alterado_no_se_usa(self):
+        import encuadre as en
+        if not en.disponible():
+            self.skipTest("sin numpy/onnxruntime")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "modelos").mkdir()
+            (Path(d) / "modelos" / "yolox_tiny.onnx").write_bytes(b"no es el modelo")
+            self.assertIsNone(s.encuadrador_del_telefono(Path(d) / "datos"))
 
 
 class EncuadreEnElServidor(AioHTTPTestCase):

@@ -10,6 +10,9 @@ const SIN_FOTO = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg 
 /** Fotos de la hoja que NO cargaron (servidor reiniciándose, sin señal, archivo borrado): espera hasta 15 s a las que siguen
  * cargando. El PDF se genera igual (con un recuadro gris), pero quien lo pide se entera y puede volver a generarlo. */
 async function fotosQueNoCargan(hoja: HTMLElement): Promise<number> {
+  // Fotos que todavía esperan su turno o un reintento (FotoServidor: data-espera): se esperan hasta 20 s. Antes una <img>
+  // sin src contaba como «no cargó» al instante y la hoja salía con recuadros grises aunque la foto llegaba enseguida.
+  for (let t = 0; t < 80 && hoja.querySelector('img[data-espera]'); t++) await new Promise((ok) => setTimeout(ok, 250))
   const listas = await Promise.all([...hoja.querySelectorAll('img')].map((img) => (img.complete && img.naturalWidth > 0
     ? true
     : Promise.race([img.decode().then(() => true, () => false), new Promise<boolean>((ok) => setTimeout(() => ok(img.naturalWidth > 0), 15000))]))))
@@ -55,7 +58,7 @@ let fuentesIncrustadas: Promise<string> | null = null
 
 /** Huella del contenido de la hoja (cyrb53 sobre su HTML): la misma huella = el mismo dibujo. */
 function huella(hoja: HTMLElement): string {
-  const t = sinDireccionesTemporales(hoja.outerHTML)
+  const t = __VERSION__ + sinDireccionesTemporales(hoja.outerHTML) // con la versión: un cambio solo de estilos no reusa dibujos viejos
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57
   for (let i = 0; i < t.length; i++) {
     const c = t.charCodeAt(i)
@@ -97,7 +100,7 @@ async function enDisco<T>(modo: IDBTransactionMode, f: (s: IDBObjectStore) => ID
 async function leerDeDisco(firma: string): Promise<HojaDibujada | undefined> {
   const r = await enDisco<{ k: string; d: HojaDibujada; usado: number }>('readonly', (s) => s.get(firma))
   if (!r) return undefined
-  void enDisco('readwrite', (s) => s.put({ ...r, usado: Date.now() }))
+  if (Date.now() - r.usado > 86400000) void enDisco('readwrite', (s) => s.put({ ...r, usado: Date.now() })) // como mucho una vez al día
   return r.d
 }
 async function guardarEnDisco(firma: string, d: HojaDibujada) {
@@ -150,16 +153,17 @@ function estilosDeLaApp(): string {
 }
 
 const comoDato = new Map<string, Promise<string>>() // dirección → data: (el logo se lee una vez, no en cada hoja)
-function imagenComoDato(src: string): Promise<string> {
+function imagenComoDato(src: string, fallidas?: { n: number }): Promise<string> {
   let p = comoDato.get(src)
   if (!p) {
-    p = fetch(src, { mode: 'cors' }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.blob() })
+    p = fetch(src, { mode: 'cors', signal: AbortSignal.timeout(20000) }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.blob() })
       .then((b) => new Promise<string>((ok, mal) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.onerror = () => mal(fr.error); fr.readAsDataURL(b) }))
       .catch(() => { comoDato.delete(src); return SIN_FOTO })
     comoDato.set(src, p)
     while (comoDato.size > 120) comoDato.delete(comoDato.keys().next().value!)
   }
-  return p
+  // Un recuadro gris cuenta como foto que no cargó: esa hoja no se guarda y el aviso lo dice (antes se guardaba como buena)
+  return p.then((d) => { if (d === SIN_FOTO && fallidas) fallidas.n++; return d })
 }
 
 // El CSS va dentro de un SVG (XML): un «<» o un «&» sueltos lo invalidan y el navegador no lo puede dibujar. El CSS
@@ -218,7 +222,10 @@ async function fotoRecortada(f: FotoEncima, R: number): Promise<ImageBitmap | nu
   try {
     const { img, fuente: z } = f
     const fuente = await (await fetch(img.currentSrc || img.src, { mode: 'cors' })).blob()
-    return await createImageBitmap(fuente, Math.round(z.x), Math.round(z.y), Math.max(1, Math.round(z.w)), Math.max(1, Math.round(z.h)),
+    // Dentro de la foto: redondear x y w por separado podía pasarse 1 px y dejar una línea clara en el borde
+    const nw = f.img.naturalWidth, nh = f.img.naturalHeight
+    const sx = Math.min(Math.max(0, Math.round(z.x)), nw - 1), sy = Math.min(Math.max(0, Math.round(z.y)), nh - 1)
+    return await createImageBitmap(fuente, sx, sy, Math.max(1, Math.min(nw - sx, Math.round(z.w))), Math.max(1, Math.min(nh - sy, Math.round(z.h))),
       { ...cubrir(f, R), resizeQuality: 'high' })
   } catch { return null }
 }
@@ -238,7 +245,7 @@ function pintarFotoEncima(g: CanvasRenderingContext2D | OffscreenCanvasRendering
   g.restore()
 }
 
-async function dibujarComoSvg(hoja: HTMLElement, fontEmbedCSS: string, R: number): Promise<HTMLCanvasElement | OffscreenCanvas> {
+async function dibujarComoSvg(hoja: HTMLElement, fontEmbedCSS: string, R: number, fallidas?: { n: number }): Promise<HTMLCanvasElement | OffscreenCanvas> {
   const clon = hoja.cloneNode(true) as HTMLElement
   clon.style.cssText += ';margin:0;box-shadow:none;transform:none;border-radius:0'
   const vivas = [...hoja.querySelectorAll('img')], clonadas = [...clon.querySelectorAll('img')]
@@ -250,7 +257,7 @@ async function dibujarComoSvg(hoja: HTMLElement, fontEmbedCSS: string, R: number
   const recortes = Promise.all(encima.map((f) => fotoRecortada(f, R))) // en paralelo, mientras se arma y decodifica el SVG
   await Promise.all(clonadas.map(async (img) => {
     const src = img.getAttribute('src')
-    if (src && !src.startsWith('data:')) img.setAttribute('src', await imagenComoDato(new URL(src, location.href).href))
+    if (src && !src.startsWith('data:')) img.setAttribute('src', await imagenComoDato(new URL(src, location.href).href, fallidas))
     img.removeAttribute('crossorigin'); img.removeAttribute('srcset'); img.removeAttribute('loading')
   }))
   // Los contenedores de la vista previa van sin caja (sin márgenes, bordes ni escala): solo dan las mismas reglas que en pantalla
@@ -263,7 +270,10 @@ async function dibujarComoSvg(hoja: HTMLElement, fontEmbedCSS: string, R: number
 ${enCdata(estilosDeLaApp())}]]></style>${html}</div></foreignObject></svg>`
   const img = new Image()
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) // como data: (con blob: el lienzo quedaría bloqueado)
-  await img.decode()
+  try { await img.decode() } catch (e) { // el dibujo falla: las fotos ya recortadas se sueltan (memoria) antes de seguir
+    for (const b of await recortes) b?.close()
+    throw e
+  }
   // Lienzo fuera de pantalla: se entrega al trabajador de compresión sin copiar sus 14 MB (transferToImageBitmap)
   const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(HOJA.ancho * R, HOJA.alto * R) : Object.assign(document.createElement('canvas'), { width: HOJA.ancho * R, height: HOJA.alto * R })
   const g = c.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
@@ -302,7 +312,7 @@ function elTrabajador(): Worker | null {
       pendientes.delete(e.data.id)
       if (e.data.error) p.mal(new Error(e.data.error)); else p.ok(e.data)
     }
-    t.onerror = () => { for (const p of pendientes.values()) p.mal(new Error('El trabajador de compresión falló')); pendientes.clear(); trabajador = null }
+    t.onerror = t.onmessageerror = () => { for (const p of pendientes.values()) p.mal(new Error('El trabajador de compresión falló')); pendientes.clear(); t.terminate(); trabajador = null }
     return (trabajador = t)
   } catch { return (trabajador = null) }
 }
@@ -331,7 +341,16 @@ async function comprimir(dibujo: HTMLCanvasElement | OffscreenCanvas, recuadros:
   // OffscreenCanvas: se entrega sin copiar. Lienzo normal (respaldo html-to-image): se copia
   const bitmap = dibujo instanceof HTMLCanvasElement ? await createImageBitmap(dibujo) : dibujo.transferToImageBitmap()
   const id = ++siguienteId
-  const r = new Promise<{ fondo: Uint8Array; fotos: Uint8Array[] }>((ok, mal) => pendientes.set(id, { ok, mal }))
+  const r = new Promise<{ fondo: Uint8Array; fotos: Uint8Array[] }>((ok, mal) => {
+    pendientes.set(id, { ok, mal })
+    // Si el trabajador no responde en 60 s (sin memoria en el celular) se descarta y se crea otro: antes el turno de
+    // compresión no se soltaba nunca y «Compartir» quedaba en «Preparando hoja N…» para siempre
+    setTimeout(() => {
+      if (!pendientes.has(id)) return
+      for (const p of pendientes.values()) p.mal(new Error('El trabajador de compresión no respondió'))
+      pendientes.clear(); t.terminate(); trabajador = undefined
+    }, 60000)
+  })
   t.postMessage({ id, dibujo: bitmap, recuadros, margen: MARGEN_FOTO, calidad: CALIDAD }, [bitmap])
   return r.then((x) => { if (dibujo instanceof HTMLCanvasElement) dibujo.width = dibujo.height = 0; return x })
     .catch(() => { // el trabajador falló: con el lienzo normal se hace aquí; el fuera de pantalla ya se entregó y se dibuja de nuevo al compartir
@@ -345,18 +364,20 @@ let comprimiendo = 0
 const esperanCompresion: (() => void)[] = []
 const turnoDeCompresion = () => (comprimiendo < COMPRIMIENDO_MAX ? (comprimiendo++, Promise.resolve()) : new Promise<void>((ok) => esperanCompresion.push(() => { comprimiendo++; ok() })))
 const soltarCompresion = () => { comprimiendo--; esperanCompresion.shift()?.() }
-const enProceso = new Map<string, Promise<{ d: HojaDibujada; sinCargar: number }>>()
+const enProceso = new Map<string, Promise<Dibujo>>()
 
 /**
  * Dibuja la hoja (o la toma de la memoria o del navegador si no cambió). La cola solo cubre el DIBUJO (lo que lee la
  * página); la compresión sigue en otro núcleo mientras se dibuja la siguiente. Las que tienen fotos sin cargar no se guardan.
  */
-type Paso = { listo: { d: HojaDibujada; sinCargar: number }; trabajo?: undefined } | { trabajo: Promise<{ d: HojaDibujada; sinCargar: number }>; listo?: undefined }
+/** `vigente`: la hoja no cambió mientras se dibujaba (si cambió, el PDF la vuelve a dibujar con lo que se ve ahora). */
+type Dibujo = { d: HojaDibujada; sinCargar: number; vigente: boolean }
+type Paso = { listo: Dibujo; trabajo?: undefined } | { trabajo: Promise<Dibujo>; listo?: undefined }
 function iniciarDibujo(hoja: HTMLElement): Promise<Paso> {
   return enCola(async (): Promise<Paso> => {
     const firma = huella(hoja) // al momento de dibujar: si cambió mientras esperaba en la cola, vale lo nuevo
     const ya = listas.get(firma) ?? await leerDeDisco(firma)
-    if (ya) { recordar(firma, ya); return { listo: { d: ya, sinCargar: 0 } } }
+    if (ya) { recordar(firma, ya); return { listo: { d: ya, sinCargar: 0, vigente: true } } }
     const enCurso = enProceso.get(firma)
     if (enCurso) return { listo: await enCurso }
     await turnoDeCompresion()
@@ -365,10 +386,11 @@ function iniciarDibujo(hoja: HTMLElement): Promise<Paso> {
       await document.fonts.ready
       fuentesIncrustadas ??= getFontEmbedCSS(hoja).catch(() => '') // las fuentes se incrustan una sola vez
       const fontEmbedCSS = await fuentesIncrustadas
-      const sinCargar = await fotosQueNoCargan(hoja)
+      const fallidas = { n: 0 } // imágenes que no se pudieron leer para incrustarlas (recuadro gris)
+      const sinCargarVivas = await fotosQueNoCargan(hoja)
       const R = CALIDAD.escala
       const aMm = MM.ancho / (HOJA.ancho * R) // px del dibujo → mm
-      const dibujo = await dibujarComoSvg(hoja, fontEmbedCSS, R).catch((e) => { avisarDibujoLento(e); return toCanvas(hoja, {
+      const dibujo = await dibujarComoSvg(hoja, fontEmbedCSS, R, fallidas).catch((e) => { avisarDibujoLento(e); return toCanvas(hoja, {
         pixelRatio: R, backgroundColor: '#ffffff', fontEmbedCSS, cacheBust: false, imagePlaceholder: SIN_FOTO,
         width: HOJA.ancho, height: HOJA.alto, style: { transform: 'none', margin: '0', boxShadow: 'none' },
       }) })
@@ -383,10 +405,11 @@ function iniciarDibujo(hoja: HTMLElement): Promise<Paso> {
         }
       })
       const vigente = firma === huella(hoja)
+      const sinCargar = sinCargarVivas + fallidas.n
       const trabajo = comprimir(dibujo, recuadros).then(({ fondo, fotos }) => {
         const d: HojaDibujada = { fondo, fotos: fotos.map((datos, i) => ({ datos, x: recuadros[i].x * aMm, y: recuadros[i].y * aMm, w: recuadros[i].w * aMm, h: recuadros[i].h * aMm })), enlaces }
         if (!sinCargar && vigente) { recordar(firma, d); void guardarEnDisco(firma, d) }
-        return { d, sinCargar }
+        return { d, sinCargar, vigente }
       }).finally(() => { soltarCompresion(); enProceso.delete(firma) })
       enProceso.set(firma, trabajo)
       return { trabajo }
@@ -413,6 +436,7 @@ export async function prepararHojas(hojas: HTMLElement[], sigue: () => boolean, 
     await respiro()
     if (!sigue()) return
     if (!hoja.isConnected || hojaLista(hoja)) continue
+    if (hoja.querySelector('img[data-espera]')) continue // sus fotos aún vienen: al llegar cambia la hoja y se vuelve a programar
     // Se espera solo el DIBUJO: la compresión sigue en otro núcleo mientras se dibuja la siguiente
     const paso = await iniciarDibujo(hoja).catch(() => null) // si una falla, se reintenta al compartir
     if (paso?.trabajo) void paso.trabajo.then(() => avance?.(), () => undefined); else avance?.()
@@ -435,22 +459,35 @@ export async function prepararPdf(hojas: HTMLElement[], titulo: string, sigue: (
   return true
 }
 
+const armando = new Map<string, Promise<{ pdf: Blob; sinCargar: number }>>()
 export async function generarPdf(hojas: HTMLElement[], titulo: string, avance?: (hecho: number, total: number) => void): Promise<{ pdf: Blob; sinCargar: number }> {
   const firma = firmaPdf(hojas, titulo)
   if (pdfListo?.firma === firma) { avance?.(hojas.length, hojas.length); return { pdf: pdfListo.pdf, sinCargar: 0 } }
+  // Si ya se está armando el mismo PDF (en segundo plano), se espera ese en vez de armar otro a la vez
+  const enCurso = armando.get(firma)
+  if (enCurso) { const r = await enCurso; avance?.(hojas.length, hojas.length); return r }
+  const trabajo = armarPdf(hojas, titulo, firma, avance)
+  armando.set(firma, trabajo)
+  try { return await trabajo } finally { armando.delete(firma) }
+}
+async function armarPdf(hojas: HTMLElement[], titulo: string, firma: string, avance?: (hecho: number, total: number) => void): Promise<{ pdf: Blob; sinCargar: number }> {
   const { jsPDF } = await import('jspdf')
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
   pdf.setProperties({ title: titulo.normalize('NFD').replace(/\p{M}/gu, ''), creator: 'AutoPublicador' }) // los metadatos del PDF no admiten tildes
   let sinCargar = 0
   // Se dibujan en orden y se comprimen en paralelo (otro núcleo); las ya dibujadas salen de la memoria al instante
-  const resultados: Promise<{ d: HojaDibujada; sinCargar: number }>[] = []
+  const resultados: Promise<Dibujo>[] = []
   for (const hoja of hojas) {
     const paso = await iniciarDibujo(hoja)
     resultados.push(paso.listo ? Promise.resolve(paso.listo) : paso.trabajo!)
     avance?.(resultados.length - 1, hojas.length)
   }
-  for (const [i] of hojas.entries()) {
-    const r = await resultados[i]
+  for (const [i, hoja] of hojas.entries()) {
+    let r = await resultados[i]
+    if (!r.vigente && hoja.isConnected) { // la hoja cambió mientras se dibujaba: se dibuja otra vez con lo que se ve ahora
+      const p = await iniciarDibujo(hoja)
+      r = p.listo ?? await p.trabajo!
+    }
     sinCargar += r.sinCargar
     if (i) pdf.addPage('a4', 'portrait')
     pdf.addImage(r.d.fondo, 'JPEG', 0, 0, MM.ancho, MM.alto, undefined, 'NONE')
