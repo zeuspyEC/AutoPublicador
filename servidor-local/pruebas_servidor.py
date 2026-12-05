@@ -211,6 +211,27 @@ class Encuadre(unittest.TestCase):
         self.assertIsNone(en.protagonista([D(0, 0, 60, 60, 0.99, 2)], 1600, 1200))  # diminuto
         self.assertIsNone(en.protagonista([], 1600, 1200))
 
+    def test_fotos_reales_de_cerca_y_de_fondo(self):
+        """Cajas tal cual las dio el detector en fotos reales del catálogo (fracciones de la foto, criterio 2)."""
+        import encuadre as en
+        D = lambda x1, y1, x2, y2, p: en.Deteccion(x1, y1, x2, y2, p, 2)
+        # Interior con la puerta abierta (#9) y tablero (#41): «un carro» que llena la foto → completa, sin recorte
+        self.assertIsNone(en.protagonista([D(0, 0, 1, 0.98, 0.78)], 1, 1))
+        self.assertIsNone(en.protagonista([D(0, 0.23, 1, 0.99, 0.70)], 1, 1))
+        # Motor (#75): el único «carro» es uno del fondo, cortado por el borde y lejos del centro → completa
+        self.assertIsNone(en.protagonista([D(0, 0.18, 0.16, 0.51, 0.84)], 1, 1))
+        # Exterior (#47): se elegía el carro azul de al lado; ahora el blanco del centro (0,56, grande, entero y central)
+        blanco = D(0.10, 0.22, 0.89, 0.77, 0.56)
+        self.assertIs(en.protagonista([D(0.05, 0.29, 0.23, 0.44, 0.88), D(0.57, 0.11, 1, 0.49, 0.68), blanco], 1, 1), blanco)
+        # Exterior con la puerta abierta (#217): la puerta toca 3 bordes pero ocupa poco; el carro sigue siendo el elegido
+        carro = D(0, 0.10, 0.79, 0.92, 0.86)
+        self.assertIs(en.protagonista([carro, D(0.71, 0.01, 1, 0.99, 0.77)], 1, 1), carro)
+        # Moto de frente en foto vertical (#60) y camioneta ancha (#101): tocan 2 bordes y se conservan
+        moto = D(0.07, 0.08, 0.99, 0.98, 0.70)
+        self.assertIs(en.protagonista([moto], 1, 1), moto)
+        camioneta = D(0.01, 0.40, 0.99, 0.79, 0.94)
+        self.assertIs(en.protagonista([camioneta], 1, 1), camioneta)
+
     def test_foco_con_margen_y_dentro_de_la_foto(self):
         import encuadre as en
         f = en.foco_de(en.Deteccion(0, 600, 800, 1200, 0.9, 3), 1600, 1200)
@@ -222,7 +243,7 @@ class Encuadre(unittest.TestCase):
     def test_publico(self):
         self.assertIsNone(s.encuadre_publico(None))
         self.assertIsNone(s.encuadre_publico('{"v": 1, "ninguno": true}'))
-        self.assertEqual(s.encuadre_publico('{"manual": true, "ninguno": true}'), {"ninguno": True, "manual": True})
+        self.assertIsNone(s.encuadre_publico('{"manual": true, "ninguno": true}'))  # resto del ajuste a mano (ya no existe)
         self.assertEqual(s.encuadre_publico('{"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.4, "clase": "carro", "puntaje": 0.9, "v": 1}'),
                          {"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.4})
 
@@ -244,7 +265,8 @@ class Defensas(unittest.TestCase):
 
 
 class EncuadreEnElServidor(AioHTTPTestCase):
-    """Análisis en segundo plano (con un analizador de prueba: el real necesita el modelo) y encuadre manual."""
+    """Análisis en segundo plano al subir (aquí con un analizador de prueba para medir el flujo; el detector real se prueba
+    con las fotos reales: ver Encuadre y docs/MEJORAS)."""
 
     async def get_application(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -272,7 +294,7 @@ class EncuadreEnElServidor(AioHTTPTestCase):
             await asyncio.sleep(0.05)
         return False
 
-    async def test_analiza_al_subir_y_respeta_lo_manual(self):
+    async def test_analiza_sola_al_subir(self):
         ws = await self.client.ws_connect("/ws")
         await ws.send_json({"tipo": "clave", "clave": self.clave})
         await ws.receive_json()
@@ -289,25 +311,29 @@ class EncuadreEnElServidor(AioHTTPTestCase):
         tipos = [(await ws.receive_json())["tipo"] for _ in range(2)]
         self.assertEqual(tipos, ["fotos", "fotos"])  # la subida y el encuadre llegan en tiempo real
 
-        url = f"/fotos/ABC1234/{f['id']}/encuadre"
-        for malo in ({"x": 0.9, "y": 0, "w": 0.5, "h": 0.5}, {"x": 0, "y": 0, "w": 0.01, "h": 0.5}, {"x": "a"}, [1, 2]):
-            self.assertEqual((await self.client.put(url, json=malo, headers=self.h())).status, 400, malo)
-        r = await self.client.put(url, json={"x": 0.1, "y": 0.1, "w": 0.6, "h": 0.6}, headers=self.h())
-        self.assertEqual((await r.json())[0]["encuadre"], {"x": 0.1, "y": 0.1, "w": 0.6, "h": 0.6, "manual": True})
-        # El análisis automático nunca pisa lo manual
+        # Ya no hay ajuste a mano: la ruta no existe y lo que quedó de uno (v0.31-0.32) se vuelve a analizar solo
+        self.assertIn((await self.client.put(f"/fotos/ABC1234/{f['id']}/encuadre", json={"auto": True}, headers=self.h())).status, (404, 405))
         alm = self.app[s.CLAVE_APP]
-        self.assertFalse(alm.guardar_encuadre("ABC1234", f["id"], {"x": 0, "y": 0, "w": 1, "h": 1, "v": 1}, manual=False))
-        self.assertNotIn((f["id"], "ABC1234"), alm.fotos_por_encuadrar())
-        r = await self.client.put(url, json={"ninguno": True}, headers=self.h())
-        self.assertEqual((await r.json())[0]["encuadre"], {"ninguno": True, "manual": True})
-        # «Automático»: se borra y se vuelve a analizar
-        antes = len(self.analizadas)
-        await self.client.put(url, json={"auto": True}, headers=self.h())
-        self.assertTrue(await self.esperar(con_encuadre))
-        self.assertEqual(len(self.analizadas), antes + 1)
-        self.assertEqual((await self.client.put("/fotos/ABC1234/" + "0" * 32 + "/encuadre", json={"auto": True}, headers=self.h())).status, 404)
-        self.assertEqual((await self.client.put(url, json={"auto": True})).status, 401)  # pide la clave
+        alm.db.execute("UPDATE fotos SET encuadre=? WHERE id=?", ('{"manual": true, "ninguno": true}', f["id"]))
+        alm.db.commit()
+        self.assertIn((f["id"], "ABC1234"), alm.fotos_por_encuadrar())
         await ws.close()
+
+    async def test_devuelta_de_quitados_se_analiza_sola(self):
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-05"}, headers=self.h())
+        await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h(**{"Content-Type": "image/jpeg"}))
+        alm = self.app[s.CLAVE_APP]
+
+        async def analizada():
+            return not alm.fotos_por_encuadrar()
+        self.assertTrue(await self.esperar(analizada))
+        await self.client.delete("/catalogo/ABC1234", headers=self.h())
+        quitado = (await (await self.client.get("/catalogo/papelera", headers=self.h())).json())[0]["quitado"]
+        antes = len(self.analizadas)
+        r = await self.client.post("/catalogo/papelera/ABC1234", json={"quitado": quitado}, headers=self.h())
+        self.assertEqual(r.status, 200)
+        self.assertTrue(await self.esperar(analizada, 3))  # sin esperar la vuelta de 10 minutos
+        self.assertEqual(len(self.analizadas), antes + 1)
 
     async def test_criterio_nuevo_reanaliza(self):
         await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-05"}, headers=self.h())
@@ -317,7 +343,7 @@ class EncuadreEnElServidor(AioHTTPTestCase):
         async def analizada():
             return not alm.fotos_por_encuadrar()
         self.assertTrue(await self.esperar(analizada))
-        alm.guardar_encuadre("ABC1234", f["id"], {"x": 0, "y": 0, "w": 1, "h": 1, "v": -1}, manual=False)  # de otro criterio
+        alm.guardar_encuadre("ABC1234", f["id"], {"x": 0, "y": 0, "w": 1, "h": 1, "v": -1})  # de otro criterio
         self.assertIn((f["id"], "ABC1234"), alm.fotos_por_encuadrar())
 
 
