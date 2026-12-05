@@ -252,7 +252,13 @@ actualizar_si_hay() {
   # Actualizar reinicia el servidor (~30 s sin fotos ni catálogo). El 2026-12-05 se reinició mientras el dueño armaba un
   # PDF frente a un cliente: las fotos no cargaron. Si hay alguien con la app abierta se espera a que no haya nadie; si
   # la espera pasa de 12 h, se actualiza de madrugada (1 a 5 h).
-  local conectados desde hora; conectados="$(salud | dato conectados)"
+  local conectados desde hora contrato_nuevo contrato_actual; conectados="$(salud | dato conectados)"
+  # Excepción: si la versión publicada pide un contrato MAYOR que el de este servidor, la app nueva ya está esperando a
+  # este servidor (guarda los cambios hasta que se ponga al día): esperar a que nadie la use la dejaría trabada.
+  git -C "$CODIGO" fetch -q origin 2>/dev/null
+  contrato_nuevo="$(git -C "$CODIGO" show "$publicada:src/contrato.json" 2>/dev/null | "$VENV/bin/python" -c 'import json,sys; print(json.load(sys.stdin)["version"])' 2>/dev/null)"
+  contrato_actual="$(salud | dato contrato)"
+  if [ -n "$contrato_nuevo" ] && [ -n "$contrato_actual" ] && [ "$contrato_nuevo" -gt "$contrato_actual" ] 2>/dev/null; then conectados=0; fi
   if [ "${conectados:-0}" -gt 0 ] 2>/dev/null; then
     [ "$(cut -d' ' -f1 "$BASE/version-en-espera" 2>/dev/null)" = "$publicada" ] || { echo "$publicada $(date +%s)" > "$BASE/version-en-espera"; anotar "Hay una versión publicada nueva ($publicada): se espera a que nadie esté usando la app ($conectados conectados)."; }
     desde="$(cut -d' ' -f2 "$BASE/version-en-espera" 2>/dev/null)"; hora=$((10#$(date +%H)))
@@ -701,6 +707,27 @@ instalar_python() {
   AIOHTTP_NO_EXTENSIONS=1 MULTIDICT_NO_EXTENSIONS=1 YARL_NO_EXTENSIONS=1 FROZENLIST_NO_EXTENSIONS=1 PROPCACHE_NO_EXTENSIONS=1 \
     "$VENV/bin/python" -m pip install -q aiohttp
   fotos_reducidas_listas || aviso "No se pudo preparar Pillow: el PDF y las miniaturas usan las fotos originales (más lentas por internet)."
+  encuadre_listo || aviso "No se pudo preparar el encuadre automático: las fotos se muestran centradas (se puede ajustar a mano)."
+  return 0
+}
+# Encuadre automático de las fotos (servidor-local/encuadre.py): detecta el vehículo de cada foto con YOLOX-tiny
+# (Megvii, licencia Apache-2.0) en ONNX Runtime, en el propio teléfono y sin servicios externos. numpy y onnxruntime son
+# paquetes YA COMPILADOS de Termux (se ven desde el entorno del servidor por el mismo enlace de Pillow). El modelo se baja
+# una vez del repositorio oficial y se comprueba su SHA-256: si no coincide, no se usa.
+MODELO_ENCUADRE_URL="https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx"
+MODELO_ENCUADRE_SHA256="427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7"
+encuadre_listo() {
+  [ -n "${AP_PRUEBA:-}" ] && return 1
+  local modelo="$BASE/modelos/yolox_tiny.onnx"
+  fotos_reducidas_listas || return 1  # el mismo enlace al Python de Termux
+  "$VENV/bin/python" -c "import numpy, onnxruntime" 2>/dev/null || pkg install -y python-numpy python-onnxruntime >/dev/null 2>&1 || return 1
+  "$VENV/bin/python" -c "import numpy, onnxruntime" 2>/dev/null || return 1
+  if [ "$(sha256sum "$modelo" 2>/dev/null | cut -c1-64)" != "$MODELO_ENCUADRE_SHA256" ]; then
+    mkdir -p "$BASE/modelos"
+    curl -fsSL -m 300 -o "$modelo.parcial" "$MODELO_ENCUADRE_URL" || { rm -f "$modelo.parcial"; return 1; }
+    [ "$(sha256sum "$modelo.parcial" | cut -c1-64)" = "$MODELO_ENCUADRE_SHA256" ] || { rm -f "$modelo.parcial"; aviso "El modelo de encuadre descargado no es el esperado (SHA-256): no se usa."; return 1; }
+    mv -f "$modelo.parcial" "$modelo"
+  fi
   return 0
 }
 # Pillow reduce las fotos al tamaño que se muestra (PDF y miniaturas: ~4 veces menos datos por internet). Se usa el paquete

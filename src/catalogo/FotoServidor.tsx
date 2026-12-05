@@ -5,7 +5,7 @@
 //  · Se pide el tamaño que se muestra (`?lado=`), no la foto de 1600 px.
 //  · Si no llega (servidor reiniciándose, señal mala) se vuelve a pedir sola: a los 2, 4 y 8 s.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { fotoAlTamano } from './objetos'
+import { estiloRecorte, fotoAlTamano, recorteFoto, type Encuadre } from './objetos'
 
 const FOTOS_A_LA_VEZ = 8
 let enCurso = 0
@@ -22,18 +22,32 @@ function soltarTurno() {
 /**
  * `lado`: lado corto que se pide al servidor, en px. `'medir'`: el doble del lado mayor del recuadro donde va (las hojas del
  * PDF se dibujan al doble: así son los mismos píxeles y al hacer zoom no hay diferencia).
+ * `encuadre` (con `ancho` y `alto` de la foto original): el vehículo queda entero y centrado en el recuadro (objetos.ts:
+ * recorteFoto). El recuadro debe tener position relative y overflow hidden. Se pide al servidor la resolución que
+ * necesita ese acercamiento, para que no se pixele.
  */
-export function FotoServidor({ src, alt, lado, escala = 2, perezosa = false }: { src: string; alt: string; lado: number | 'medir'; escala?: number; perezosa?: boolean }) {
+export function FotoServidor({ src, alt, lado, escala = 2, perezosa = false, encuadre, ancho, alto }: {
+  src: string; alt: string; lado: number | 'medir'; escala?: number; perezosa?: boolean; encuadre?: Encuadre | null; ancho?: number; alto?: number
+}) {
   const ref = useRef<HTMLImageElement>(null)
-  const [medido, setMedido] = useState(typeof lado === 'number' ? lado : 0)
+  const [caja, setCaja] = useState<{ w: number; h: number } | null>(null)
   const [intento, setIntento] = useState(0)
   const [conTurno, setConTurno] = useState(false)
   const turno = useRef(false)
   useLayoutEffect(() => {
-    if (lado !== 'medir') return
-    const caja = ref.current?.parentElement // tamaño real en la hoja, sin la escala de la vista previa
-    if (caja) setMedido(Math.max(caja.offsetWidth, caja.offsetHeight) * escala)
+    const c = ref.current?.parentElement // tamaño real en la hoja, sin la escala de la vista previa
+    if (c && c.offsetWidth > 0 && c.offsetHeight > 0) setCaja({ w: c.offsetWidth, h: c.offsetHeight })
   }, [lado, escala])
+  // Recorte con el vehículo centrado; no más chico que 85 % de los píxeles que se dibujan (no se amplía de más)
+  const recorte = caja ? recorteFoto(encuadre, ancho, alto, caja.w / caja.h, { pxMinimos: caja.w * escala * 0.85 }) : null
+  const medido = ((): number => {
+    if (lado !== 'medir') return encuadre && !caja ? 0 : recorte ? Math.min(1560, lado / Math.min(recorte.w, recorte.h)) : lado
+    if (!caja) return 0
+    if (!recorte || !ancho || !alto) return Math.max(caja.w, caja.h) * escala
+    // Píxeles de la foto completa para que el recorte llene el recuadro al doble: el lado corto que corresponde
+    const anchoNecesario = (caja.w * escala) / recorte.w, altoNecesario = (caja.h * escala) / recorte.h
+    return ancho >= alto ? Math.max(altoNecesario, (anchoNecesario * alto) / ancho) : Math.max(anchoNecesario, (altoNecesario * ancho) / alto)
+  })()
   useEffect(() => { setIntento(0) }, [src])
   // Esperan turno solo las fotos del servidor que se piden enseguida. Las del teléfono (blob:) no viajan por internet, y
   // las perezosas (miniaturas) se piden recién al verse: retendrían un turno sin usarlo y frenarían las de las hojas.
@@ -51,6 +65,8 @@ export function FotoServidor({ src, alt, lado, escala = 2, perezosa = false }: {
   const url = base && intento ? `${base}${base.includes('?') ? '&' : '?'}reintento=${intento}` : base
   return (
     <img ref={ref} src={url || undefined} crossOrigin="anonymous" alt={alt} loading={perezosa ? 'lazy' : undefined}
+      style={recorte ? estiloRecorte(recorte) : undefined}
+      data-recorte={recorte ? [recorte.x, recorte.y, recorte.w, recorte.h].map((v) => v.toFixed(5)).join(' ') : undefined}
       onLoad={terminar}
       onError={() => { terminar(); if (url && intento < 3) window.setTimeout(() => setIntento((x) => Math.min(3, x + 1)), 2000 * 2 ** intento) }} />
   )

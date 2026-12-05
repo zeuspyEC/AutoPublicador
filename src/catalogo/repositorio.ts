@@ -10,12 +10,13 @@ import contrato from '../contrato.json'
 import { guardarJson, leerJson } from '../servicios/almacen'
 import { cabecerasServidor, configServidor, mismaPuertaConOtroNombre, type ConfigServidor } from '../servicios/servidorPropio'
 import { huellaImagen, sha256Hex } from './huellas'
-import { soltarFoto, urlDeFoto } from './objetos'
+import { soltarFoto, urlDeFoto, type Encuadre } from './objetos'
 import { normalizarUnidad, type Unidad } from './inventario'
 
 /** Dónde está cada foto: solo en el teléfono, en la cola, subiendo, o recibida y verificada (sha256) por el servidor. */
 export type EstadoFoto = 'local' | 'pendiente' | 'subiendo' | 'verificada'
-export interface Foto { id: string; placa: string; orden: number; url: string; sha256?: string | null; huella?: string | null; estado?: EstadoFoto }
+/** `ancho`/`alto`: medidas de la foto original (las da el servidor). `encuadre`: dónde está el vehículo (objetos.ts). */
+export interface Foto { id: string; placa: string; orden: number; url: string; sha256?: string | null; huella?: string | null; estado?: EstadoFoto; ancho?: number; alto?: number; encuadre?: Encuadre | null }
 /** Dos teléfonos cambiaron el mismo dato: se elige campo por campo (nunca gana solo el último). */
 export interface Conflicto { id: string; placa: string; mia: Unidad; servidor: Unidad | null; campos: string[]; mensaje: string; propuesta: Unidad | null }
 /** Un cambio que el servidor no aceptó: NO se borra (la foto y los datos siguen en el teléfono) hasta que la persona decide. */
@@ -41,6 +42,8 @@ export interface Repositorio {
   subirFotos(placa: string, archivos: Blob[]): Promise<Foto[]>
   borrarFoto(placa: string, id: string): Promise<Foto[]>
   ordenarFotos(placa: string, ids: string[]): Promise<Foto[]>
+  /** Encuadre elegido por la persona (manda sobre el automático): un rectángulo, «ninguno» (foto completa) o «auto». */
+  encuadrarFoto(placa: string, id: string, valor: EncuadrePedido): Promise<Foto[]>
   escuchar(alCambiar: (e: Evento) => void, alEstado: (e: EstadoConexion) => void): () => void
   /** Conflicto resuelto: «elegida» es lo que queda (null = quedarse con lo del servidor y descartar lo de este teléfono). */
   resolverConflicto?(id: string, elegida: Unidad | null): Promise<void>
@@ -52,6 +55,9 @@ export interface Repositorio {
 }
 
 export const MAX_FOTOS = contrato.limites.fotosPorVehiculo
+/** Lo que se pide al encuadrar una foto a mano (PUT /fotos/{placa}/{id}/encuadre). */
+export type EncuadrePedido = { x: number; y: number; w: number; h: number } | { ninguno: true } | { auto: true }
+const encuadreDe = (v: EncuadrePedido): Encuadre | null => ('auto' in v ? null : 'ninguno' in v ? { ninguno: true, manual: true } : { ...v, manual: true })
 
 /** Reduce la foto (lado mayor 1600 px, JPEG): el PDF pesa poco y se ve nítido. */
 export async function prepararFoto(archivo: Blob): Promise<Blob> {
@@ -70,7 +76,7 @@ const CLAVE_UNIDADES = 'ap.catalogo'
 // Base del teléfono: nombre, versión y almacenes salen del contrato único (las pruebas siembran con los mismos datos)
 const BD = contrato.baseDeDatosTelefono
 const BASE = BD.nombre, VIEJO = 'fotos', IMAGENES = 'imagenes', COLA = 'cola', ESPEJO = 'espejo'
-interface Imagen { id: string; placa: string; orden: number; blob: Blob }
+interface Imagen { id: string; placa: string; orden: number; blob: Blob; encuadre?: Encuadre | null; ancho?: number; alto?: number }
 
 export const leerUnidadesLocales = (): Unidad[] => {
   const l = leerJson<Unidad[]>(CLAVE_UNIDADES, [])
@@ -118,7 +124,7 @@ async function enAlmacen<T>(almacen: string, modo: IDBTransactionMode, f: (s: ID
 const enBase = <T,>(modo: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest | void) => enAlmacen<T>(IMAGENES, modo, f)
 
 const aFoto = (i: Imagen): Foto => {
-  return { id: i.id, placa: i.placa, orden: i.orden, url: urlDeFoto(i.id, i.blob), estado: 'local' }
+  return { id: i.id, placa: i.placa, orden: i.orden, url: urlDeFoto(i.id, i.blob), estado: 'local', encuadre: i.encuadre ?? null, ancho: i.ancho, alto: i.alto }
 }
 const imagenesDe = async (placa: string) => (await enBase<Imagen[]>('readonly', (s) => s.index('placa').getAll(placa))).sort((a, b) => a.orden - b.orden)
 /** Fotos guardadas en este teléfono (navegador o app instalada) para un vehículo: las usa «pasar al servidor». */
@@ -172,6 +178,17 @@ export function repositorioLocal(): Repositorio {
       avisar({ tipo: 'fotos', placa, fotos: [] })
       return fotosDe(placa)
     },
+    async encuadrarFoto(placa, id, valor) {
+      // Sin servidor no hay análisis automático: «auto» deja la foto centrada como siempre. Las medidas se toman de la foto.
+      const img = (await imagenesDe(placa)).find((i) => i.id === id)
+      if (img) {
+        const b = await createImageBitmap(img.blob).catch(() => null)
+        await enBase('readwrite', (s) => s.put({ ...img, encuadre: encuadreDe(valor), ancho: b?.width ?? img.ancho, alto: b?.height ?? img.alto }))
+        b?.close()
+        avisar({ tipo: 'fotos', placa, fotos: [] })
+      }
+      return fotosDe(placa)
+    },
     escuchar(alCambiar, alEstado) {
       alEstado('local')
       if (!canal) return () => {}
@@ -199,6 +216,7 @@ type Operacion =
   | (OpBase & { tipo: 'foto'; blob: Blob; sha256: string; huella: string | null })
   | (OpBase & { tipo: 'borrarFoto'; foto: string })
   | (OpBase & { tipo: 'ordenar'; ids: string[] })
+  | (OpBase & { tipo: 'encuadre'; foto: string; valor: EncuadrePedido })
 // «generacion» cambia cuando el servidor se restaura a un punto: entonces el historial incremental ya no sirve y se recarga todo
 interface Espejo { clave: string; unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta: number; guardado: string; generacion?: string }
 
@@ -305,6 +323,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       else if (o.tipo === 'foto') {
         ;(fotos[o.placa] ??= []).push({ id: o.id, placa: o.placa, orden: 999, url: urlDeFoto(o.id, o.blob), sha256: o.sha256, huella: o.huella, estado: enVuelo === o.id ? 'subiendo' : 'pendiente' })
       } else if (o.tipo === 'borrarFoto') fotos[o.placa] = (fotos[o.placa] ?? []).filter((f) => f.id !== o.foto)
+      else if (o.tipo === 'encuadre') fotos[o.placa] = (fotos[o.placa] ?? []).map((f) => (f.id === o.foto ? { ...f, encuadre: encuadreDe(o.valor) } : f))
       else fotos[o.placa] = ordenarSegun(fotos[o.placa] ?? [], o.ids)
     }
     return { unidades: [...unidades.values()].map(normalizarUnidad), fotos }
@@ -332,6 +351,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   async function ajustarOrden(placa: string, idCola: string, idServidor: string) {
     for (const q of await opsDe()) {
       if (q.tipo === 'ordenar' && q.placa === placa && q.ids.includes(idCola)) await ponerOp({ ...q, ids: q.ids.map((i) => (i === idCola ? idServidor : i)) })
+      if (q.tipo === 'encuadre' && q.placa === placa && q.foto === idCola) await ponerOp({ ...q, foto: idServidor }) // encuadrada antes de subirse
     }
   }
 
@@ -409,6 +429,9 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     } else if (o.tipo === 'borrarFoto') {
       const r = await pedirCrudo(`/fotos/${o.placa}/${o.foto}`, { method: 'DELETE', headers: cab })
       await comprobar(r, true)
+    } else if (o.tipo === 'encuadre') {
+      const r = await pedirCrudo(`/fotos/${o.placa}/${o.foto}/encuadre`, { method: 'PUT', body: JSON.stringify(o.valor), headers: { ...cab, 'Content-Type': 'application/json' } })
+      await comprobar(r, true) // si la foto ya no existe, no hay nada que encuadrar
     } else {
       const r = await pedirCrudo(`/fotos/${o.placa}/orden`, { method: 'PUT', body: JSON.stringify({ ids: o.ids }), headers: { ...cab, 'Content-Type': 'application/json' } })
       await comprobar(r)
@@ -568,6 +591,11 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       const enCola = (await opsDe()).find((o) => o.tipo === 'foto' && o.id === id)
       if (enCola && enCola.id !== enVuelo) { await quitarOp(id); soltarFoto(id) }
       else await ponerOp({ ...nueva(placa), tipo: 'borrarFoto', foto: id })
+      await procesar()
+      return fotosVista(placa)
+    },
+    async encuadrarFoto(placa, id, valor) {
+      await ponerOp({ ...nueva(placa), tipo: 'encuadre', foto: id, valor })
       await procesar()
       return fotosVista(placa)
     },

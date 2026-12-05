@@ -7,6 +7,7 @@ import { SRI_PAGINA } from '../servicios/placa'
 import { cuentasDe, esMoto, fichaDe, FILAS_PORTADA, fuentesDe, listaFuentes, razonesDe, type Unidad } from './inventario'
 import { LOGO, whatsappCon, type Contacto } from './marca'
 import { FotoServidor } from './FotoServidor'
+import type { Foto } from './repositorio'
 import { CALIDAD } from './pdf'
 
 export interface Comun { contacto: Contacto; fecha: string; ventajas: string[] }
@@ -154,7 +155,7 @@ function Cabecera({ contacto, titulo, subtitulo, placa }: { contacto: Contacto; 
   )
 }
 
-export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }: { u: Unidad; foto?: string; numero: number; n: number; total: number; comun: Comun; masFotos?: number }) {
+export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }: { u: Unidad; foto?: Foto; numero: number; n: number; total: number; comun: Comun; masFotos?: number }) {
   const f = fichaDe(u)
   const c = cuentasDe(u)
   // La ficha debe caber entera sobre el pie de la hoja (lo que se ve es lo que sale en el PDF). Con datos de la AMT los
@@ -188,7 +189,7 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
       <div className="h-cuerpo" ref={cuerpo}>
         <div className="h-heroe">
           <div className={`h-foto${foto ? '' : ' sin-foto'}`}>
-            {foto ? <FotoServidor src={foto} alt={`${f.marca} ${f.modelo}`} lado="medir" escala={CALIDAD.escala} /> : (
+            {foto ? <FotoServidor src={foto.url} alt={`${f.marca} ${f.modelo}`} lado="medir" escala={CALIDAD.escala} encuadre={foto.encuadre} ancho={foto.ancho} alto={foto.alto} /> : (
               <div className="h-foto-vacia"><span>{f.marca || 'Vehículo'}</span><strong>{f.anio || u.placa}</strong><em>Pide fotos y video por WhatsApp</em></div>
             )}
             {u.estado === 'reservado' && <span className="h-reservado">Reservado</span>}
@@ -267,7 +268,7 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
 }
 
 /** Hoja de fotos del vehículo (detrás de su ficha): la distribución se adapta a cuántas fotos hay. */
-export function HojaGaleria({ u, fotos, numero, n, total, comun }: { u: Unidad; fotos: { id: string; url: string }[]; numero: number; n: number; total: number; comun: Comun }) {
+export function HojaGaleria({ u, fotos, numero, n, total, comun }: { u: Unidad; fotos: Foto[]; numero: number; n: number; total: number; comun: Comun }) {
   const f = fichaDe(u)
   const lista = fotos.slice(0, 12)
   const sobran = fotos.length - lista.length
@@ -276,7 +277,7 @@ export function HojaGaleria({ u, fotos, numero, n, total, comun }: { u: Unidad; 
       <Cabecera contacto={comun.contacto} titulo="Fotos del vehículo" subtitulo={`${[f.marca, f.modelo, f.anio].filter(Boolean).join(' ')} · vehículo ${String(numero).padStart(2, '0')}`} placa={u.placa} />
       <div className="h-cuerpo">
         <div className={`h-fotos g${lista.length}`}>
-          {lista.map((x, i) => <figure key={x.id}><FotoServidor src={x.url} alt={`Foto ${i + 2} de ${f.marca} ${f.modelo}`} lado="medir" escala={CALIDAD.escala} /></figure>)}
+          {lista.map((x, i) => <figure key={x.id}><FotoServidor src={x.url} alt={`Foto ${i + 2} de ${f.marca} ${f.modelo}`} lado="medir" escala={CALIDAD.escala} encuadre={x.encuadre} ancho={x.ancho} alto={x.alto} /></figure>)}
         </div>
         <div className="h-galeria-pie">
           <div><small>{f.marca} {f.modelo} {f.anio}</small><strong>{precio(u.precio)}</strong></div>

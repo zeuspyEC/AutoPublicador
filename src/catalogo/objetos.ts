@@ -29,3 +29,37 @@ export function fotoAlTamano(url: string, lado: number): string {
   if (!(lado > 0) || !/^https?:\/\/[^?#]+\/fotos\/[A-Z0-9]{4,10}\/[0-9a-f]{32}\.jpg$/i.test(url)) return url
   return `${url}?lado=${Math.ceil(lado / 120) * 120}`
 }
+
+/** Dónde está el vehículo de la foto (fracciones de la foto). Lo calcula el servidor (servidor-local/encuadre.py) o lo
+ * elige una persona («manual», manda sobre el automático). `ninguno`: mostrar la foto completa y centrada. */
+export interface Encuadre { x?: number; y?: number; w?: number; h?: number; manual?: boolean; ninguno?: boolean }
+/** Parte de la foto que se muestra en un recuadro (fracciones de la foto). */
+export interface Recorte { x: number; y: number; w: number; h: number }
+
+/**
+ * Recorte de la foto para un recuadro de proporción `aspecto` (ancho/alto) que muestra ENTERO el vehículo y lo centra:
+ * el más pequeño de esa proporción que contiene el encuadre, centrado en él y sin salirse de la foto. Límites: no acerca
+ * más de `zoomMax` veces (se vería pixelado y sin contexto) ni deja el recorte con menos de `pxMinimos` píxeles de ancho
+ * de la foto original (para no ampliar de más). Sin encuadre (o «ninguno»): null = la foto centrada de siempre.
+ */
+export function recorteFoto(e: Encuadre | null | undefined, ancho: number | undefined, alto: number | undefined, aspecto: number,
+  opciones: { zoomMax?: number; pxMinimos?: number } = {}): Recorte | null {
+  if (!e || e.ninguno || !(ancho! > 0) || !(alto! > 0) || !(aspecto > 0)) return null
+  const W = ancho!, H = alto!
+  if (![e.x, e.y, e.w, e.h].every((v) => typeof v === 'number' && Number.isFinite(v)) || !(e.w! > 0) || !(e.h! > 0)) return null
+  const fx = e.x! * W, fy = e.y! * H, fw = e.w! * W, fh = e.h! * H
+  // El recorte más grande de esa proporción que cabe en la foto («cover» de siempre)
+  const anchoMax = W / H > aspecto ? H * aspecto : W
+  let cw = Math.max(fw, fh * aspecto, anchoMax / (opciones.zoomMax ?? 2.5), opciones.pxMinimos ?? 0)
+  cw = Math.min(cw, anchoMax)
+  const ch = cw / aspecto
+  const x = Math.min(Math.max(fx + fw / 2 - cw / 2, 0), W - cw)
+  const y = Math.min(Math.max(fy + fh / 2 - ch / 2, 0), H - ch)
+  return { x: x / W, y: y / H, w: cw / W, h: ch / H }
+}
+
+/** Estilo de la <img> para mostrar ese recorte llenando su recuadro (el recuadro: position relative y overflow hidden). */
+export const estiloRecorte = (r: Recorte) => ({
+  position: 'absolute' as const, maxWidth: 'none', maxHeight: 'none', objectFit: 'fill' as const,
+  width: `${100 / r.w}%`, height: `${100 / r.h}%`, left: `${(-r.x / r.w) * 100}%`, top: `${(-r.y / r.h) * 100}%`,
+})

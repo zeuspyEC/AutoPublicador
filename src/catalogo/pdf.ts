@@ -174,21 +174,35 @@ const atributo = (t: string) => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
 // Solo si el recuadro tiene SOLO la foto, sin bordes, con «object-fit: cover» centrado y la foto lo llena: entonces el
 // resultado es el mismo (recorte «cover» y esquinas redondeadas del recuadro). Si no (p. ej. la foto principal de la
 // ficha, que lleva encima «+12 fotos» o «Reservado»), va dentro del SVG como antes.
-interface FotoEncima { img: HTMLImageElement; x: number; y: number; w: number; h: number; radios: { x: number; y: number }[] }
+// `fuente`: la parte de la foto (en sus píxeles) que va en el recuadro: el recorte del encuadre (data-recorte, el vehículo
+// centrado) o el «cover» centrado de siempre.
+interface FotoEncima { img: HTMLImageElement; x: number; y: number; w: number; h: number; radios: { x: number; y: number }[]; fuente: { x: number; y: number; w: number; h: number } }
 function fotoParaPintarEncima(img: HTMLImageElement, hoja: HTMLElement): FotoEncima | null {
   const caja = img.parentElement
   if (!caja || caja === hoja || caja.children.length !== 1 || !img.complete || !(img.naturalWidth > 0)) return null
   const ec = getComputedStyle(caja), ei = getComputedStyle(img)
-  if (ei.objectFit !== 'cover' || ei.objectPosition !== '50% 50%' || ei.visibility !== 'visible' || ei.opacity !== '1') return null
+  if (ei.visibility !== 'visible' || ei.opacity !== '1') return null
   if (['Top', 'Right', 'Bottom', 'Left'].some((l) => parseFloat(ec.getPropertyValue(`border-${l.toLowerCase()}-width`)) > 0)) return null
   const escala = hoja.getBoundingClientRect().width / HOJA.ancho
   const rh = hoja.getBoundingClientRect(), ri = img.getBoundingClientRect(), rc = caja.getBoundingClientRect()
-  if (Math.abs(ri.width - rc.width) > 0.5 || Math.abs(ri.height - rc.height) > 0.5) return null
+  const nw = img.naturalWidth, nh = img.naturalHeight
+  let fuente: FotoEncima['fuente']
+  const recorte = img.dataset.recorte?.split(' ').map(Number)
+  if (recorte) { // encuadre: el recuadro muestra esa parte de la foto (la <img> es más grande que el recuadro y se recorta)
+    if (recorte.length !== 4 || !recorte.every(Number.isFinite)) return null
+    fuente = { x: recorte[0] * nw, y: recorte[1] * nh, w: recorte[2] * nw, h: recorte[3] * nh }
+  } else {
+    if (ei.objectFit !== 'cover' || ei.objectPosition !== '50% 50%') return null
+    if (Math.abs(ri.width - rc.width) > 0.5 || Math.abs(ri.height - rc.height) > 0.5) return null
+    const escalaFoto = Math.max(rc.width / nw, rc.height / nh) // «cover»
+    const sw = rc.width / escalaFoto, sh = rc.height / escalaFoto
+    fuente = { x: (nw - sw) / 2, y: (nh - sh) / 2, w: sw, h: sh }
+  }
   const radios = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map((e) => {
     const [x, y = x] = ec.getPropertyValue(`border-${e}-radius`).split(' ').map((v) => parseFloat(v) || 0)
     return { x, y }
   })
-  return { img, x: (ri.left - rh.left) / escala, y: (ri.top - rh.top) / escala, w: ri.width / escala, h: ri.height / escala, radios }
+  return { img, x: (rc.left - rh.left) / escala, y: (rc.top - rh.top) / escala, w: rc.width / escala, h: rc.height / escala, radios, fuente }
 }
 // Recorte «cover» y reescalado al tamaño exacto del recuadro con createImageBitmap: Chrome decodifica y reescala FUERA del
 // hilo principal (medido: hacerlo con drawImage en el lienzo costaba 14,5 s de hilo principal en 35 hojas con CPU 4×).
@@ -202,11 +216,9 @@ const ajustado = (f: FotoEncima, R: number) => {
 const cubrir = (f: FotoEncima, R: number) => { const a = ajustado(f, R); return { resizeWidth: a.w, resizeHeight: a.h } }
 async function fotoRecortada(f: FotoEncima, R: number): Promise<ImageBitmap | null> {
   try {
-    const { img } = f
-    const escalaFoto = Math.max(f.w / img.naturalWidth, f.h / img.naturalHeight) // «cover»
-    const sw = Math.round(f.w / escalaFoto), sh = Math.round(f.h / escalaFoto)
+    const { img, fuente: z } = f
     const fuente = await (await fetch(img.currentSrc || img.src, { mode: 'cors' })).blob()
-    return await createImageBitmap(fuente, Math.round((img.naturalWidth - sw) / 2), Math.round((img.naturalHeight - sh) / 2), sw, sh,
+    return await createImageBitmap(fuente, Math.round(z.x), Math.round(z.y), Math.max(1, Math.round(z.w)), Math.max(1, Math.round(z.h)),
       { ...cubrir(f, R), resizeQuality: 'high' })
   } catch { return null }
 }
@@ -219,10 +231,9 @@ function pintarFotoEncima(g: CanvasRenderingContext2D | OffscreenCanvasRendering
   g.clip()
   if (lista) { g.drawImage(lista, a.x, a.y); lista.close() }
   else { // sin el bitmap (no se pudo leer la foto otra vez): como antes, con el lienzo
-    const escalaFoto = Math.max(f.w / img.naturalWidth, f.h / img.naturalHeight)
-    const sw = f.w / escalaFoto, sh = f.h / escalaFoto
+    const z = f.fuente
     g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'
-    g.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, f.x * R, f.y * R, f.w * R, f.h * R)
+    g.drawImage(img, z.x, z.y, z.w, z.h, a.x, a.y, a.w, a.h)
   }
   g.restore()
 }
