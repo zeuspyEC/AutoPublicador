@@ -218,6 +218,8 @@ class Encuadre(unittest.TestCase):
         # Interior con la puerta abierta (#9) y tablero (#41): «un carro» que llena la foto → completa, sin recorte
         self.assertIsNone(en.protagonista([D(0, 0, 1, 0.98, 0.78)], 1, 1))
         self.assertIsNone(en.protagonista([D(0, 0.23, 1, 0.99, 0.70)], 1, 1))
+        # Interior (#231) tal como lo vio el teléfono: el parabrisas «llena» la foto (0,43) y por él se ve un carro (0,62)
+        self.assertIsNone(en.protagonista([D(0, 0, 1, 1, 0.43), D(0.21, 0.08, 0.59, 0.38, 0.62)], 1, 1))
         # Motor (#75): el único «carro» es uno del fondo, cortado por el borde y lejos del centro → completa
         self.assertIsNone(en.protagonista([D(0, 0.18, 0.16, 0.51, 0.84)], 1, 1))
         # Exterior (#47): se elegía el carro azul de al lado; ahora el blanco del centro (0,56, grande, entero y central)

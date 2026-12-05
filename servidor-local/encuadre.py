@@ -27,9 +27,10 @@ except ImportError:  # pragma: no cover - depende del equipo
 
 # Clases de COCO que son vehículos: 2 carro, 3 moto, 5 bus, 7 camión/camioneta
 VEHICULOS = {2: "carro", 3: "moto", 5: "bus", 7: "camioneta"}
-VERSION_ENCUADRE = 2  # sube si cambia el criterio: las fotos se vuelven a analizar (una vez). 2: fotos de cerca y de fondo
+VERSION_ENCUADRE = 3  # sube si cambia el criterio: las fotos se vuelven a analizar (una vez). 2: de cerca y de fondo · 3: de cerca desde 0,3
 PUNTAJE_MINIMO = 0.6  # ver protagonista()
 PUNTAJE_PRINCIPAL = 0.45  # vehículo grande, entero y central (ver protagonista())
+PUNTAJE_DE_CERCA = 0.3  # basta para reconocer una foto de cerca (ver protagonista())
 # YOLOX-tiny oficial (Megvii, release 0.1.1rc0). El comando del teléfono lo comprueba al bajarlo y el servidor al cargarlo.
 MODELO_SHA256 = "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7"
 MAX_PIXELES = 40_000_000
@@ -138,14 +139,16 @@ def protagonista(detecciones: list[Deteccion], ancho: int, alto: int) -> Detecci
     · Foto de cerca (interior, puerta abierta, tablero, motor, rueda): el modelo ve «un carro» que llena la foto y toca 3 o
       4 bordes y ocupa al menos la mitad (las 27 de cerca ocupan ≥ 75 %). Pasó en 27 fotos y las 27 eran de cerca; ninguna
       exterior entera toca más de 2 (la moto de frente y la camioneta en foto vertical tocan 2). Una puerta abierta junto
-      al carro también toca 3 bordes pero ocupa poco: esa sola no cuenta. Esa foto queda completa y NO se busca otro vehículo dentro (sería uno visto por
+      al carro también toca 3 bordes pero ocupa poco: esa sola no cuenta. Basta puntaje 0,3: otras 29 fotos tenían una
+      caja así con 0,27-0,57 y TODAS eran interiores o motores (ningún exterior tiene una). Con 0,6 dependía del margen:
+      en el teléfono un carro visto por el parabrisas salió con 0,62 (en la PC, menos) y se recortaba mal. Esa foto queda completa y NO se busca otro vehículo dentro (sería uno visto por
       la ventana o el del fondo).
     · Vehículo cortado por el borde y lejos del centro (≥ 0,3): es de fondo o se ve por la ventana. Pasó en 5 fotos (3
       motores/interiores y 2 exteriores donde se elegía el carro de al lado): las 5 estaban mal; ningún vehículo
       principal bien elegido cumple las dos cosas a la vez.
     """
     for d in detecciones:  # foto de cerca: completa, sin recorte
-        if d.puntaje >= PUNTAJE_MINIMO and bordes_tocados(d, ancho, alto) >= 3 and d.area >= 0.5 * ancho * alto:
+        if d.puntaje >= PUNTAJE_DE_CERCA and bordes_tocados(d, ancho, alto) >= 3 and d.area >= 0.5 * ancho * alto:
             return None
     mejor, valor = None, 0.0
     for d in detecciones:
