@@ -174,6 +174,114 @@ class FotosReducidas(AioHTTPTestCase):
         self.assertFalse(reducida.exists())
 
 
+class Encuadre(unittest.TestCase):
+    """Cuál es el vehículo protagonista de la foto (criterio medido con las 302 fotos reales del catálogo, 2026-12-05)."""
+
+    def test_protagonista(self):
+        import encuadre as en
+        D = en.Deteccion
+        grande_centro = D(300, 250, 1300, 950, 0.9, 2)
+        fondo = D(1350, 300, 1590, 420, 0.95, 2)  # carro de fondo, en el borde y pequeño
+        self.assertIs(en.protagonista([fondo, grande_centro], 1600, 1200), grande_centro)
+        # Interior con un carro que se ve por la ventana (puntaje bajo): sin encuadre, la foto va centrada como siempre
+        self.assertIsNone(en.protagonista([D(1100, 100, 1500, 400, 0.44, 2)], 1600, 1200))
+        self.assertIsNone(en.protagonista([D(0, 0, 60, 60, 0.99, 2)], 1600, 1200))  # diminuto
+        self.assertIsNone(en.protagonista([], 1600, 1200))
+
+    def test_foco_con_margen_y_dentro_de_la_foto(self):
+        import encuadre as en
+        f = en.foco_de(en.Deteccion(0, 600, 800, 1200, 0.9, 3), 1600, 1200)
+        self.assertEqual((f["x"], f["clase"], f["v"]), (0.0, "moto", en.VERSION_ENCUADRE))
+        self.assertLessEqual(f["y"] + f["h"], 1.0)
+        self.assertLess(f["y"], 0.5)  # margen arriba del vehículo
+        self.assertGreater(f["w"], 0.5)  # margen a los lados
+
+    def test_publico(self):
+        self.assertIsNone(s.encuadre_publico(None))
+        self.assertIsNone(s.encuadre_publico('{"v": 1, "ninguno": true}'))
+        self.assertEqual(s.encuadre_publico('{"manual": true, "ninguno": true}'), {"ninguno": True, "manual": True})
+        self.assertEqual(s.encuadre_publico('{"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.4, "clase": "carro", "puntaje": 0.9, "v": 1}'),
+                         {"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.4})
+
+
+class EncuadreEnElServidor(AioHTTPTestCase):
+    """Análisis en segundo plano (con un analizador de prueba: el real necesita el modelo) y encuadre manual."""
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.analizadas: list[str] = []
+
+        def analizar(ruta):
+            self.analizadas.append(Path(ruta).stem)
+            return {"x": 0.2, "y": 0.3, "w": 0.5, "h": 0.4, "clase": "carro", "puntaje": 0.9, "v": __import__("encuadre").VERSION_ENCUADRE}
+        app = s.crear_app(Path(self.tmp.name) / "datos", encuadrador=analizar)
+        self.clave = app[s.CLAVE_ACCESO]
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.tmp.cleanup()
+
+    def h(self, **extra):
+        return {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io", **extra}
+
+    async def esperar(self, condicion, segundos=5.0):
+        import asyncio
+        for _ in range(int(segundos / 0.05)):
+            if await condicion():
+                return True
+            await asyncio.sleep(0.05)
+        return False
+
+    async def test_analiza_al_subir_y_respeta_lo_manual(self):
+        ws = await self.client.ws_connect("/ws")
+        await ws.send_json({"tipo": "clave", "clave": self.clave})
+        await ws.receive_json()
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-05"}, headers=self.h())
+        await ws.receive_json()
+        f = await (await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h(**{"Content-Type": "image/jpeg"}))).json()
+        self.assertIsNone(f.get("encuadre"))  # recién subida: aún sin analizar
+        lista = lambda: self.client.get("/fotos/ABC1234", headers=self.h())
+
+        async def con_encuadre():
+            return (await (await lista()).json())[0].get("encuadre") is not None
+        self.assertTrue(await self.esperar(con_encuadre))
+        self.assertEqual((await (await lista()).json())[0]["encuadre"], {"x": 0.2, "y": 0.3, "w": 0.5, "h": 0.4})
+        tipos = [(await ws.receive_json())["tipo"] for _ in range(2)]
+        self.assertEqual(tipos, ["fotos", "fotos"])  # la subida y el encuadre llegan en tiempo real
+
+        url = f"/fotos/ABC1234/{f['id']}/encuadre"
+        for malo in ({"x": 0.9, "y": 0, "w": 0.5, "h": 0.5}, {"x": 0, "y": 0, "w": 0.01, "h": 0.5}, {"x": "a"}, [1, 2]):
+            self.assertEqual((await self.client.put(url, json=malo, headers=self.h())).status, 400, malo)
+        r = await self.client.put(url, json={"x": 0.1, "y": 0.1, "w": 0.6, "h": 0.6}, headers=self.h())
+        self.assertEqual((await r.json())[0]["encuadre"], {"x": 0.1, "y": 0.1, "w": 0.6, "h": 0.6, "manual": True})
+        # El análisis automático nunca pisa lo manual
+        alm = self.app[s.CLAVE_APP]
+        self.assertFalse(alm.guardar_encuadre("ABC1234", f["id"], {"x": 0, "y": 0, "w": 1, "h": 1, "v": 1}, manual=False))
+        self.assertNotIn((f["id"], "ABC1234"), alm.fotos_por_encuadrar())
+        r = await self.client.put(url, json={"ninguno": True}, headers=self.h())
+        self.assertEqual((await r.json())[0]["encuadre"], {"ninguno": True, "manual": True})
+        # «Automático»: se borra y se vuelve a analizar
+        antes = len(self.analizadas)
+        await self.client.put(url, json={"auto": True}, headers=self.h())
+        self.assertTrue(await self.esperar(con_encuadre))
+        self.assertEqual(len(self.analizadas), antes + 1)
+        self.assertEqual((await self.client.put("/fotos/ABC1234/" + "0" * 32 + "/encuadre", json={"auto": True}, headers=self.h())).status, 404)
+        self.assertEqual((await self.client.put(url, json={"auto": True})).status, 401)  # pide la clave
+        await ws.close()
+
+    async def test_criterio_nuevo_reanaliza(self):
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-05"}, headers=self.h())
+        f = await (await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h(**{"Content-Type": "image/jpeg"}))).json()
+        alm = self.app[s.CLAVE_APP]
+
+        async def analizada():
+            return not alm.fotos_por_encuadrar()
+        self.assertTrue(await self.esperar(analizada))
+        alm.guardar_encuadre("ABC1234", f["id"], {"x": 0, "y": 0, "w": 1, "h": 1, "v": -1}, manual=False)  # de otro criterio
+        self.assertIn((f["id"], "ABC1234"), alm.fotos_por_encuadrar())
+
+
 class ApiConsultasConClave(Api):
     """Teléfono-servidor o abierto a internet: las consultas también piden la clave."""
     async def get_application(self):

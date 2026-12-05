@@ -533,7 +533,7 @@ function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbri
       <div className="item-fila">
         <input type="checkbox" checked={elegido} disabled={u.estado === 'vendido'} onChange={(e) => alElegir(e.target.checked)} aria-label={`Incluir ${u.placa} en el catálogo`} />
         <button type="button" className="item-resumen" onClick={alAbrir} aria-expanded={abierta}>
-          <span className={`item-miniatura${fotos[0] ? '' : ' vacia'}`}>{fotos[0] ? <FotoServidor src={fotos[0].url} alt="" lado={MINIATURA} perezosa /> : <Ico i={Camera} />}</span>
+          <span className={`item-miniatura${fotos[0] ? '' : ' vacia'}`}>{fotos[0] ? <FotoServidor src={fotos[0].url} alt="" lado={MINIATURA} perezosa encuadre={fotos[0].encuadre} ancho={fotos[0].ancho} alto={fotos[0].alto} /> : <Ico i={Camera} />}</span>
           <span className="item-texto">
             <span className="item-nombre">{u.consulta || u.manual?.marca || u.manual?.modelo ? nombreCorto(u) : u.error ? 'No se pudo consultar' : 'Consultando…'}</span>
             <span className="item-etiquetas">
@@ -708,7 +708,7 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
         <ol className="miniaturas">
           {fotos.map((f, i) => (
             <li key={f.id} className={`${i === 0 ? 'principal' : ''}${fuera[placa]?.includes(f.id) ? ' fuera-de-mi-pdf' : ''}`}>
-              <FotoServidor src={f.url} alt={`Foto ${i + 1}`} lado={MINIATURA} perezosa />
+              <FotoServidor src={f.url} alt={`Foto ${i + 1}`} lado={MINIATURA} perezosa encuadre={f.encuadre} ancho={f.ancho} alto={f.alto} />
               {i === 0 && <span className="marca-principal"><Ico i={Star} /> Principal</span>}
               {(f.estado === 'pendiente' || f.estado === 'subiendo') && <span className={`estado-foto ${f.estado}`}>{f.estado === 'subiendo' ? 'Subiendo…' : 'Por subir'}</span>}
               <div className="acciones-foto">
@@ -934,7 +934,7 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
           {hojasVehiculos.map((h, k) => (
             <MarcoHoja key={`${h.tipo}-${h.u.placa}`} escala={escala}>
               {h.tipo === 'ficha'
-                ? <HojaVehiculo u={h.u} foto={h.f[0]?.url} numero={h.i + 1} n={indices.length + k + 1} total={total} comun={comun} masFotos={galeria ? h.f.length - 1 : 0} />
+                ? <HojaVehiculo u={h.u} foto={h.f[0]} numero={h.i + 1} n={indices.length + k + 1} total={total} comun={comun} masFotos={galeria ? h.f.length - 1 : 0} />
                 : <HojaGaleria u={h.u} fotos={h.f.slice(1)} numero={h.i + 1} n={indices.length + k + 1} total={total} comun={comun} />}
             </MarcoHoja>
           ))}

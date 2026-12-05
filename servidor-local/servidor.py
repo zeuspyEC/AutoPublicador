@@ -32,12 +32,14 @@ import sqlite3
 import time
 import traceback
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from comun import ahora_iso, ip_permitida, json_r, resumen_vehiculo  # compartido con admin.py y respaldos.py
+import encuadre as enc  # detecta el vehículo de cada foto (opcional: sin numpy/onnxruntime/modelo no se usa)
 
 try:  # Reducir fotos al tamaño que se muestra (PDF y miniaturas). Opcional: sin Pillow se entrega la original.
     from PIL import Image, ImageOps
@@ -49,7 +51,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 VERSION = "1.5.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 4  # 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 5  # 5: encuadre de las fotos (campo «encuadre» y PUT /fotos/{placa}/{id}/encuadre) · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -499,7 +501,7 @@ class Almacen:
         """Sin borrar nada: agrega a «fotos» la huella de contenido (sha256), la visual (huella) y el dispositivo de origen,
         y calcula la sha256 de las fotos que ya estaban (lee cada archivo una sola vez)."""
         columnas = {f[1] for f in self.db.execute("PRAGMA table_info(fotos)")}
-        for col in ("sha256", "huella", "origen"):
+        for col in ("sha256", "huella", "origen", "encuadre"):  # encuadre: JSON del vehículo de la foto (encuadre.py)
             if col not in columnas:
                 self.db.execute(f"ALTER TABLE fotos ADD COLUMN {col} TEXT")
         self.db.execute("CREATE INDEX IF NOT EXISTS fotos_placa_sha ON fotos (placa, sha256)")
@@ -674,9 +676,44 @@ class Almacen:
         return bool(f and f[0] == "baja")
 
     def fotos(self, placa: str) -> list[dict]:
-        filas = self.db.execute("SELECT id, orden, ancho, alto, bytes, sha256, huella, creado, origen FROM fotos WHERE placa=? ORDER BY orden, creado", (placa,)).fetchall()
+        filas = self.db.execute("SELECT id, orden, ancho, alto, bytes, sha256, huella, creado, origen, encuadre FROM fotos WHERE placa=? ORDER BY orden, creado", (placa,)).fetchall()
         return [{"id": i, "placa": placa, "orden": o, "ancho": an, "alto": al, "bytes": b, "sha256": sh, "huella": hu, "creado": cr, "origen": og,
-                 "url": f"/fotos/{placa}/{i}.jpg"} for i, o, an, al, b, sh, hu, cr, og in filas]
+                 "url": f"/fotos/{placa}/{i}.jpg", "encuadre": encuadre_publico(en)} for i, o, an, al, b, sh, hu, cr, og, en in filas]
+
+    # ── Encuadre (dónde está el vehículo de cada foto). En la columna «encuadre» (JSON):
+    #    NULL = falta analizar · {"v":1,"ninguno":true} = analizada, sin vehículo claro (se muestra centrada)
+    #    {"x","y","w","h","clase","puntaje","v"} = automático · {"manual":true, "x"…} o {"manual":true,"ninguno":true} = lo
+    #    eligió una persona: el análisis automático nunca lo cambia.
+    def fotos_por_encuadrar(self, limite: int = 20) -> list[tuple[str, str]]:
+        pendientes = []
+        for ident, placa, en in self.db.execute("SELECT id, placa, encuadre FROM fotos ORDER BY creado DESC").fetchall():
+            if en is None:
+                pendientes.append((ident, placa))
+            else:
+                try:
+                    d = json.loads(en)
+                except ValueError:
+                    d = {}
+                if not d.get("manual") and d.get("v") != enc.VERSION_ENCUADRE:
+                    pendientes.append((ident, placa))
+            if len(pendientes) >= limite:
+                break
+        return pendientes
+
+    def guardar_encuadre(self, placa: str, ident: str, valor: dict | None, manual: bool) -> bool:
+        """Guarda el encuadre. El automático nunca pisa uno manual. valor None con manual=False: vuelve a «falta analizar»."""
+        fila = self.db.execute("SELECT encuadre FROM fotos WHERE id=? AND placa=?", (ident, placa)).fetchone()
+        if fila is None:
+            return False
+        if not manual and valor is not None and fila[0]:
+            try:
+                if json.loads(fila[0]).get("manual"):
+                    return False
+            except ValueError:
+                pass
+        self.db.execute("UPDATE fotos SET encuadre=? WHERE id=? AND placa=?", (None if valor is None else json.dumps(valor, ensure_ascii=False), ident, placa))
+        self.db.commit()
+        return True
 
     def ruta_foto(self, placa: str, ident: str) -> Path:
         # Solo placas válidas e identificadores como los que crea el servidor (32 hex): nada de «../» hacia otras carpetas
@@ -851,6 +888,9 @@ CLAVE_FUENTES = web.AppKey("fuentes", Fuentes)
 CLAVE_ACCESO = web.AppKey("clave", str)
 CLAVE_CLIENTES = web.AppKey("clientes", set)
 CLAVE_PROTEGIDAS = web.AppKey("consultas_con_clave", bool)
+CLAVE_ENCUADRADOR = web.AppKey("encuadrador", object)  # función(ruta de la foto) → encuadre o None; None si no hay detector
+CLAVE_AVISO_ENCUADRE = web.AppKey("aviso_encuadre", asyncio.Event)  # despierta al analizador (foto nueva o «automático»)
+CLAVE_TAREA_ENCUADRE = web.AppKey("tarea_encuadre", object)
 
 
 def origen_permitido(origen: str | None) -> bool:
@@ -1218,7 +1258,26 @@ async def subir_foto(request: web.Request):
         return json_r({"error": f"Máximo {MAX_FOTOS} fotos por vehículo."}, 400)
     foto = alm.agregar_foto(placa, datos, ancho, alto, huella, dispositivo(request))
     await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)}, request.headers.get("X-Cliente"))
+    request.app[CLAVE_AVISO_ENCUADRE].set()  # la foto nueva se analiza en segundo plano
     return json_r({**foto, "estado": "nueva"}, 201)
+
+
+def encuadre_publico(texto: str | None) -> dict | None:
+    """Lo que ve la app del encuadre guardado: el rectángulo (si hay) y si lo eligió una persona."""
+    if not texto:
+        return None
+    try:
+        d = json.loads(texto)
+    except ValueError:
+        return None
+    if d.get("ninguno"):
+        return {"ninguno": True, "manual": True} if d.get("manual") else None
+    if not all(isinstance(d.get(k), (int, float)) for k in ("x", "y", "w", "h")):
+        return None
+    r = {k: d[k] for k in ("x", "y", "w", "h")}
+    if d.get("manual"):
+        r["manual"] = True
+    return r
 
 
 # Lado corto mínimo que se puede pedir (múltiplos de 120 px): pocas versiones por foto y nunca más grandes que la original
@@ -1281,6 +1340,92 @@ async def borrar_foto(request: web.Request):
         return json_r({"error": "Foto no encontrada"}, 404)
     await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)}, request.headers.get("X-Cliente"))
     return json_r({"ok": True})
+
+
+@con_clave
+@idempotente
+async def poner_encuadre(request: web.Request):
+    """Encuadre elegido por una persona (manda sobre el automático): {"x","y","w","h"} en fracciones de la foto,
+    {"ninguno": true} = mostrarla completa y centrada, {"auto": true} = volver al automático (se analiza de nuevo)."""
+    placa, ident = placa_de(request), request.match_info["id"]
+    if not ID_FOTO.fullmatch(ident):
+        return json_r({"error": "Foto no válida"}, 400)
+    try:
+        d = await request.json()
+    except ValueError:
+        return json_r({"error": "Datos no válidos"}, 400)
+    if not isinstance(d, dict):
+        return json_r({"error": "Datos no válidos"}, 400)
+    if d.get("auto") is True:
+        valor, manual = None, False
+    elif d.get("ninguno") is True:
+        valor, manual = {"manual": True, "ninguno": True}, True
+    else:
+        try:
+            x, y, w, h = (float(d[k]) for k in ("x", "y", "w", "h"))
+        except (KeyError, TypeError, ValueError):
+            return json_r({"error": "Faltan x, y, w y h (fracciones de la foto)."}, 400)
+        if not all(math.isfinite(v) for v in (x, y, w, h)) or x < 0 or y < 0 or w < 0.05 or h < 0.05 or x + w > 1.001 or y + h > 1.001:
+            return json_r({"error": "El encuadre debe quedar dentro de la foto (y no ser diminuto)."}, 400)
+        valor, manual = {"manual": True, "x": round(x, 4), "y": round(y, 4), "w": round(min(w, 1 - x), 4), "h": round(min(h, 1 - y), 4)}, True
+    alm = request.app[CLAVE_APP]
+    if not alm.guardar_encuadre(placa, ident, valor, manual):
+        return json_r({"error": "Foto no encontrada"}, 404)
+    if valor is None:
+        request.app[CLAVE_AVISO_ENCUADRE].set()
+    fotos = alm.fotos(placa)
+    await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": fotos}, request.headers.get("X-Cliente"))
+    return json_r(fotos)
+
+
+def encuadrador_del_telefono(carpeta: Path):
+    """Analizador real (YOLOX en ONNX) si el equipo tiene numpy, onnxruntime, Pillow y el modelo; si no, None."""
+    ruta = Path(os.environ.get("AP_MODELO_ENCUADRE", str(carpeta.parent / "modelos" / "yolox_tiny.onnx")))
+    if not (enc.disponible() and ruta.exists()):
+        return None
+    detector = None
+
+    def analizar(foto: Path) -> dict | None:
+        nonlocal detector
+        if detector is None:  # se carga una sola vez, en el hilo del analizador
+            detector = enc.Detector(ruta, hilos=2)
+        return enc.analizar(detector, foto)
+    return analizar
+
+
+async def encuadrar_pendientes(app: web.Application):
+    """Analiza en segundo plano, de una en una, las fotos que no tienen encuadre (o lo tienen de un criterio anterior).
+    Un solo hilo y una pausa entre fotos: el servidor sigue atendiendo sin demora. Al terminar cada tanda avisa a los
+    teléfonos conectados (las miniaturas y el PDF se reencuadran solos)."""
+    analizar, aviso, alm = app[CLAVE_ENCUADRADOR], app[CLAVE_AVISO_ENCUADRE], app[CLAVE_APP]
+    ejecutor = ThreadPoolExecutor(1, thread_name_prefix="encuadre")
+    bucle = asyncio.get_running_loop()
+    try:
+        while True:
+            pendientes = alm.fotos_por_encuadrar(20)
+            if not pendientes:
+                aviso.clear()
+                try:
+                    await asyncio.wait_for(aviso.wait(), 600)
+                except TimeoutError:
+                    pass
+                continue
+            tocadas: set[str] = set()
+            for ident, placa in pendientes:
+                ruta = alm.ruta_foto(placa, ident)
+                try:
+                    foco = await bucle.run_in_executor(ejecutor, analizar, ruta) if ruta.exists() else None
+                    valor = foco or {"v": enc.VERSION_ENCUADRE, "ninguno": True}
+                except Exception as ex:  # foto dañada o el modelo falló: se marca para no reintentar en bucle
+                    print(f"Encuadre: no se pudo analizar {placa}/{ident[:8]}: {ex}", flush=True)
+                    valor = {"v": enc.VERSION_ENCUADRE, "ninguno": True, "error": True}
+                if alm.guardar_encuadre(placa, ident, valor, manual=False):
+                    tocadas.add(placa)
+                await asyncio.sleep(0.05)
+            for placa in tocadas:
+                await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
+    finally:
+        ejecutor.shutdown(wait=False, cancel_futures=True)
 
 
 @con_clave
@@ -1462,17 +1607,22 @@ async def tiempo_real(request: web.Request):
 
 # ───────────────────────────── Arranque ─────────────────────────────
 
-def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None) -> web.Application:
+def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuadrador="del-telefono") -> web.Application:
     app = web.Application(middlewares=[red, cors], client_max_size=MAX_FOTO_BYTES + 1024)
     app[CLAVE_APP] = Almacen(carpeta)
+    app[CLAVE_ENCUADRADOR] = encuadrador_del_telefono(carpeta) if encuadrador == "del-telefono" else encuadrador
+    app[CLAVE_AVISO_ENCUADRE] = asyncio.Event()
     app[CLAVE_ACCESO] = clave_de_acceso(carpeta)
     app[CLAVE_PROTEGIDAS] = CONSULTAS_CON_CLAVE
     app[CLAVE_CLIENTES] = set()
 
     async def al_iniciar(a: web.Application):
         a[CLAVE_FUENTES] = Fuentes(sesion or ClientSession())
+        a[CLAVE_TAREA_ENCUADRE] = asyncio.create_task(encuadrar_pendientes(a)) if a[CLAVE_ENCUADRADOR] else None
 
     async def al_cerrar(a: web.Application):
+        if a.get(CLAVE_TAREA_ENCUADRE):
+            a[CLAVE_TAREA_ENCUADRE].cancel()
         for ws in list(a[CLAVE_CLIENTES]):
             await ws.close()
         if not sesion:
@@ -1507,6 +1657,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None) -> web
     r.add_post("/fotos/{placa}", subir_foto)
     r.add_put("/fotos/{placa}/orden", ordenar_fotos)
     r.add_put("/fotos/{placa}/{id}/huella", poner_huella)
+    r.add_put("/fotos/{placa}/{id}/encuadre", poner_encuadre)
     r.add_get("/fotos/{placa}/{id}.jpg", ver_foto)
     r.add_delete("/fotos/{placa}/{id}", borrar_foto)
     r.add_get("/ws", tiempo_real)
