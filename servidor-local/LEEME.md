@@ -3,7 +3,9 @@
 > **En un teléfono Android (Termux), encendido siempre y con arranque automático:** ver [`android/LEEME.md`](android/LEEME.md)
 > (instalación en una línea: `curl -fsSL https://raw.githubusercontent.com/zeuspyEC/AutoPublicador/main/servidor-local/android/instalar.sh | bash`).
 
-Un solo archivo de Python (`servidor.py`) que hace todo lo que la página no puede hacer sola:
+El servidor es `servidor.py` (API, SQLite, fotos, tiempo real) con sus módulos: `admin.py` (panel), `respaldos.py` (puntos de
+restauración y copias), `datos.py` (bitácora e indicadores), `encuadre.py` (vehículo de cada foto) y `comun.py`. La lista
+completa y al día de rutas está en `src/contrato.json` (una prueba la compara con el servidor y la puerta). Lo principal:
 
 | Qué | Ruta | Notas |
 |---|---|---|

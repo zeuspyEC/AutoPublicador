@@ -3,7 +3,7 @@ import { clavePara, servidorConsultas } from '../servicios/servidorPropio'
 import type { AmtConsulta, RespuestaConsulta } from './informe'
 
 /** Servidor de consultas: el propio (Python, con la AMT) si está configurado; si no, el de Cloudflare. */
-export const servidor = servidorConsultas
+const servidor = servidorConsultas
 
 /** Un pedido de consulta (con la clave si el servidor es el del negocio) y su JSON; la espera se corta a los `ms`. */
 async function pedir(ruta: string, placa: string, nuevo: boolean, ms: number) {
