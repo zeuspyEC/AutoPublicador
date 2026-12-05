@@ -3,7 +3,7 @@
 // en el servidor propio, siempre sincronizado en tiempo real (otras pestañas y otros teléfonos).
 import { Bell, Camera, CloudUpload, Eye, EyeOff, KeyRound, RotateCcw, Smartphone, Star, TrendingDown, Trash2, TriangleAlert, X } from 'lucide-react'
 import { Ico, Punto } from '../componentes/Ico'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Copiar } from '../componentes/Copiar'
 import { almacen, guardarJson, leerJson, SIN_ESPACIO } from '../servicios/almacen'
 import { placasConocidas, sugerir } from '../dominio/sugerencias'
@@ -25,7 +25,7 @@ import { CAMPOS_PENDIENTE, completarUnidad, pendientes } from '../dominio/pendie
 import { Pendientes } from '../componentes/Pendientes'
 import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
 import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion, pareceDireccion } from './marca'
-import { entregarArchivo, esCatalogoGeneral, generarPdf, HOJA, hojaLista, nombrePdf, prepararHojas, puedeEntregar } from './pdf'
+import { entregarArchivo, esCatalogoGeneral, generarPdf, HOJA, hojaLista, nombrePdf, prepararHojas, prepararPdf, puedeEntregar } from './pdf'
 import { alternarEnMiPdf, paraMiPdf, useFotosFuera } from './miSeleccion'
 import { anotarUso } from '../servicios/uso'
 import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado } from './repositorio'
@@ -856,7 +856,6 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
   const [trabajando, setTrabajando] = useState('')
   const [resultado, setResultado] = useState('')
   const entorno = puedeEntregar()
-  const [listas, setListas] = useState({ hechas: 0, total: 0 })
   const generando = useRef(false)
   // Si armarlo tardó y el navegador ya no deja abrir el menú de compartir, el PDF queda listo para un toque más
   const [porCompartir, setPorCompartir] = useState<{ blob: Blob; nombre: string } | null>(null)
@@ -883,27 +882,6 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
     const o = new ResizeObserver(medir)
     o.observe(el)
     return () => o.disconnect()
-  }, [])
-
-  // Las hojas se dibujan por adelantado mientras se ve la vista previa: cada cambio (cliente, precio, fotos…) vuelve a
-  // dibujar solo las hojas que cambiaron, un momento después de dejar de escribir. Al compartir, el PDF ya está casi armado.
-  useEffect(() => {
-    const el = caja.current
-    if (!el) return
-    let vuelta = 0, espera = 0
-    const contar = (hojas: HTMLElement[]) => setListas({ hechas: hojas.filter(hojaLista).length, total: hojas.length })
-    const correr = (mia: number) => {
-      const hojas = [...el.querySelectorAll<HTMLElement>('.hoja')]
-      contar(hojas)
-      void prepararHojas(hojas, () => mia === vuelta && !generando.current, () => contar(hojas))
-    }
-    // Al cambiar algo, el aviso se pone al día enseguida; el dibujo empieza un momento después de dejar de escribir
-    const programar = () => { clearTimeout(espera); const mia = ++vuelta; contar([...el.querySelectorAll<HTMLElement>('.hoja')]); espera = window.setTimeout(() => correr(mia), 1200) }
-    recontar.current = programar
-    const o = new MutationObserver(programar)
-    o.observe(el, { subtree: true, childList: true, attributes: true, characterData: true })
-    programar()
-    return () => { o.disconnect(); clearTimeout(espera); vuelta++ }
   }, [])
 
   async function pdf(compartir: boolean) {
@@ -938,6 +916,26 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
     setResultado({ app: 'PDF listo: elige con qué aplicación enviarlo.', compartido: 'PDF compartido.', descargado: 'PDF descargado.', cancelado: '' }[r])
   }
 
+  // La vista previa solo se vuelve a pintar si cambia lo que se ve en las hojas. Los avisos y el botón («Preparando…»,
+  // «PDF descargado») no la tocan: en el celular, repintar decenas de hojas tardaba segundos en cada cambio de estado.
+  const vista = useMemo(() => (
+        <div className="vista-hojas" ref={caja}>
+          {indices.map((idx, i) => (
+            <MarcoHoja key={`i${i}`} escala={escala}>
+              {i === 0 ? <Portada unidades={elegidos} indice={idx} para={destinatario} comun={comun} total={total} />
+                : <HojaIndice unidades={elegidos} indice={idx} n={i + 1} total={total} comun={comun} />}
+            </MarcoHoja>
+          ))}
+          {hojasVehiculos.map((h, k) => (
+            <MarcoHoja key={`${h.tipo}-${h.u.placa}`} escala={escala}>
+              {h.tipo === 'ficha'
+                ? <HojaVehiculo u={h.u} foto={h.f[0]?.url} numero={h.i + 1} n={indices.length + k + 1} total={total} comun={comun} masFotos={galeria ? h.f.length - 1 : 0} />
+                : <HojaGaleria u={h.u} fotos={h.f.slice(1)} numero={h.i + 1} n={indices.length + k + 1} total={total} comun={comun} />}
+            </MarcoHoja>
+          ))}
+        </div>
+  ), [elegidos, indices.length, hojasVehiculos.map((h) => `${h.tipo}${h.u.placa}${h.f.map((f) => f.url).join()}`).join(), escala, comun, destinatario, galeria, total]) // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <section className="tarjeta exportar" aria-labelledby="t-exportar">
       <h2 id="t-exportar">Catálogo: {elegidos.length} {elegidos.length === 1 ? 'vehículo' : 'vehículos'} · {total} hojas</h2>
@@ -961,29 +959,53 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
         <a className="boton secundario" href={`https://wa.me/?text=${encodeURIComponent(texto)}`} target="_blank" rel="noreferrer" onClick={() => anotarUso('catalogo', 'lista-compartida', { valor: elegidos.length })}>Lista por WhatsApp</a>
       </div>
       {entorno === 'app-antigua' && <p className="aviso">Esta versión de la app instalada no puede guardar archivos. Actualiza la app, o abre esta página en Chrome para crear el PDF.</p>}
-      {!trabajando && !porCompartir && listas.total > 0 && (
-        <p className="ayuda" role="status" aria-live="polite">{listas.hechas >= listas.total
-          ? 'PDF preparado: se comparte al instante.'
-          : `Preparando el PDF por adelantado: ${listas.hechas} de ${listas.total} hojas listas. Puedes compartir cuando quieras; solo faltará dibujar las que queden.`}</p>
-      )}
+      <AvisoPreparado caja={caja} generando={generando} recontar={recontar} oculto={!!trabajando || !!porCompartir} titulo={nombrePdf(contacto.negocio, destinatario).replace(/\.pdf$/, '')} />
       {resultado && <p className="aviso" role="status">{resultado}</p>}
       <p className="ayuda">Vista previa: el PDF sale exactamente así.</p>
-      <div className="vista-hojas" ref={caja}>
-        {indices.map((idx, i) => (
-          <MarcoHoja key={`i${i}`} escala={escala}>
-            {i === 0 ? <Portada unidades={elegidos} indice={idx} para={destinatario} comun={comun} total={total} />
-              : <HojaIndice unidades={elegidos} indice={idx} n={i + 1} total={total} comun={comun} />}
-          </MarcoHoja>
-        ))}
-        {hojasVehiculos.map((h, k) => (
-          <MarcoHoja key={`${h.tipo}-${h.u.placa}`} escala={escala}>
-            {h.tipo === 'ficha'
-              ? <HojaVehiculo u={h.u} foto={h.f[0]?.url} numero={h.i + 1} n={indices.length + k + 1} total={total} comun={comun} masFotos={galeria ? h.f.length - 1 : 0} />
-              : <HojaGaleria u={h.u} fotos={h.f.slice(1)} numero={h.i + 1} n={indices.length + k + 1} total={total} comun={comun} />}
-          </MarcoHoja>
-        ))}
-      </div>
+      {vista}
     </section>
+  )
+}
+
+/**
+ * Prepara el PDF por adelantado y muestra cuántas hojas están listas. Es un componente aparte a propósito: al cambiar el
+ * aviso solo se vuelve a pintar este párrafo, no las decenas de hojas de la vista previa (eso era lo que más tardaba).
+ */
+function AvisoPreparado({ caja, generando, recontar, oculto, titulo }: {
+  caja: RefObject<HTMLDivElement | null>; generando: RefObject<boolean>; recontar: RefObject<() => void>; oculto: boolean; titulo: string
+}) {
+  const [listas, setListas] = useState({ hechas: 0, total: 0 })
+  const tituloActual = useRef(titulo)
+  tituloActual.current = titulo
+  // Las hojas se dibujan por adelantado mientras se ve la vista previa: cada cambio (cliente, precio, fotos…) vuelve a
+  // dibujar solo las hojas que cambiaron, un momento después de dejar de escribir. Al compartir, el PDF ya está casi armado.
+  useEffect(() => {
+    const el = caja.current
+    if (!el) return
+    let vuelta = 0, espera = 0
+    const contar = (hojas: HTMLElement[]) => setListas({ hechas: hojas.filter(hojaLista).length, total: hojas.length })
+    const correr = (mia: number) => {
+      const hojas = [...el.querySelectorAll<HTMLElement>('.hoja')]
+      contar(hojas)
+      const sigue = () => mia === vuelta && !generando.current
+      // Con todas las hojas listas se arma también el PDF: al tocar «Compartir» sale de una
+      void prepararHojas(hojas, sigue, () => contar(hojas)).then(() => (sigue() ? prepararPdf(hojas, tituloActual.current, sigue) : false)).catch(() => false)
+    }
+    // Al cambiar algo, el aviso se pone al día enseguida; el dibujo empieza un momento después de dejar de escribir
+    let primera = true // al abrir se empieza casi enseguida; después de un cambio, un momento después de dejar de escribir
+    const programar = () => { clearTimeout(espera); const mia = ++vuelta; contar([...el.querySelectorAll<HTMLElement>('.hoja')]); espera = window.setTimeout(() => correr(mia), primera ? 300 : 1200); primera = false }
+    recontar.current = programar
+    const o = new MutationObserver(programar)
+    o.observe(el, { subtree: true, childList: true, attributes: true, characterData: true })
+    programar()
+    return () => { o.disconnect(); clearTimeout(espera); vuelta++ }
+  }, [caja, generando, recontar])
+
+  if (oculto || listas.total === 0) return null
+  return (
+    <p className="ayuda" role="status" aria-live="polite">{listas.hechas >= listas.total
+      ? 'PDF preparado: se comparte al instante.'
+      : `Preparando el PDF por adelantado: ${listas.hechas} de ${listas.total} hojas listas. Puedes compartir cuando quieras; solo faltará dibujar las que queden.`}</p>
   )
 }
 

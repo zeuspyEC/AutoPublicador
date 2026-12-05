@@ -10,6 +10,7 @@ import contrato from '../contrato.json'
 import { guardarJson, leerJson } from '../servicios/almacen'
 import { cabecerasServidor, configServidor, mismaPuertaConOtroNombre, type ConfigServidor } from '../servicios/servidorPropio'
 import { huellaImagen, sha256Hex } from './huellas'
+import { soltarFoto, urlDeFoto } from './objetos'
 import { normalizarUnidad, type Unidad } from './inventario'
 
 /** Dónde está cada foto: solo en el teléfono, en la cola, subiendo, o recibida y verificada (sha256) por el servidor. */
@@ -116,10 +117,8 @@ async function enAlmacen<T>(almacen: string, modo: IDBTransactionMode, f: (s: ID
 }
 const enBase = <T,>(modo: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest | void) => enAlmacen<T>(IMAGENES, modo, f)
 
-const urls = new Map<string, string>() // id → object URL (una por imagen, se reutiliza)
 const aFoto = (i: Imagen): Foto => {
-  if (!urls.has(i.id)) urls.set(i.id, URL.createObjectURL(i.blob))
-  return { id: i.id, placa: i.placa, orden: i.orden, url: urls.get(i.id)!, estado: 'local' }
+  return { id: i.id, placa: i.placa, orden: i.orden, url: urlDeFoto(i.id, i.blob), estado: 'local' }
 }
 const imagenesDe = async (placa: string) => (await enBase<Imagen[]>('readonly', (s) => s.index('placa').getAll(placa))).sort((a, b) => a.orden - b.orden)
 /** Fotos guardadas en este teléfono (navegador o app instalada) para un vehículo: las usa «pasar al servidor». */
@@ -163,7 +162,7 @@ export function repositorioLocal(): Repositorio {
     },
     async borrarFoto(placa, id) {
       await enBase('readwrite', (s) => s.delete(id))
-      const u = urls.get(id); if (u) { URL.revokeObjectURL(u); urls.delete(id) }
+      soltarFoto(id)
       avisar({ tipo: 'fotos', placa, fotos: [] })
       return fotosDe(placa)
     },
@@ -260,7 +259,6 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   let servidorAtrasado = false, contratoRevisado = 0
   const fijarEstado = (e: EstadoConexion) => { estado = e; alEstadoUI?.(e) }
   const rechazos: string[] = []
-  const objetos = new Map<string, string>() // foto en cola → object URL para verla antes de subirla
 
   async function pedirCrudo(ruta: string, init: RequestInit = {}, ms = 30000): Promise<Response> {
     const corte = new AbortController()
@@ -305,8 +303,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       if (o.tipo === 'guardar') { if (!o.conflicto) unidades.set(o.placa, o.unidad) }
       else if (o.tipo === 'borrar') { unidades.delete(o.placa); delete fotos[o.placa] }
       else if (o.tipo === 'foto') {
-        if (!objetos.has(o.id)) objetos.set(o.id, URL.createObjectURL(o.blob))
-        ;(fotos[o.placa] ??= []).push({ id: o.id, placa: o.placa, orden: 999, url: objetos.get(o.id)!, sha256: o.sha256, huella: o.huella, estado: enVuelo === o.id ? 'subiendo' : 'pendiente' })
+        ;(fotos[o.placa] ??= []).push({ id: o.id, placa: o.placa, orden: 999, url: urlDeFoto(o.id, o.blob), sha256: o.sha256, huella: o.huella, estado: enVuelo === o.id ? 'subiendo' : 'pendiente' })
       } else if (o.tipo === 'borrarFoto') fotos[o.placa] = (fotos[o.placa] ?? []).filter((f) => f.id !== o.foto)
       else fotos[o.placa] = ordenarSegun(fotos[o.placa] ?? [], o.ids)
     }
@@ -419,7 +416,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     await quitarOp(o.id)
     if (o.tipo !== 'borrar') {
       await fijarFotos(o.placa, await pedir<Foto[]>(`/fotos/${o.placa}`))
-      const u = objetos.get(o.id); if (u) { URL.revokeObjectURL(u); objetos.delete(o.id) }
+      soltarFoto(o.id)
       alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
     }
     return 'listo'
@@ -569,7 +566,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     },
     async borrarFoto(placa, id) {
       const enCola = (await opsDe()).find((o) => o.tipo === 'foto' && o.id === id)
-      if (enCola && enCola.id !== enVuelo) { await quitarOp(id); const u = objetos.get(id); if (u) { URL.revokeObjectURL(u); objetos.delete(id) } }
+      if (enCola && enCola.id !== enVuelo) { await quitarOp(id); soltarFoto(id) }
       else await ponerOp({ ...nueva(placa), tipo: 'borrarFoto', foto: id })
       await procesar()
       return fotosVista(placa)
@@ -589,7 +586,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       const ahora = o.tipo === 'borrar' ? { base: Number(e.unidades.find((x) => x.placa === o.placa)?.edicion ?? 0), fotos: (e.fotos[o.placa] ?? []).map((f) => f.id) } : {}
       // Operación NUEVA (otro X-Operacion): con el mismo, el servidor repetiría la respuesta ya dada (el rechazo)
       await quitarOp(o.id)
-      const u = objetos.get(o.id); if (u) { URL.revokeObjectURL(u); objetos.delete(o.id) }
+      soltarFoto(o.id)
       await ponerOp({ ...o, ...ahora, id: crypto.randomUUID(), rechazo: undefined, intentos: 0, enviada: false })
       await procesar()
     },
@@ -597,7 +594,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       const o = (await opsDe()).find((x) => x.id === id)
       if (!o) return
       await quitarOp(id)
-      const u = objetos.get(id); if (u) { URL.revokeObjectURL(u); objetos.delete(id) }
+      soltarFoto(id)
       await avisarCola()
       alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
     },
