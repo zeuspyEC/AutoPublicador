@@ -5,7 +5,7 @@ import { SELECCION_VACIA, type Seleccion } from './dominio/retoques'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { analizar } from './dominio/analizador'
 import { publicacionVigente, comentarios as generarComentarios, descripciones as generarDescripciones, titulos as generarTitulos } from './dominio/plantillas'
-import { VEHICULO_VACIO, type Ajustes as TAjustes, type Origen, type Origenes, type Perfil, type Vehiculo } from './dominio/tipos'
+import { VEHICULO_VACIO, vehiculoEsMoto, type Ajustes as TAjustes, type Origen, type Origenes, type Perfil, type Vehiculo } from './dominio/tipos'
 import { almacen, guardarTexto, leerTexto, SIN_ESPACIO, type PlacaConsultada, type Publicacion } from './servicios/almacen'
 import { investigarWikipedia, type Hallazgo, type Investigacion } from './servicios/investigador'
 import { consultarSri, ErrorPlaca, interpretarPegado, interpretarSri, normalizarPlaca, placaValida } from './servicios/placa'
@@ -255,7 +255,7 @@ export default function App() {
     return { id: idPublicacion, fecha: new Date().toISOString(), texto, vehiculo: v, origenes, ...textos, seleccion, placa: placaConsultada || undefined }
   }
 
-  const faltantes = IMPORTANTES.filter((k) => !v[k])
+  const faltantes = IMPORTANTES.filter((k) => !v[k] && !(k === 'transmision' && vehiculoEsMoto(v, placaConsultada))) // a una moto no se le pregunta la caja
   const ctx = useMemo(() => (perfil ? { v, perfil, beneficios: ajustes.beneficios, ubicacion: ajustes.ubicacion, respuestas: ajustes.respuestas } : null), [v, perfil, ajustes])
   const titulos = useMemo(() => (ctx ? generarTitulos(ctx) : []), [ctx])
   const descripciones = useMemo(() => (ctx ? generarDescripciones(ctx) : []), [ctx])

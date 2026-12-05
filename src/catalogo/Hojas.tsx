@@ -27,7 +27,9 @@ function Hoja({ clase, n, total, contacto, fecha, children, sinPie, mensaje }: {
           {contacto.telefono && (
             <span className="h-pie-tel" data-enlace={whatsappCon(contacto, mensaje)}>{Icono.telefono}<span><small>{mensaje ? 'Escríbeme por este vehículo' : 'WhatsApp y llamadas'}</small>{contacto.telefono}</span></span>
           )}
-          {(contacto.ubicacion || contacto.telefono) && <span className="h-pie-cita">{Icono.lugar}{[contacto.ubicacion, contacto.telefono && 'agenda tu visita por WhatsApp'].filter(Boolean).join(' · ')}</span>}
+          {(contacto.ubicacion || contacto.telefono) && (
+            <span className="h-pie-cita">{Icono.lugar}<span>{contacto.ubicacion && <b>{contacto.ubicacion}</b>}{contacto.telefono && <small>Agenda tu visita por WhatsApp</small>}</span></span>
+          )}
         </div>
         <div className="h-pie-pagina"><strong>{contacto.negocio}</strong><span>{fecha} · Hoja {n} de {total}</span></div>
       </footer>}
@@ -49,18 +51,40 @@ function Chapa({ placa, grande }: { placa: string; grande?: boolean }) {
   return <span className={`h-chapa${grande ? ' grande' : ''}`}><small>ECUADOR</small>{placa}</span>
 }
 
+/** Tamaños del título de la portada, del normal al más chico (para nombres de cliente largos). */
+const TITULO_PORTADA = [58, 50, 44, 38, 33]
+
 export function Portada({ unidades, indice, para, comun, total }: { unidades: Unidad[]; indice: number[]; para: string; comun: Comun; total: number }) {
   const precios = unidades.map((u) => u.precio)
   const { contacto } = comun
   const soloMotos = unidades.length > 0 && unidades.every((u) => esMoto(u))
   const fuentes = [...new Set(unidades.flatMap(fuentesDe))].sort((a, b) => ['SRI', 'ATM', 'AMT'].indexOf(a) - ['SRI', 'ATM', 'AMT'].indexOf(b))
+  // La portada es una hoja A4 de alto fijo: escribir el nombre del cliente no debe mover nada más. Se mide en la hoja
+  // real (también cuando cargan las letras): el título se achica hasta caber en la cabecera, y si la banda de contacto
+  // se saliera de la hoja, primero se quita el párrafo de la nota y luego las ventajas.
+  const [, setLetras] = useState(0)
+  const hoja = useRef<HTMLHeadingElement>(null)
+  const firma = JSON.stringify([para, contacto, comun.ventajas, indice, total])
+  // El ajuste va atado a lo que se midió: si cambia el cliente o los datos, se vuelve a medir desde el tamaño normal
+  const [ajuste, setAjuste] = useState({ firma, letra: 0, recorte: 0 })
+  const { letra, recorte } = ajuste.firma === firma ? ajuste : { letra: 0, recorte: 0 }
+  const setLetra = () => setAjuste({ firma, letra: letra + 1, recorte })
+  const setRecorte = () => setAjuste({ firma, letra, recorte: recorte + 1 })
+  useEffect(() => { void document.fonts?.ready.then(() => setLetras((x) => x + 1)) }, [])
+  useLayoutEffect(() => {
+    const s = hoja.current?.closest('.hoja')
+    const cabeza = s?.querySelector('.h-portada-cabeza'), titulo = s?.querySelector('.h-portada-titulo'), banda = s?.querySelector('.h-llamada')
+    if (!s || !cabeza || !titulo || !banda) return
+    if (titulo.getBoundingClientRect().bottom > cabeza.getBoundingClientRect().bottom - 46 && letra < TITULO_PORTADA.length - 1) setLetra()
+    else if (banda.getBoundingClientRect().bottom > s.getBoundingClientRect().bottom + 0.5 && recorte < 2) setRecorte()
+  })
   return (
     <Hoja clase="h-portada" n={1} total={total} contacto={contacto} fecha={comun.fecha} sinPie>
       <div className="h-portada-cabeza">
         <div className="h-franja" aria-hidden="true" />
         <img className="h-logo-portada" src={LOGO} alt={contacto.negocio} />
         <p className="h-portada-sobre">{soloMotos ? 'Catálogo de motos' : 'Catálogo de vehículos'}</p>
-        <h1 className="h-portada-titulo">{para ? <>Selección para<br /><span>{para}</span></> : <>{soloMotos ? 'Motos' : 'Vehículos'}<br /><span>disponibles</span></>}</h1>
+        <h1 className="h-portada-titulo" ref={hoja} style={{ fontSize: TITULO_PORTADA[letra] }}>{para ? <>Selección para<br /><span>{para}</span></> : <>{soloMotos ? 'Motos' : 'Vehículos'}<br /><span>disponibles</span></>}</h1>
       </div>
       <div className="h-cifras">
         <div><strong>{unidades.length}</strong><span>{soloMotos ? (unidades.length === 1 ? 'moto' : 'motos') : unidades.length === 1 ? 'vehículo' : 'vehículos'}</span></div>
@@ -71,14 +95,13 @@ export function Portada({ unidades, indice, para, comun, total }: { unidades: Un
       <TablaIndice unidades={unidades} indice={indice} />
       {unidades.length > FILAS_PORTADA && <p className="h-sigue">Continúa en la hoja siguiente →</p>}
       <div className="h-portada-nota">
-        {comun.ventajas.length > 0 && <ul className="h-ventajas">{comun.ventajas.slice(0, 4).map((v) => <li key={v}>{Icono.check}{v}</li>)}</ul>}
-        <p>Cada vehículo tiene su ficha con los datos técnicos, los valores pendientes en el SRI y el total para tenerlo al día, consultados en fuentes oficiales: puedes verificarlos con la placa.</p>
+        {comun.ventajas.length > 0 && recorte < 2 && <ul className="h-ventajas">{comun.ventajas.slice(0, 4).map((v) => <li key={v}>{Icono.check}{v}</li>)}</ul>}
+        {recorte < 1 && <p>Cada vehículo tiene su ficha con los datos técnicos, los valores pendientes en el SRI y el total para tenerlo al día, consultados en fuentes oficiales: puedes verificarlos con la placa.</p>}
       </div>
       <div className="h-llamada">
-        {contacto.telefono && <span className="h-llamada-tel" data-enlace={whatsappCon(contacto, mensajePortada(para))}>{Icono.telefono}<span><small>Escríbenos o llámanos</small>{contacto.telefono}</span></span>}
+        {contacto.telefono && <span className="h-llamada-tel" data-enlace={whatsappCon(contacto, mensajePortada(para))}>{Icono.telefono}<span><small>Agenda tu visita por WhatsApp</small>{contacto.telefono}</span></span>}
         <span className="h-llamada-datos">
           {contacto.ubicacion && <em>{Icono.lugar}{contacto.ubicacion}</em>}
-          {contacto.telefono && <em>{Icono.check}Agenda tu visita y prueba de manejo por WhatsApp</em>}
           {contacto.horario && <em>{Icono.reloj}{contacto.horario}</em>}
           <em className="h-llamada-hojas">{total} hojas · {comun.fecha}</em>
         </span>

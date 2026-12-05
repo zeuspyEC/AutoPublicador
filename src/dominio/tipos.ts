@@ -6,6 +6,14 @@ export const TIPO_MOTO = /\bmoto|scooter|cuadr[oó]n|tricimoto|enduro|motoneta|c
 /** Placa de moto en Ecuador: dos letras, tres números y una letra (AB123C). */
 export const PLACA_MOTO = /^[A-Z]{2}\d{3}[A-Z]$/
 
+/** ¿El vehículo de AutoPublicador es una moto? Por su tipo, por la placa o por el motor en cc («150 cc»). */
+export const vehiculoEsMoto = (v: { carroceria: string; motor: string }, placa = ''): boolean =>
+  TIPO_MOTO.test(v.carroceria) || PLACA_MOTO.test(placa) || /\bcc$/i.test(v.motor.trim())
+
+/** Una moto con placa es a gasolina (las eléctricas no se matriculan) y su caja no se pregunta: no se le piden
+ * transmisión ni combustible. */
+export const COMBUSTIBLE_MOTO = 'Gasolina'
+
 /** Forma de escribir el teléfono para que Facebook no lo oculte (nunca se publica «limpio»). */
 export type EstiloTelefono = 'guiones' | 'puntos' | 'diagonales' | 'mixto' | 'emoji'
 

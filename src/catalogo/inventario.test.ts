@@ -1,11 +1,12 @@
 import { precio } from '../dominio/formato'
-import { nombrePdf } from './pdf'
+import { esCatalogoGeneral, nombrePdf } from './pdf'
 import { pareceDireccion, whatsappCon } from './marca'
 import { describe, expect, it } from 'vitest'
 import type { Publicacion } from '../servicios/almacen'
-import { VEHICULO_VACIO } from '../dominio/tipos'
+import { VEHICULO_VACIO, vehiculoEsMoto } from '../dominio/tipos'
+import { pendientes } from '../dominio/pendientes'
 import type { AmtConsulta, RespuestaConsulta } from '../placas/informe'
-import { alertasDe, camposDe, esMoto, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, desdeHistorial, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precioDeTexto, problemaPrecio, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
+import { alertasDe, camposDe, esMoto, faltantesDe, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, desdeHistorial, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precioDeTexto, problemaPrecio, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
 
 // Misma forma que /consulta/PLACA (valores inventados)
 const consulta = (cambios: Partial<RespuestaConsulta['sri']> = {}): RespuestaConsulta => ({
@@ -51,6 +52,19 @@ describe('catálogo: motos y carros', () => {
     expect(esMoto(unidad({ manual: { carroceria: 'Scooter' } }))).toBe(true)
     expect(esMoto(moto({ manual: { carroceria: 'Sedán' } }))).toBe(false) // lo escrito manda
     expect(esMoto(unidad({ manual: { carroceria: 'Crossover' } }))).toBe(false) // «cross» de crossover no es moto
+  })
+  it('a una moto no se le pide transmisión ni combustible: con placa es a gasolina y su caja no se pregunta', () => {
+    const m = moto({ manual: { marca: 'Factory Bike', modelo: 'F-370', anio: '2022', cilindraje: '370', carroceria: 'Moto' }, kilometraje: '9000', color: 'Negro' })
+    expect(faltantesDe(m)).toEqual([])
+    expect(faltantesDe(unidad({ kilometraje: '9000', color: 'Gris' }))).toEqual(expect.arrayContaining(['transmisión', 'combustible'])) // al carro sí
+    const datos = new Map(fichaDe(m).datos)
+    expect(datos.has('Transmisión')).toBe(false)
+    expect(datos.get('Combustible')).toBe('Gasolina')
+    const pend = pendientes([], [m], { [m.placa]: 3 })
+    expect(pend.flatMap((x) => x.faltan)).not.toContain('transmision')
+    expect(vehiculoEsMoto({ carroceria: '', motor: '150 cc' })).toBe(true)
+    expect(vehiculoEsMoto({ carroceria: '', motor: '1.6' }, 'PBA1234')).toBe(false)
+    expect(vehiculoEsMoto({ carroceria: '', motor: '' }, 'JQ094F')).toBe(true)
   })
   it('cilindraje: en motos siempre cc («370» → «370 cc», nunca «370.0 L»); en carros litros, pero 50–599 es cc', () => {
     expect(formatoCilindraje('370', true)).toBe('370 cc')
@@ -240,9 +254,13 @@ describe('precio con error de dedo', () => {
 describe('lo que recibe el cliente (PDF y lista)', () => {
   it('el nombre del PDF dice para quién es, el negocio y la fecha legible', () => {
     const dia = new Date(2026, 11, 4)
-    expect(nombrePdf('Tu Primer Carro', 'Juan Pérez', dia)).toBe('Catálogo para Juan Pérez - Tu Primer Carro - 4 dic 2026.pdf')
-    expect(nombrePdf('Tu Primer Carro', '  ', dia)).toBe('Catálogo Tu Primer Carro - 4 dic 2026.pdf')
-    expect(nombrePdf('Tu Primer Carro', 'Ana/Luis: "VIP"?', dia)).toBe('Catálogo para Ana Luis VIP - Tu Primer Carro - 4 dic 2026.pdf')
+    expect(nombrePdf('Tu Primer Carro', 'Juan Pérez', dia)).toBe('Catalogo para Juan Perez - Tu Primer Carro - 4 dic 2026.pdf')
+    expect(nombrePdf('Tu Primer Carro', 'Begoña Núñez', dia)).toBe('Catalogo para Begona Nunez - Tu Primer Carro - 4 dic 2026.pdf') // WhatsApp cambia tildes y eñes por «_»
+    expect(nombrePdf('Tu Primer Carro', '  ', dia)).toBe('Catalogo general - Tu Primer Carro - 4 dic 2026.pdf')
+    expect(nombrePdf('Tu Primer Carro', 'Ana/Luis: "VIP"?', dia)).toBe('Catalogo para Ana Luis VIP - Tu Primer Carro - 4 dic 2026.pdf')
+    for (const g of ['CATÁLOGO COMPLETO', 'catalogo general', 'General', 'todos', 'Catálogo']) expect(esCatalogoGeneral(g)).toBe(true)
+    for (const c of ['Juan', 'Carlos Completo Pérez', 'María']) expect(esCatalogoGeneral(c)).toBe(false)
+    expect(nombrePdf('Tu Primer Carro', 'CATÁLOGO COMPLETO', dia)).toBe('Catalogo general - Tu Primer Carro - 4 dic 2026.pdf')
   })
   it('el WhatsApp de cada ficha lleva escrito qué vehículo le interesa', () => {
     const c = { whatsapp: 'https://wa.me/593987654321' }
