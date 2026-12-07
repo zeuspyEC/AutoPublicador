@@ -1,7 +1,7 @@
 // Página «Catálogo para clientes»: placas con precio → datos oficiales → fotos → se eligen por precio, marca o año → PDF con
 // la marca del negocio (idéntico a la vista previa) o texto para WhatsApp. Todo pasa por el repositorio: en este teléfono o
 // en el servidor propio, siempre sincronizado en tiempo real (otras pestañas y otros teléfonos).
-import { Bell, Camera, CloudUpload, Eye, EyeOff, KeyRound, RotateCcw, Smartphone, Star, TrendingDown, Trash2, TriangleAlert, X } from 'lucide-react'
+import { Bell, Camera, CloudUpload, Download, Eye, EyeOff, KeyRound, RotateCcw, Smartphone, Star, TrendingDown, Trash2, TriangleAlert, X } from 'lucide-react'
 import { Ico, Punto } from '../componentes/Ico'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Copiar } from '../componentes/Copiar'
@@ -28,7 +28,7 @@ import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbica
 import { entregarArchivo, esCatalogoGeneral, generarPdf, HOJA, hojaLista, nombrePdf, prepararHojas, prepararPdf, puedeEntregar } from './pdf'
 import { alternarEnMiPdf, paraMiPdf, useFotosFuera } from './miSeleccion'
 import { anotarUso } from '../servicios/uso'
-import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado } from './repositorio'
+import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado, type Automatizacion, resumenMarketplace } from './repositorio'
 import { migrarAlServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
 import { Datos } from './Datos'
@@ -177,6 +177,7 @@ export function Catalogo() {
       )}
 
       {elegidos.length > 0 && <Exportar elegidos={elegidos} fotos={fotos} contacto={contacto} ventajas={ventajas} para={para} setPara={setPara} />}
+      {repo.tipo === 'servidor' && <AutomatizacionVista repo={repo} />}
       {repo.tipo === 'servidor' && <Papelera repo={repo} setAviso={setAviso} />}
       {repo.tipo === 'servidor' && configServidor() && <Datos c={configServidor()!} />}
     </main>
@@ -680,6 +681,17 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
   const [subiendo, setSubiendo] = useState('')
   const fuera = useFotosFuera()
   const fueraAqui = fotos.filter((f) => fuera[placa]?.includes(f.id)).length
+  const [bajando, setBajando] = useState(false)
+  const mk = resumenMarketplace(fotos)
+  async function bajarZip() {
+    if (!repo.zipMarketplace) return
+    setBajando(true)
+    try {
+      const z = await repo.zipMarketplace(placa)
+      const r = await entregarArchivo(z.blob, z.nombre, false, 'application/zip')
+      if (r !== 'cancelado') setAviso(`Listo: ${z.nombre} con ${z.listas} ${z.listas === 1 ? 'foto' : 'fotos'} para Marketplace${z.pendientes ? ` (${z.pendientes} aún se preparan: no van)` : ''}.`)
+    } catch (e) { setAviso(`No se pudo descargar: ${(e as Error).message}`) } finally { setBajando(false) }
+  }
   async function subir(archivos: FileList | null) {
     const lista = [...(archivos ?? [])].filter((a) => a.type.startsWith('image/'))
     if (!lista.length) return
@@ -711,6 +723,15 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
             : 'Todas recibidas por el servidor y verificadas: tu equipo las ve.'}
           {' '}Las fotos son del equipo: con «En mi PDF» eliges cuáles salen en TU catálogo sin quitárselas a nadie{fueraAqui ? ` (${fueraAqui} fuera de tu PDF)` : ''}.</p>
       )}
+      {mk && (
+        <div className="marketplace-fotos">
+          <p className="ayuda">Para Marketplace: <strong>{mk.listas} de {fotos.length} listas</strong>
+            {mk.pendientes ? ` · ${mk.pendientes} preparándose (el servidor las encuadra solo)` : ''}{mk.errores ? ` · ${mk.errores} no se pudieron preparar` : ''}
+            {mk.visibles ? ` · ${mk.visibles} con alguien junto al vehículo: revísalas` : ''}.</p>
+          <button type="button" className="boton secundario" disabled={bajando || !mk.listas || !repo.zipMarketplace} onClick={() => void bajarZip()}>
+            <Ico i={Download} /> {bajando ? 'Preparando el ZIP…' : `Descargar para Marketplace (${mk.listas})`}</button>
+        </div>
+      )}
       {fotos.length === 0 ? <p className="ayuda">Elige varias a la vez. La primera es la principal de la ficha; las demás forman la hoja de fotos del PDF.</p> : (
         <ol className="miniaturas">
           {fotos.map((f, i) => (
@@ -718,6 +739,7 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
               <FotoServidor src={f.url} alt={`Foto ${i + 1}`} lado={MINIATURA} perezosa encuadre={f.encuadre} ancho={f.ancho} alto={f.alto} />
               {i === 0 && <span className="marca-principal"><Ico i={Star} /> Principal</span>}
               {(f.estado === 'pendiente' || f.estado === 'subiendo') && <span className={`estado-foto ${f.estado}`}>{f.estado === 'subiendo' ? 'Subiendo…' : 'Por subir'}</span>}
+              {f.procesada && <MarcaMarketplace p={f.procesada} />}
               <div className="acciones-foto">
                 {i > 0 && <button type="button" onClick={() => void mover(i, 0)} title="Hacer principal" aria-label="Hacer principal"><Ico i={Star} /></button>}
                 {i > 0 && <button type="button" onClick={() => void mover(i, i - 1)} title="Antes" aria-label="Mover antes">←</button>}
@@ -732,6 +754,47 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
         </ol>
       )}
     </section>
+  )
+}
+
+function MarcaMarketplace({ p }: { p: NonNullable<Foto['procesada']> }) {
+  if (p.estado === 'pendiente') return <span className="marca-marketplace preparando" title="El servidor la está preparando para Marketplace">{p.actualizando ? 'Actualizando…' : 'Preparando…'}</span>
+  if (p.estado === 'error') return <span className="marca-marketplace con-error" title={p.error}>No se pudo preparar</span>
+  const detalle = [p.recortada ? 'encuadrada' : 'completa', p.personasQuitadas ? `${p.personasQuitadas} persona(s) borrada(s)` : '',
+    p.personasFuera ? `${p.personasFuera} persona(s) fuera del encuadre` : '', p.personasVisibles ? `${p.personasVisibles} persona(s) junto al vehículo` : ''].filter(Boolean).join(', ')
+  return <a className={`marca-marketplace lista${p.personasVisibles ? ' revisar' : ''}`} href={p.url} target="_blank" rel="noreferrer" title={`Lista para Marketplace: ${detalle}. Tocar para verla.`}>
+    {p.personasVisibles ? 'Revisar' : 'Marketplace ✓'}</a>
+}
+
+/** La automatización del servidor: fotos que llegan solas desde la carpeta compartida y se preparan para Marketplace. */
+function AutomatizacionVista({ repo }: { repo: Repositorio }) {
+  const [a, setA] = useState<Automatizacion | null>(null)
+  const [error, setError] = useState('')
+  const cargar = () => {
+    setError('')
+    void repo.automatizacion?.().then(setA, (e: Error) => setError(/404|no existe|Not Found/i.test(e.message)
+      ? 'El servidor del negocio todavía no tiene esta función: se actualiza solo en unos minutos.' : `No se pudo leer: ${e.message}`))
+  }
+  const hora = (t: string | null | undefined) => (t ? new Date(t).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' }) : '—')
+  return (
+    <details className="tarjeta automatizacion" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) cargar() }}>
+      <summary>Fotos automáticas</summary>
+      <p className="ayuda">Las fotos que se dejan en la carpeta compartida (una carpeta por vehículo, con la placa en el nombre) llegan solas al catálogo, y el servidor prepara de cada foto una versión para Marketplace: encuadrada, sin gente alrededor y sin la ubicación. Las originales no se tocan.</p>
+      {error && <p className="aviso" role="alert">{error}</p>}
+      {a && (<>
+        <p><strong>Carpeta compartida:</strong> {a.entrada.activa ? `activa · revisada ${hora(a.entrada.ultimaRevision)}` : 'no configurada (ver android/LEEME.md, «Carpeta compartida»)'}
+          {a.entrada.ultimaRecibida ? ` · última foto: ${a.entrada.ultimaRecibida.placa}, ${hora(a.entrada.ultimaRecibida.momento)}` : ''}
+          {a.entrada.cuentas.recibida ? ` · ${a.entrada.cuentas.recibida} recibidas` : ''}{a.entrada.cuentas.repetida ? ` · ${a.entrada.cuentas.repetida} repetidas (no se duplicaron)` : ''}</p>
+        {a.entrada.ultimoError && <p className="aviso">No se pudo revisar la carpeta: {a.entrada.ultimoError}</p>}
+        <p><strong>Para Marketplace:</strong> {a.cadena.activa ? `${a.fotos.listas} listas · ${a.fotos.pendientes} preparándose${a.fotos.errores ? ` · ${a.fotos.errores} con error` : ''}` : 'apagado en este servidor'}</p>
+        {a.cadena.activa && <ol className="pasos-cadena">{a.cadena.pasos.map((p) => <li key={p.nombre}>{p.descripcion ?? p.nombre}{p.aviso ? <small> — {p.aviso}</small> : null}</li>)}</ol>}
+        {a.entrada.problemas.length > 0 && (<>
+          <p><strong>Necesitan atención ({a.entrada.problemas.length}):</strong></p>
+          <ul className="problemas-entrada">{a.entrada.problemas.slice(0, 20).map((p) => <li key={p.ruta}><code>{p.ruta}</code>: {p.motivo}{p.detalle ? ` (${p.detalle})` : ''}</li>)}</ul>
+        </>)}
+        <button type="button" className="boton secundario" onClick={cargar}>Actualizar</button>
+      </>)}
+    </details>
   )
 }
 
