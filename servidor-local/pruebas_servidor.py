@@ -301,6 +301,10 @@ class DetectorDePrueba:
         p = [en.Deteccion(*(c * (w if i % 2 == 0 else h) for i, c in enumerate(self.persona)), 0.8, 0)] if self.persona else []
         return v, p
 
+    def detectar_escena(self, img, minimo=0.25, minimo_personas=0.35):
+        v, p = self.detectar_todo(img, minimo, minimo_personas)
+        return v, p, v
+
 
 def contexto_de_prueba(persona=None):
     import procesado as pr
@@ -351,14 +355,14 @@ class Procesado(unittest.TestCase):
             self.assertEqual(origen.read_bytes(), foto_de_prueba(1200, 1600, gps=True), "la original no se toca")
             # Sin vehículo (interior, motor): foto completa, aunque el detector vea «personas» (en interiores son los asientos)
             ctx = contexto_de_prueba()
-            ctx._detector.detectar_todo = lambda img, *a, **k: ([], [__import__("encuadre").Deteccion(10, 10, 100, 300, 0.9, 0)])
+            ctx._detector.detectar_escena = lambda img, *a, **k: ([], [__import__("encuadre").Deteccion(10, 10, 100, 300, 0.9, 0)], [])
             r = pr.procesar(origen, Path(d) / "q.jpg", pr.pasos_activos({}), ctx)
             self.assertEqual((r["ancho"], r["alto"]), (1200, 1600))
             self.assertEqual(r["pasos"][2]["visibles"], 0)
-            # Persona delante del vehículo: sin modelo de relleno (y aunque lo hubiera) no se inventa el carro: queda anotada
+            # Persona en el recorte sin modelos para borrarla: no se toca y queda anotada («Revisar»)
             ctx = contexto_de_prueba(persona=(0.40, 0.40, 0.55, 0.70))
             r = pr.procesar(origen, Path(d) / "s.jpg", pr.pasos_activos({}), ctx)
-            self.assertEqual((r["pasos"][2]["quitadas"], r["pasos"][2]["sinModelo"], r["pasos"][2]["visibles"]), (0, 1, 1))
+            self.assertEqual((r["pasos"][2]["candidatas"], r["pasos"][2]["quitadas"], r["pasos"][2]["visibles"]), (1, 0, 1))
             # Paso apagado por configuración: deja de correr y la firma cambia (las fotos se rehacen solas)
             ctx = contexto_de_prueba()
             sin_personas = pr.pasos_activos({"pasos": {"personas": False, "analisis": False}})
@@ -393,10 +397,59 @@ class Procesado(unittest.TestCase):
         self.assertEqual(pr.sin_ubicacion(PNG), PNG)
 
 
+ROJO, ROJO2, VERDE, AMARILLO, GRIS = (220, 20, 20), (180, 20, 60), (20, 200, 20), (200, 200, 20), (128, 128, 128)
+
+
+class DetectorPorColor:
+    """Hace de YOLOX mirando colores (en la foto entera o en una zona recortada, como el real): gris = carro, rojo = persona;
+    verde = moto que DE LEJOS (foto entera) es moto y a la vez parece persona (como YOLOX en las fotos reales) y de cerca es
+    solo moto; amarillo = algo que de lejos parece persona y
+    de cerca no es nada. Cada mancha de color separada por columnas vacías es un objeto."""
+    lado = 416
+
+    def __init__(self, entera=800, sin_protegidos_si=None, fantasma_de_cerca=False):
+        self.entera, self.sin_protegidos_si, self.fantasma = entera, sin_protegidos_si, fantasma_de_cerca
+
+    @staticmethod
+    def manchas(x, color):
+        import numpy as np
+        m = (x == color).all(axis=2)
+        cols = np.nonzero(m.any(axis=0))[0]
+        if not len(cols):
+            return []
+        grupos, inicio = [], cols[0]
+        for a, b in zip(cols, cols[1:]):
+            if b != a + 1:
+                grupos.append((inicio, a)); inicio = b
+        grupos.append((inicio, cols[-1]))
+        salida = []
+        for x1, x2 in grupos:
+            filas = np.nonzero(m[:, x1:x2 + 1].any(axis=1))[0]
+            salida.append((float(x1), float(filas[0]), float(x2 + 1), float(filas[-1] + 1)))
+        return salida
+
+    def detectar_escena(self, im, *a, **k):
+        import numpy as np
+        import encuadre as en
+        x = np.asarray(im)
+        de_lejos = im.width >= self.entera
+        D = lambda c, p, k: en.Deteccion(*c, p, k)
+        personas = [D(c, 0.9, 0) for c in self.manchas(x, ROJO) + self.manchas(x, ROJO2)]
+        if de_lejos:
+            personas += [D(c, 0.46, 0) for c in self.manchas(x, VERDE) + self.manchas(x, AMARILLO)]
+        vehiculos = [D(c, 0.9, 2) for c in self.manchas(x, GRIS)] + [D(c, 0.8, 3) for c in self.manchas(x, VERDE)]
+        protegidos = list(vehiculos)
+        if self.fantasma and not de_lejos:  # de cerca, un «objeto» que envuelve a cada persona (como el muro tomado por «tren»)
+            protegidos += [D((c[0] - 4, c[1] - 4, c[2] + 4, c[3] + 4), 0.6, 6) for c in self.manchas(x, ROJO)]
+        if self.sin_protegidos_si is not None and (x == self.sin_protegidos_si).all(axis=2).any():
+            protegidos = []  # simula que el borrado «se comió» un vehículo
+        return vehiculos, personas, protegidos
+
+
 class PersonasConMascaras(unittest.TestCase):
-    """Paso «personas» v2 con el código real (máscaras, protección del vehículo, motos, verificación, relleno y mezcla).
-    Solo los MODELOS se reemplazan (CI no los tiene): SAM por máscaras dibujadas y LaMa por un relleno gris. Con los
-    modelos reales se evaluó en las 26 fotos reales con vehículo y personas (bitácora v0.36.0)."""
+    """Paso «personas» v3 con el código real, etapa por etapa. Solo los MODELOS se reemplazan (CI no los tiene): YOLOX por un
+    detector de colores, SAM por máscaras dibujadas y LaMa por un relleno de un color. Con los modelos reales se evaluó en
+    fotos reales y en COCO (bitácora v0.37.0)."""
 
     def setUp(self):
         import procesado as pr
@@ -404,64 +457,130 @@ class PersonasConMascaras(unittest.TestCase):
             self.skipTest("sin Pillow/numpy")
         self.pr = pr
 
-    def escena(self):
+    def escena(self, pareja=False):
         import numpy as np
         from PIL import Image
         a = np.zeros((600, 800, 3), np.uint8); a[:] = (40, 120, 200)          # fondo
-        a[200:450, 200:600] = (128, 128, 128)                                  # vehículo
-        a[150:450, 610:660] = (220, 20, 20)                                    # persona AL LADO (toca la carrocería)
-        a[300:450, 380:420] = (220, 20, 20)                                    # persona DELANTE del vehículo
-        a[380:450, 50:110] = (20, 200, 20)                                     # moto que el detector toma por persona
+        a[200:450, 200:600] = GRIS                                             # vehículo
+        a[250:450, 610:650] = ROJO                                             # persona AL LADO (toca la carrocería)
+        a[300:450, 380:420] = ROJO                                             # persona DELANTE del vehículo
+        a[380:450, 50:110] = VERDE                                             # moto: de lejos «persona»
+        a[60:120, 700:740] = AMARILLO                                          # de lejos «persona», de cerca nada
+        if pareja:                                                             # otra persona medio detrás de la de al lado
+            a[230:300, 645:690] = ROJO2
+            a[300:450, 650:690] = ROJO2
         return Image.fromarray(a)
 
-    def test_borra_al_lado_respeta_el_vehiculo_y_no_inventa(self):
+    def correr(self, relleno=(0.2, 0.2, 0.2), calidad=0.95, detector=None, pareja=False):
         import numpy as np
         pr = self.pr
-        al_lado, delante, moto = (610.0, 150.0, 660.0, 450.0), (380.0, 300.0, 420.0, 450.0), (50.0, 380.0, 110.0, 450.0)
 
-        class Seg:  # SAM: la máscara de cada objeto (el vehículo sin la parte que tapa la persona de delante)
+        class Seg:  # SAM: la máscara de cada objeto es su color (el que más hay en la caja, sin el fondo): el carro, sin quien lo tapa
             def codificar(self, im):
                 self.im = np.asarray(im)
 
-            def mascara(self, c):
+            def mascara_y_calidad(self, c):
                 m = np.zeros(self.im.shape[:2], bool)
-                m[int(c[1]):int(c[3]), int(c[0]):int(c[2])] = True
-                if c == (200.0, 200.0, 600.0, 450.0):
-                    m[300:450, 380:420] = False
-                return m
+                y1, y2, x1, x2 = int(c[1]), int(c[3]), int(c[0]), int(c[2])
+                caja = self.im[y1:y2, x1:x2].reshape(-1, 3)
+                colores, cuantos = np.unique(caja[(caja != (40, 120, 200)).any(axis=1)], axis=0, return_counts=True)
+                m[y1:y2, x1:x2] = (self.im[y1:y2, x1:x2] == colores[cuantos.argmax()]).all(axis=2)
+                return m, calidad
+
+            def mascara(self, c):
+                return self.mascara_y_calidad(c)[0]
 
             def soltar(self):
                 self.im = None
 
-        class Sesion:  # LaMa: rellena con gris oscuro (lo que importa aquí es qué píxeles cambian)
+        class Sesion:  # LaMa: rellena con un solo valor (lo que importa es qué píxeles cambian)
             def run(self, _, entradas):
-                return [np.full((1, 3, 512, 512), 0.2, np.float32)]
-
-        class Det:  # el detector «ve» a una persona mientras siga roja
-            lado = 416
-
-            def detectar_todo(self, im, *a, **k):
-                import encuadre as en
-                x = np.asarray(im); f = x.shape[1] / 800
-                ps = [en.Deteccion(*(v * f for v in c), 0.9, 0) for c in (al_lado, delante) if tuple(x[int(300 * f), int((c[0] + c[2]) / 2 * f)]) == (220, 20, 20)]
-                return [], ps
+                return [np.broadcast_to(np.array(relleno, np.float32).reshape(1, 3, 1, 1), (1, 3, 512, 512)).copy()]
 
         rell = pr.Relleno.__new__(pr.Relleno); rell.sesion = Sesion()
         ctx = pr.Contexto(None, None)
-        ctx.ruta_relleno, ctx._relleno, ctx.ruta_segmentador, ctx._segmentador, ctx._detector = Path("r"), rell, Path("s"), Seg(), Det()
-        t = pr.Trabajo(imagen=self.escena(), vehiculo=(200.0, 200.0, 600.0, 450.0), foco=(180.0, 180.0, 620.0, 470.0),
-                       personas=[(al_lado, 0.9), (delante, 0.8), (moto, 0.46)], motos=[(48.0, 378.0, 112.0, 452.0)])
+        ctx.ruta_relleno, ctx._relleno, ctx.ruta_segmentador, ctx._segmentador = Path("r"), rell, Path("s"), Seg()
+        ctx.ruta_detector, ctx._detector = Path("d"), detector or DetectorPorColor()
+        t = pr.Trabajo(imagen=self.escena(pareja))
+        pr.Analisis().aplicar(t, ctx)
+        t.foco = t.vehiculo  # el encuadre no importa aquí: toda la foto es la zona
         antes = np.asarray(t.imagen).copy()
         pr.QuitarPersonas().aplicar(t, ctx)
-        r, despues = t.registro[-1], np.asarray(t.imagen)
-        self.assertEqual((r["metodo"], r["quitadas"], r["tapanVehiculo"], r["motos"], r["visibles"]), ("mascaras", 1, 1, 1, 1))
-        vehiculo = np.zeros((600, 800), bool); vehiculo[200:450, 200:600] = True; vehiculo[300:450, 380:420] = False
+        return t, ctx, antes, np.asarray(t.imagen)
+
+    def test_etapas_borra_solo_a_la_persona_confirmada_y_separable(self):
+        import numpy as np
+        t, ctx, antes, despues = self.correr()
+        r = t.registro[-1]
+        self.assertEqual((r["candidatas"], r["vehiculos"], r["noConfirmadas"], r["tapanVehiculo"], r["quitadas"], r["visibles"]),
+                         (4, 1, 1, 1, 1, 2), r)
+        vehiculo = (antes == GRIS).all(axis=2)
+        self.assertEqual(r["metodo"], "mascaras")
         self.assertTrue(np.array_equal(antes[vehiculo], despues[vehiculo]), "ni un píxel del vehículo cambia")
-        self.assertFalse((despues[150:450, 615:655] == (220, 20, 20)).all(axis=2).any(), "la persona de al lado ya no está")
-        self.assertTrue((despues[300:450, 380:420] == (220, 20, 20)).all(), "la de delante no se toca: borrarla inventaría el carro")
-        self.assertTrue(np.array_equal(antes[380:450, 50:110], despues[380:450, 50:110]), "la moto no se borra")
+        self.assertFalse((despues[250:450, 610:650] == ROJO).all(axis=2).any(), "la persona de al lado ya no está")
+        self.assertTrue((despues[300:450, 380:420] == ROJO).all(), "la de delante no se toca: borrarla inventaría el carro")
+        self.assertTrue(np.array_equal(antes[380:450, 50:110], despues[380:450, 50:110]), "la moto (de cerca, moto) no se borra")
+        self.assertTrue((despues[60:120, 700:740] == AMARILLO).all(), "lo que no se confirma no se borra")
         self.assertIsNone(ctx._segmentador, "SAM se suelta después de las máscaras (memoria del teléfono)")
         self.assertIsNone(ctx._relleno, "LaMa se suelta después de borrar")
+
+    def test_dos_personas_superpuestas_se_borran_juntas(self):
+        t, _, antes, despues = self.correr(pareja=True)
+        r = t.registro[-1]
+        self.assertEqual((r["candidatas"], r["quitadas"], r.get("personaSigue", 0)), (5, 2, 0), r)
+        self.assertFalse(((despues == ROJO2).all(axis=2)).any(), "ni rastro de la segunda persona")
+
+    def test_el_protagonista_que_no_se_ve_de_cerca_no_deshace_el_borrado(self):
+        from PIL import Image
+        import numpy as np
+        # Escena chica: la persona junto al borde del carro; de cerca solo entra una franja del carro (que el detector de
+        # colores no encuentra si se la tapa con fondo): el protagonista se protege igual, pero no se exige «volver a verlo»
+        det = DetectorPorColor()
+        original = det.detectar_escena
+        det.detectar_escena = lambda im, *a, **k: (lambda v, p, o: (v, p, o if im.width >= det.entera else []))(*original(im))
+        t, _, antes, despues = self.correr(detector=det)
+        r = t.registro[-1]
+        self.assertEqual((r["quitadas"], r.get("objetoPerdido", 0)), (1, 0), r)
+        vehiculo = (antes == GRIS).all(axis=2)
+        self.assertTrue(np.array_equal(antes[vehiculo], despues[vehiculo]))
+
+    def test_un_objeto_que_solo_ve_una_mirada_no_cuenta(self):
+        t, _, antes, despues = self.correr(detector=DetectorPorColor(fantasma_de_cerca=True))
+        r = t.registro[-1]
+        self.assertEqual((r["quitadas"], r["dudosas"]), (1, 0), r)  # el «objeto» fantasma no impide borrar a la de al lado
+
+    def test_si_la_persona_sigue_ahi_el_borrado_se_deshace(self):
+        import numpy as np
+        t, _, antes, despues = self.correr(relleno=tuple(v / 255 for v in ROJO))  # «relleno» rojo: la persona no se fue
+        r = t.registro[-1]
+        self.assertEqual((r["quitadas"], r["sinVerificar"]), (0, 1))
+        self.assertTrue(np.array_equal(antes, despues), "un borrado que no se pudo comprobar no deja rastro")
+
+    def test_si_un_vehiculo_deja_de_verse_el_borrado_se_deshace(self):
+        import numpy as np
+        # el relleno pinta (51, 51, 51): cuando aparece, el detector de prueba deja de ver vehículos
+        t, _, antes, despues = self.correr(detector=DetectorPorColor(sin_protegidos_si=(51, 51, 51)))
+        r = t.registro[-1]
+        self.assertEqual((r["quitadas"], r["sinVerificar"]), (0, 1))
+        self.assertTrue(np.array_equal(antes, despues))
+
+    def test_sin_fondo_alrededor_no_se_borra(self):
+        import numpy as np
+        pr = self.pr
+        m = np.zeros((600, 800), bool)
+        m[250:450, 610:650] = True
+        self.assertTrue(pr.hay_fondo_alrededor(m))
+        grande = np.zeros_like(m); grande[100:500, 300:500] = True  # 400 px × 2,2 no entra en 600
+        borde = np.zeros_like(m); borde[300:400, 760:800] = True  # la foto la corta
+        self.assertFalse(pr.hay_fondo_alrededor(grande))
+        self.assertFalse(pr.hay_fondo_alrededor(borde))
+
+    def test_mascara_poco_fiable_no_se_borra(self):
+        import numpy as np
+        t, _, antes, despues = self.correr(calidad=0.5)
+        r = t.registro[-1]
+        self.assertEqual((r["quitadas"], r["dudosas"]), (0, 2), r)  # las dos confirmadas: SAM no está seguro de sus máscaras
+        self.assertTrue(np.array_equal(antes, despues))
 
     def test_modelo_esperado_se_comprueba_una_vez_y_de_nuevo_si_cambia(self):
         import hashlib
