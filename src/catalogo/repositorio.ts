@@ -16,7 +16,22 @@ import { normalizarUnidad, type Unidad } from './inventario'
 /** Dónde está cada foto: solo en el teléfono, en la cola, subiendo, o recibida y verificada (sha256) por el servidor. */
 export type EstadoFoto = 'local' | 'pendiente' | 'subiendo' | 'verificada'
 /** `ancho`/`alto`: medidas de la foto original (las da el servidor). `encuadre`: dónde está el vehículo (objetos.ts). */
-export interface Foto { id: string; placa: string; orden: number; url: string; sha256?: string | null; huella?: string | null; estado?: EstadoFoto; ancho?: number; alto?: number; encuadre?: Encuadre | null }
+export interface Foto { id: string; placa: string; orden: number; url: string; sha256?: string | null; huella?: string | null; estado?: EstadoFoto; ancho?: number; alto?: number; encuadre?: Encuadre | null; procesada?: FotoProcesada | null }
+/** Versión para Marketplace que prepara el servidor (v0.35: encuadre, personas fuera, tamaño). null/ausente: el servidor no la hace. */
+export type FotoProcesada =
+  | { estado: 'pendiente'; actualizando?: boolean }
+  | { estado: 'error'; error: string }
+  | { estado: 'lista'; url: string; ancho?: number; alto?: number; recortada: boolean; personasQuitadas: number; personasFuera: number; personasVisibles: number }
+/** Estado de la automatización (GET /catalogo/automatizacion). */
+export interface Automatizacion {
+  cadena: { activa: boolean; firma: string | null; pasos: { nombre: string; descripcion?: string; version: number; aviso?: string | null }[] }
+  fotos: { listas: number; pendientes: number; errores: number; personasVisibles: number; personasQuitadas: number }
+  entrada: { activa: boolean; ultimaRevision: string | null; ultimoError: string | null; cuentas: Record<string, number>
+    problemas: { ruta: string; placa: string | null; estado: string; motivo: string; detalle: string | null; momento: string }[]
+    ultimaRecibida: { momento: string; placa: string } | null }
+}
+/** El ZIP con las fotos listas para Marketplace de un vehículo (las pendientes no van). */
+export interface ZipMarketplace { blob: Blob; nombre: string; listas: number; pendientes: number }
 /** Dos teléfonos cambiaron el mismo dato: se elige campo por campo (nunca gana solo el último). */
 export interface Conflicto { id: string; placa: string; mia: Unidad; servidor: Unidad | null; campos: string[]; mensaje: string; propuesta: Unidad | null }
 /** Un cambio que el servidor no aceptó: NO se borra (la foto y los datos siguen en el teléfono) hasta que la persona decide. */
@@ -50,9 +65,21 @@ export interface Repositorio {
   descartar?(id: string): Promise<void>
   papelera?(): Promise<Quitado[]>
   devolver?(placa: string, quitado: string): Promise<void>
+  /** Solo con servidor: ZIP de las fotos listas para Marketplace y estado de la automatización. */
+  zipMarketplace?(placa: string): Promise<ZipMarketplace>
+  automatizacion?(): Promise<Automatizacion>
 }
 
 export const MAX_FOTOS = contrato.limites.fotosPorVehiculo
+
+/** Cuántas fotos del vehículo están listas para Marketplace (null: el servidor no las prepara o son fotos locales). */
+export function resumenMarketplace(fotos: Foto[]) {
+  const con = fotos.filter((f) => f.procesada)
+  if (!con.length) return null
+  const cuenta = (e: string) => con.filter((f) => f.procesada!.estado === e).length
+  const visibles = con.reduce((n, f) => n + (f.procesada!.estado === 'lista' ? f.procesada!.personasVisibles : 0), 0)
+  return { listas: cuenta('lista'), pendientes: cuenta('pendiente') + (fotos.length - con.length), errores: cuenta('error'), visibles }
+}
 
 /** Reduce la foto (lado mayor 1600 px, JPEG): el PDF pesa poco y se ve nítido. */
 export async function prepararFoto(archivo: Blob): Promise<Blob> {
@@ -252,7 +279,8 @@ let secuencia = 0
 export function repositorioServidor(c: ConfigServidor): Repositorio {
   const base = c.url.replace(/\/+$/, '')
   const cliente = crypto.randomUUID()
-  const absoluta = (f: Foto): Foto => ({ ...f, url: /^https?:/.test(f.url) ? f.url : base + f.url })
+  const urlServidor = (u: string) => (/^https?:/.test(u) ? u : base + u)
+  const absoluta = (f: Foto): Foto => ({ ...f, url: urlServidor(f.url), ...(f.procesada?.estado === 'lista' ? { procesada: { ...f.procesada, url: urlServidor(f.procesada.url) } } : {}) })
   let alCambiarUI: ((e: Evento) => void) | null = null
   let alEstadoUI: ((e: EstadoConexion) => void) | null = null
   let espejo: Espejo | null = null
@@ -607,6 +635,18 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     },
     async papelera() {
       return pedir<Quitado[]>('/catalogo/papelera')
+    },
+    async zipMarketplace(placa) {
+      const r = await pedirCrudo(`/fotos/${placa}/marketplace.zip`, {}, 120000)
+      if (!r.ok) {
+        const d = (await r.json().catch(() => null)) as { error?: string } | null
+        throw new Error(d?.error ?? `El servidor respondió ${r.status}`)
+      }
+      return { blob: await r.blob(), nombre: /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') ?? '')?.[1] ?? `${placa}-marketplace.zip`,
+        listas: Number(r.headers.get('X-Fotos-Listas') ?? 0), pendientes: Number(r.headers.get('X-Fotos-Pendientes') ?? 0) }
+    },
+    async automatizacion() {
+      return pedir<Automatizacion>('/catalogo/automatizacion')
     },
     async devolver(placa, quitado) {
       await pedir(`/catalogo/papelera/${placa}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Operacion': crypto.randomUUID() }, body: JSON.stringify({ quitado }) })

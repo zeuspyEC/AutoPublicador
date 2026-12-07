@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { UNIDAD_VACIA, type Unidad } from './inventario'
-import { camposDistintos, combinar } from './repositorio'
+import { camposDistintos, combinar, resumenMarketplace, type Foto } from './repositorio'
 
 const u = (cambios: Partial<Unidad> = {}): Unidad => ({ ...UNIDAD_VACIA, placa: 'TST4567', precio: 5000, agregado: '2026-11-29T00:00:00Z', ...cambios })
 
@@ -50,5 +50,17 @@ describe('datos que pone el sistema', () => {
     const { unida, choques } = combinar(mia, o, srv)
     expect(choques).toEqual([])
     expect([unida.precio, unida.agregado, (unida.consulta as unknown as { consultado: string }).consultado]).toEqual([4300, '2026-12-03T02:40:34.050Z', 'b'])
+  })
+})
+
+describe('fotos para Marketplace (v0.35): solo cuentan como listas las que el servidor terminó', () => {
+  const f = (id: string, procesada?: Foto['procesada']): Foto => ({ id, placa: 'TST4567', orden: 0, url: `/fotos/TST4567/${id}.jpg`, procesada })
+  const lista = (personasVisibles = 0): Foto['procesada'] => ({ estado: 'lista', url: '/x', recortada: true, personasQuitadas: 0, personasFuera: 0, personasVisibles })
+  it('sin datos del servidor (fotos locales o servidor anterior) no se muestra nada', () => {
+    expect(resumenMarketplace([f('a'), f('b')])).toBeNull()
+  })
+  it('pendientes, con error y con alguien junto al vehículo se cuentan aparte', () => {
+    expect(resumenMarketplace([f('a', lista()), f('b', lista(1)), f('c', { estado: 'pendiente' }), f('d', { estado: 'error', error: 'x' }), f('e')]))
+      .toEqual({ listas: 2, pendientes: 2, errores: 1, visibles: 1 }) // «e» (recién subida, aún sin estado) cuenta como pendiente
   })
 })
