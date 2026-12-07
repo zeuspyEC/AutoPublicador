@@ -51,8 +51,10 @@
 | FOT-19 | Bajar las fotos una por una para publicarlas | ZIP por vehículo solo con las listas, nombres ordenados | Srv, App | FOT-18 | B | Automatizacion | ✔ 0.35 |
 | FOT-20 | Borrar personas pesa (SAM 2.1 + LaMa) | Opcional con `autopublicador relleno`; modelos cargados de a uno y soltados tras cada foto | Cmd, Srv | FOT-18 | M | S7 (carpeta de prueba): pico 1,1 GB, 85-175 s por foto con personas | ◐ 0.36 medido; instalar lo decide el dueño |
 | FOT-21 | Personas junto al vehículo quedaban (la máscara era una caja) | SAM 2.1 tiny: máscara del vehículo y de cada persona; se borra solo la persona; vehículo restaurado byte a byte; la que lo tapa no se borra («Revisar») | Srv | FOT-18 | A | 26 fotos reales: 18 borradas (antes 11), 0 píxeles del vehículo cambiados + PersonasConMascaras | ✔ 0.36 |
-| FOT-22 | Motos tomadas por «personas» (y borradas) | Persona con IoU > 0,4 contra una moto detectada no es persona | Srv | FOT-21 | B | 5 casos reales (IoU 0,50-0,75 vs ≤ 0,17 personas reales) | ✔ 0.36 |
+| FOT-22 | Motos tomadas por «personas» (y borradas) | ~~Regla IoU > 0,4 con una moto~~ (0.36, ajustada a nuestras fotos) → reemplazada por la segunda mirada de cerca (FOT-24) | Srv | FOT-21 | B | 6 casos reales + COCO | ✔ 0.37 |
 | FOT-23 | ¿Encuadrar con la máscara del vehículo en vez de la caja? | Medido en 231 fotos: ningún recorte actual corta el vehículo (ni 0,1 %) | Srv | FOT-21 | B | 231 fotos reales | ✖ no hace falta |
+| FOT-24 | Se detectaba y borraba todo a la vez: falsos positivos y daños en fotos nuevas | Borrado por etapas: escena → segunda mirada de cerca → objetos confirmados por las dos miradas → SAM por objeto → LaMa → comprobación que deshace; ante la duda, no borra | Srv | FOT-21 | A | 26 reales + COCO (130 diseño, 126 reserva nunca vistas): 0 personas a medias sin aviso | ✔ 0.37 |
+| FOT-25 | Vehículo de fondo que una sola mirada detecta puede quedar rehecho tras borrar a una persona | Protegerlo igual (más seguro, ~la mitad de borrados) o dejarlo así | Srv | FOT-24 | M | Fotos reales 03 y 12 | ◇ decide el dueño |
 | FOT-12 | Fotos sin archivo o archivos sin registro pasaban inadvertidos | Detectados en la revisión | Srv | — | B | Srv | ✔ 0.22 |
 
 ## RES · Respaldos y recuperación
