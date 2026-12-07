@@ -35,3 +35,6 @@ servidor/.wrangler/
 
 # Resultados de las pruebas de punta a punta (capturas e informes locales)
 pruebas/e2e/salida/
+
+# Modelos de IA (se bajan aparte y se comprueba su SHA-256)
+servidor-local/modelos/

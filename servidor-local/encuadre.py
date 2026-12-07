@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover - depende del equipo
 
 # Clases de COCO que son vehículos: 2 carro, 3 moto, 5 bus, 7 camión/camioneta
 VEHICULOS = {2: "carro", 3: "moto", 5: "bus", 7: "camioneta"}
+PERSONA = 0  # clase 0 de COCO: la usa procesado.py para quitar a las personas de las fotos para Marketplace
 VERSION_ENCUADRE = 3  # sube si cambia el criterio: las fotos se vuelven a analizar (una vez). 2: de cerca y de fondo · 3: de cerca desde 0,3
 PUNTAJE_MINIMO = 0.6  # ver protagonista()
 PUNTAJE_PRINCIPAL = 0.45  # vehículo grande, entero y central (ver protagonista())
@@ -83,6 +84,12 @@ class Detector:
 
     def detectar(self, img: "Image.Image", minimo: float = 0.25) -> list[Deteccion]:
         """Vehículos de la imagen (coordenadas en píxeles de esa imagen), de mayor a menor puntaje."""
+        return self.detectar_todo(img, minimo)[0]
+
+    def detectar_todo(self, img: "Image.Image", minimo: float = 0.25, minimo_personas: float = 0.35) -> tuple[list[Deteccion], list[Deteccion]]:
+        """(vehículos, personas) con UNA sola pasada del modelo. Los vehículos se eligen exactamente igual que antes (solo
+        compiten las clases de vehículo); las personas se leen aparte de la misma salida (clase 0 de COCO), así el encuadre
+        no cambia por buscar personas."""
         img = img.convert("RGB")
         r = min(self.lado / img.width, self.lado / img.height)
         chica = img.resize((max(1, round(img.width * r)), max(1, round(img.height * r))), Image.BILINEAR)
@@ -96,15 +103,17 @@ class Detector:
         cajas[:, :2] = centro - tam / 2
         cajas[:, 2:] = centro + tam / 2
         cajas /= r
-        clases = np.array(sorted(VEHICULOS))
-        puntajes = salida[:, 4:5] * salida[:, 5 + clases]  # objeto × clase, solo vehículos
-        mejor = puntajes.argmax(1)
-        puntaje = puntajes[np.arange(len(mejor)), mejor]
-        quedan = puntaje >= minimo
-        cajas, puntaje, clase = cajas[quedan], puntaje[quedan], clases[mejor[quedan]]
-        orden = _nms(cajas, puntaje, 0.45)
-        return [Deteccion(*map(float, np.clip(cajas[i], 0, [img.width, img.height, img.width, img.height])), float(puntaje[i]), int(clase[i]))
-                for i in orden]
+        limite = [img.width, img.height, img.width, img.height]
+
+        def elegir(clases: "np.ndarray", umbral: float) -> list[Deteccion]:
+            puntajes = salida[:, 4:5] * salida[:, 5 + clases]  # objeto × clase, solo las clases pedidas
+            mejor = puntajes.argmax(1)
+            puntaje = puntajes[np.arange(len(mejor)), mejor]
+            quedan = puntaje >= umbral
+            c, p, k = cajas[quedan], puntaje[quedan], clases[mejor[quedan]]
+            return [Deteccion(*map(float, np.clip(c[i], 0, limite)), float(p[i]), int(k[i])) for i in _nms(c, p, 0.45)]
+
+        return elegir(np.array(sorted(VEHICULOS)), minimo), elegir(np.array([PERSONA]), minimo_personas)
 
 
 def _nms(cajas, puntajes, umbral: float) -> list[int]:
