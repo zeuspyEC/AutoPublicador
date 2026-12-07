@@ -28,6 +28,11 @@ except ImportError:  # pragma: no cover - depende del equipo
 # Clases de COCO que son vehículos: 2 carro, 3 moto, 5 bus, 7 camión/camioneta
 VEHICULOS = {2: "carro", 3: "moto", 5: "bus", 7: "camioneta"}
 PERSONA = 0  # clase 0 de COCO: la usa procesado.py para quitar a las personas de las fotos para Marketplace
+# Lo que el borrado de personas nunca puede tocar (procesado.py): TODO objeto que el detector reconozca (vehículos, bicis,
+# animales, bancos, señales, macetas…), menos la persona y lo que la persona lleva puesto o en la mano (la supercategoría
+# «accesorio» de COCO: mochila 24, paraguas 25, bolso 26, corbata 27, maleta 28), que se va con ella.
+ACCESORIOS = {24, 25, 26, 27, 28}
+PROTEGIDOS = sorted(set(range(80)) - {PERSONA} - ACCESORIOS)
 VERSION_ENCUADRE = 3  # sube si cambia el criterio: las fotos se vuelven a analizar (una vez). 2: de cerca y de fondo · 3: de cerca desde 0,3
 PUNTAJE_MINIMO = 0.6  # ver protagonista()
 PUNTAJE_PRINCIPAL = 0.45  # vehículo grande, entero y central (ver protagonista())
@@ -90,6 +95,11 @@ class Detector:
         """(vehículos, personas) con UNA sola pasada del modelo. Los vehículos se eligen exactamente igual que antes (solo
         compiten las clases de vehículo); las personas se leen aparte de la misma salida (clase 0 de COCO), así el encuadre
         no cambia por buscar personas."""
+        v, p, _ = self.detectar_escena(img, minimo, minimo_personas)
+        return v, p
+
+    def detectar_escena(self, img: "Image.Image", minimo: float = 0.25, minimo_personas: float = 0.35) -> tuple[list[Deteccion], list[Deteccion], list[Deteccion]]:
+        """Como detectar_todo, más los objetos PROTEGIDOS (todo lo que no es persona ni accesorio) de la misma pasada."""
         img = img.convert("RGB")
         r = min(self.lado / img.width, self.lado / img.height)
         chica = img.resize((max(1, round(img.width * r)), max(1, round(img.height * r))), Image.BILINEAR)
@@ -113,7 +123,7 @@ class Detector:
             c, p, k = cajas[quedan], puntaje[quedan], clases[mejor[quedan]]
             return [Deteccion(*map(float, np.clip(c[i], 0, limite)), float(p[i]), int(k[i])) for i in _nms(c, p, 0.45)]
 
-        return elegir(np.array(sorted(VEHICULOS)), minimo), elegir(np.array([PERSONA]), minimo_personas)
+        return elegir(np.array(sorted(VEHICULOS)), minimo), elegir(np.array([PERSONA]), minimo_personas), elegir(np.array(PROTEGIDOS), minimo)
 
 
 def _nms(cajas, puntajes, umbral: float) -> list[int]:
