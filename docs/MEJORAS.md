@@ -49,8 +49,10 @@
 | FOT-17 | Pasar las fotos de la cámara al catálogo era a mano, vehículo por vehículo | Carpeta compartida (Syncthing) vigilada por el servidor: crea el vehículo, no duplica, quita el GPS | Srv, Cmd, App | FOT-01 | M | Entrada + Automatizacion | ✔ 0.35 (○ enlazar el equipo del dueño) |
 | FOT-18 | Cada foto había que recortarla y limpiarla para Marketplace | Cadena de pasos en segundo plano: encuadre 4:3 adaptado a cada foto, personas fuera o borradas, tamaño final, con registro por foto | Srv | FOT-13 | M | Procesado + 317 fotos reales (PC y S7: 317 listas, 0 errores, 0,94 s/foto) | ✔ 0.35 |
 | FOT-19 | Bajar las fotos una por una para publicarlas | ZIP por vehículo solo con las listas, nombres ordenados | Srv, App | FOT-18 | B | Automatizacion | ✔ 0.35 |
-| FOT-20 | Borrar personas pesa (LaMa, ~1 GB por foto) | Opcional con `autopublicador relleno`; medir en el S7 antes de dejarlo | Cmd | FOT-18 | M | Real en el teléfono | ○ |
-| FOT-21 | Una persona delante del vehículo no se puede borrar sin tocarlo | Segmentar el vehículo píxel a píxel como paso nuevo de la cadena | Srv | FOT-18 | A | Fotos reales | ◇ |
+| FOT-20 | Borrar personas pesa (SAM 2.1 + LaMa) | Opcional con `autopublicador relleno`; modelos cargados de a uno y soltados tras cada foto | Cmd, Srv | FOT-18 | M | S7 (carpeta de prueba): pico 1,1 GB, 85-175 s por foto con personas | ◐ 0.36 medido; instalar lo decide el dueño |
+| FOT-21 | Personas junto al vehículo quedaban (la máscara era una caja) | SAM 2.1 tiny: máscara del vehículo y de cada persona; se borra solo la persona; vehículo restaurado byte a byte; la que lo tapa no se borra («Revisar») | Srv | FOT-18 | A | 26 fotos reales: 18 borradas (antes 11), 0 píxeles del vehículo cambiados + PersonasConMascaras | ✔ 0.36 |
+| FOT-22 | Motos tomadas por «personas» (y borradas) | Persona con IoU > 0,4 contra una moto detectada no es persona | Srv | FOT-21 | B | 5 casos reales (IoU 0,50-0,75 vs ≤ 0,17 personas reales) | ✔ 0.36 |
+| FOT-23 | ¿Encuadrar con la máscara del vehículo en vez de la caja? | Medido en 231 fotos: ningún recorte actual corta el vehículo (ni 0,1 %) | Srv | FOT-21 | B | 231 fotos reales | ✖ no hace falta |
 | FOT-12 | Fotos sin archivo o archivos sin registro pasaban inadvertidos | Detectados en la revisión | Srv | — | B | Srv | ✔ 0.22 |
 
 ## RES · Respaldos y recuperación
