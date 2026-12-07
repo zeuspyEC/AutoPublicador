@@ -67,6 +67,7 @@ vehículos en el teléfono, **«Pasar N de este teléfono al servidor»** (no bo
 | `AP_ENTRADA` | `datos/../entrada` | Carpeta compartida que se vigila (una carpeta por vehículo con la placa en el nombre); vacía la apaga. Si no existe, no se hace nada |
 | `AP_PROCESAR` | `1` | Prepara las fotos para Marketplace en segundo plano (necesita Pillow y numpy); `0` lo apaga |
 | `AP_RELLENO` | `1` | Borrar personas con el modelo LaMa si está en `modelos/lama_fp32.onnx` (o `AP_MODELO_RELLENO`); `0` no lo usa aunque esté |
+| `AP_SEGMENTACION` | `1` | Separar píxel a píxel vehículo y personas con SAM 2.1 tiny si está en `modelos/sam2.1-tiny/` (`encoder.onnx` + `decoder.onnx`, o `AP_MODELO_SEGMENTACION`); sin él se borra por cajas y las personas junto al vehículo quedan «Revisar»; `0` no lo usa |
 
 **Pasos de la cadena** (`datos/procesado.json`, opcional): `{"pasos": {"personas": false}, "ajustes": {"encuadre": {"proporcion": [1, 1]}, "tamano": {"ladoMaximo": 1600}}}`.
 `analisis` y `tamano` no se apagan. Cambiar algo (o instalar un modelo) cambia la firma de la cadena y las fotos se rehacen solas.
