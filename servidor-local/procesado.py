@@ -7,8 +7,11 @@ final de la cadena, así que un paso nuevo (luz, nitidez, perspectiva…) mejora
     analisis  → dónde están el vehículo protagonista y las personas (YOLOX, el mismo detector y criterio del encuadre)
     encuadre  → recorte inteligente: el vehículo entero y centrado en proporción 4:3, moviendo el recorte para dejar
                 fuera a las personas cuando se puede; sin vehículo claro (interior, motor, detalle) → foto completa
-    personas  → las que quedan dentro del recorte y NO tocan el vehículo se borran y se rellena el fondo (LaMa, opcional);
-                las que tocan el vehículo no se tocan (nunca se inventa una parte del carro) y quedan anotadas
+    personas  → segmentación a nivel de píxel (SAM 2.1, v0.36): una máscara para el vehículo (zona protegida) y otra para
+                cada persona; se borran SOLO los píxeles de la persona fuera del vehículo y LaMa rellena ese hueco; el
+                vehículo vuelve byte a byte de la original. Si la persona TAPA el vehículo (borrarla obligaría a inventar
+                una parte del carro) o no se pudo separar, no se toca y la foto queda «Revisar». Después se vuelve a
+                buscar personas en lo borrado: si el detector todavía ve una, también queda «Revisar».
     tamano    → aplica el recorte, lado mayor de 2048 px como máximo (nunca se agranda), JPEG sin metadatos
 
 Agregar un paso = una clase con `nombre`, `version`, `descripcion` y `aplicar(trabajo, contexto)` en la lista PASOS.
@@ -44,6 +47,15 @@ except ImportError:  # pragma: no cover - depende del equipo
 RELLENO_SHA256 = "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"
 RELLENO_URL = "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
 LADO_RELLENO = 512  # el modelo trabaja en 512 × 512
+# SAM 2.1 Hiera-tiny (Meta, Apache-2.0), exportado a ONNX por cstr (huggingface.co/cstr/sam2.1-hiera-tiny-ONNX; conversión
+# de formato verificada contra PyTorch). Va en modelos/sam2.1-tiny/. Opcional, junto con el relleno: sin él, el borrado
+# usa cajas y no toca a las personas junto al vehículo. Elegido tras compararlo con Grounding DINO, detectron2, YOLO-seg y
+# MobileSAM (licencias, peso y CPU): bitácora v0.36.0.
+SEGMENTADOR_SHA256 = {"encoder.onnx": "4fda6e68561e27808cedffa8689749a622bba5f11ba66f4ca4e3a8a9f6360db5",
+                      "decoder.onnx": "0ae944e08e55814c19afa4d143ef07b1a3dbad2decd77c15ec3ab220b9f57247"}
+SEGMENTADOR_URL = "https://huggingface.co/cstr/sam2.1-hiera-tiny-ONNX/resolve/main/"
+LADO_SEGMENTACION = 1024  # el codificador ve la foto a 1024 × 1024
+MEDIA_SAM, DESVIO_SAM = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 
 PROPORCION = (4, 3)  # ancho : alto de las fotos con vehículo (Marketplace las muestra apaisadas)
 LADO_MAXIMO = 2048
@@ -52,6 +64,12 @@ ACERCAMIENTO_MAXIMO = 2.0  # el recorte nunca es menor que la mitad de la foto (
 AIRE = (0.82, 0.80)  # el vehículo ocupa como mucho el 82 % del ancho y el 80 % del alto del recorte (que respire)
 ROCE_MAXIMO = 0.25  # una persona que apenas roza la caja del vehículo (≤ 25 % de ella dentro) se borra igual, sin tocar el vehículo
 PUNTAJE_PERSONA = 0.45  # medido con las 317 fotos reales: por debajo aparecen asientos y sombras
+# Medido con las 26 fotos con vehículo y personas (v0.36): las motos estacionadas contra la pared salen como «persona» con
+# 0,45-0,50, siempre encima de una detección «moto» (IoU 0,50-0,75); las personas reales, nunca más de 0,17. Por encima de
+# 0,4 es la moto: no se borra (se borraría parte de otra moto) ni cuenta para «Revisar».
+MOTO_NO_PERSONA = 0.4
+SOLAPE_DUDOSO = 0.05  # más del 5 % de la persona dentro de la máscara del vehículo: SAM no los separó; no se toca
+TAPA_VEHICULO = 0.03  # más del 3 % de la persona con vehículo a ambos lados (fila o columna): está DELANTE del carro
 MAX_PIXELES = enc.MAX_PIXELES
 
 
@@ -70,6 +88,7 @@ class Trabajo:
     vehiculo: Caja | None = None  # caja del vehículo protagonista (sin margen)
     foco: Caja | None = None  # lo que siempre debe verse (vehículo con margen, como el encuadre de la app)
     personas: list[tuple[Caja, float]] = field(default_factory=list)
+    motos: list[Caja] = field(default_factory=list)  # motos que vio el detector (para descartar personas que son motos)
     recorte: Caja | None = None  # None = foto completa
     registro: list[dict] = field(default_factory=list)  # qué hizo cada paso (se guarda con la foto)
 
@@ -85,12 +104,18 @@ class Trabajo:
 class Contexto:
     """Lo que los pasos comparten y se carga UNA vez (en el hilo de la cadena): el detector y el modelo de relleno."""
 
-    def __init__(self, ruta_detector: Path | None, ruta_relleno: Path | None = None, hilos: int = 2):
+    def __init__(self, ruta_detector: Path | None, ruta_relleno: Path | None = None, hilos: int = 2, ruta_segmentador: Path | None = None):
         self.ruta_detector = ruta_detector if ruta_detector and ruta_detector.exists() and enc.disponible() else None
         self.ruta_relleno = ruta_relleno if ruta_relleno and ruta_relleno.exists() and disponible() else None
+        self.ruta_segmentador = ruta_segmentador if ruta_segmentador and all((ruta_segmentador / n).exists() for n in SEGMENTADOR_SHA256) and disponible() else None
         self.hilos = hilos
         self._detector = None
         self._relleno = None
+        self._segmentador = None
+
+    @property
+    def hay_segmentador(self) -> bool:
+        return self.ruta_segmentador is not None
 
     @property
     def hay_detector(self) -> bool:
@@ -115,6 +140,21 @@ class Contexto:
             except Exception as ex:
                 raise enc.ErrorModelo(f"relleno: {ex}") from ex
         return self._relleno
+
+    def liberar_pesados(self) -> None:
+        """Suelta SAM y LaMa (~1 GB juntos). Solo ~8 % de las fotos los usa: en el teléfono no pueden quedar cargados junto al
+        detector (medido en el S7: con los tres a la vez Android cerró el proceso). Se vuelven a cargar cuando hagan falta."""
+        self._segmentador = self._relleno = None
+        import gc
+        gc.collect()
+
+    def segmentador(self):
+        if self._segmentador is None and self.ruta_segmentador:
+            try:
+                self._segmentador = Segmentador(self.ruta_segmentador, self.hilos)
+            except Exception as ex:
+                raise enc.ErrorModelo(f"segmentador: {ex}") from ex
+        return self._segmentador
 
 
 class Paso(Protocol):
@@ -147,6 +187,7 @@ class Analisis:
             f = enc.foco_de(p, chica.width, chica.height)
             t.foco = (f["x"] * t.ancho, f["y"] * t.alto, (f["x"] + f["w"]) * t.ancho, (f["y"] + f["h"]) * t.alto)
         t.personas = [((d.x1 * k, d.y1 * k, d.x2 * k, d.y2 * k), d.puntaje) for d in personas if d.puntaje >= PUNTAJE_PERSONA]
+        t.motos = [(d.x1 * k, d.y1 * k, d.x2 * k, d.y2 * k) for d in vehiculos if enc.VEHICULOS.get(d.clase) == "moto"]
         t.registro.append({"paso": self.nombre, "vehiculo": enc.VEHICULOS[p.clase] if p else None,
                            "puntaje": round(p.puntaje, 3) if p else None, "personas": len(t.personas)})
 
@@ -173,8 +214,8 @@ class Encuadre:
 
 
 class QuitarPersonas:
-    nombre, version = "personas", 1
-    descripcion = "Borra a las personas que quedan en la foto sin tocar el vehículo y rellena el fondo (LaMa)"
+    nombre, version = "personas", 2
+    descripcion = "Borra a las personas píxel a píxel sin tocar el vehículo (SAM 2.1 separa vehículo y personas; LaMa rellena el fondo)"
 
     def aplicar(self, t: Trabajo, ctx: Contexto) -> None:
         if t.foco is None or not t.personas:  # sin vehículo no se toca nada: en interiores el detector ve «personas» en los asientos
@@ -182,16 +223,70 @@ class QuitarPersonas:
             return
         zona = t.recorte or (0.0, 0.0, float(t.ancho), float(t.alto))
         dentro = [c for c, _ in t.personas if area(interseccion(c, zona)) > 0.01 * area(c)]
-        # Si la persona está DELANTE o encima del vehículo, borrarla obligaría a inventar una parte del carro: se deja
-        junto = [c for c in dentro if t.vehiculo and area(interseccion(c, t.vehiculo)) > ROCE_MAXIMO * area(c)]
-        borrables = [c for c in dentro if c not in junto]
-        quitadas = 0
-        if borrables and ctx.hay_relleno:
-            for c in borrables:
+        motos = [c for c in dentro if any(iou(c, m) > MOTO_NO_PERSONA for m in t.motos)]
+        dentro = [c for c in dentro if c not in motos]
+        r = {"paso": self.nombre, "metodo": None, "quitadas": 0, "tapanVehiculo": 0, "dudosas": 0, "sinVerificar": 0, "motos": len(motos)}
+        if not dentro:
+            t.registro.append({**r, "visibles": 0})
+            return
+        if not ctx.hay_relleno:
+            t.registro.append({**r, "sinModelo": len(dentro), "visibles": len(dentro)})
+            return
+        if ctx.hay_segmentador and t.vehiculo:
+            self._con_mascaras(t, ctx, dentro, r)
+        else:  # sin segmentación: cajas (solo las que apenas rozan la caja del vehículo; las demás quedan visibles)
+            r["metodo"] = "cajas"
+            for c in dentro:
+                if t.vehiculo and area(interseccion(c, t.vehiculo)) > ROCE_MAXIMO * area(c):
+                    r["dudosas"] += 1
+                    continue
                 t.imagen = ctx.relleno().borrar(t.imagen, c, t.vehiculo)
-                quitadas += 1
-        t.registro.append({"paso": self.nombre, "quitadas": quitadas, "juntoAlVehiculo": len(junto),
-                           "sinModelo": 0 if ctx.hay_relleno else len(borrables), "visibles": len(dentro) - quitadas})
+                r["quitadas"] += 1
+        r["visibles"] = r["tapanVehiculo"] + r["dudosas"] + r["sinVerificar"]
+        t.registro.append(r)
+
+    def _con_mascaras(self, t: Trabajo, ctx: Contexto, personas: list[Caja], r: dict) -> None:
+        r["metodo"] = "mascaras"
+        # 1) Todas las máscaras con SAM; 2) se suelta SAM; 3) LaMa borra; 4) se suelta LaMa. Nunca los dos a la vez.
+        seg = ctx.segmentador()
+        seg.codificar(t.imagen)
+        vehiculo = seg.mascara(t.vehiculo)
+        mascaras = [(c, seg.mascara(c)) for c in personas]
+        seg.soltar()
+        ctx._segmentador = None
+        proteger = dilatar(vehiculo, max(2, round(t.ancho / 800)))  # 2-3 px de colchón alrededor de la carrocería
+        borrar: list[tuple[Caja, Any]] = []
+        for c, m in mascaras:
+            n = int(m.sum())
+            if n == 0 or (m & vehiculo).sum() > SOLAPE_DUDOSO * n:
+                r["dudosas"] += 1
+                continue
+            # Solo cuentan los píxeles que se borrarían (fuera del vehículo): los que la máscara de la persona pisa del carro
+            # (un espejo junto a ella, medido en la foto 23 de las reales) nunca se tocan y no significan que lo tape
+            if encerrados(m & ~proteger, vehiculo).sum() > TAPA_VEHICULO * n:
+                r["tapanVehiculo"] += 1
+                continue
+            borrar.append((c, dilatar(m, max(3, round((c[3] - c[1]) * 0.03))) & ~proteger))  # el borde de la persona, nunca el vehículo
+        del mascaras
+        borradas: list[Caja] = []
+        original = t.imagen
+        try:
+            for c, quitar in borrar:
+                t.imagen = ctx.relleno().borrar_mascara(t.imagen, quitar, proteger)
+                borradas.append(c)
+        finally:
+            ctx.liberar_pesados()
+        # Verificación: el vehículo quedó idéntico (siempre, por cómo se arma) y el detector ya no ve a nadie donde se borró
+        if borradas:
+            antes, despues = np.asarray(original), np.asarray(t.imagen)
+            if not np.array_equal(antes[proteger], despues[proteger]):  # pragma: no cover - sería un error de programación
+                raise RuntimeError("el borrado cambió píxeles del vehículo")
+            vistas = personas_en(ctx, t.imagen)
+            for c in borradas:
+                if any(iou(c, v) > 0.3 for v in vistas if not any(iou(v, m) > MOTO_NO_PERSONA for m in t.motos)):
+                    r["sinVerificar"] += 1
+                else:
+                    r["quitadas"] += 1
 
 
 class Tamano:
@@ -251,14 +346,15 @@ def pasos_activos(config: dict) -> list[Paso]:
 def firma(pasos: list[Paso], ctx: Contexto) -> str:
     """Identifica la cadena: pasos activos, sus versiones y ajustes, y qué modelos hay. Si cambia, se reprocesa."""
     partes = [{"paso": p.nombre, "v": p.version, **(p.config() if hasattr(p, "config") else {})} for p in pasos]
-    partes.append({"detector": ctx.hay_detector, "relleno": ctx.hay_relleno})
+    partes.append({"detector": ctx.hay_detector, "relleno": ctx.hay_relleno, "segmentador": ctx.hay_segmentador})
     return hashlib.sha256(json.dumps(partes, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def describir(pasos: list[Paso], ctx: Contexto) -> list[dict]:
     """Para la app y el panel: qué pasos corren y si les falta algo."""
     falta = {"analisis": None if ctx.hay_detector else "falta el modelo del detector",
-             "personas": None if ctx.hay_relleno else "sin modelo de relleno: las personas que no quedan fuera del recorte se ven"}
+             "personas": "sin modelo de relleno: las personas que no quedan fuera del recorte se ven" if not ctx.hay_relleno
+             else None if ctx.hay_segmentador else "sin segmentación: las personas junto al vehículo no se borran"}
     return [{"nombre": p.nombre, "version": p.version, "descripcion": p.descripcion, "aviso": falta.get(p.nombre)} for p in pasos]
 
 
@@ -299,6 +395,92 @@ def interseccion(a: Caja, b: Caja) -> Caja | None:
     return (x1, y1, x2, y2) if x2 > x1 and y2 > y1 else None
 
 
+def iou(a: Caja, b: Caja) -> float:
+    i = area(interseccion(a, b))
+    return i / (area(a) + area(b) - i) if i else 0.0
+
+
+# ───────────────────────────── Máscaras ─────────────────────────────
+
+def dilatar(m, r: int):
+    """Agranda una máscara r píxeles en todas direcciones (cuadrado de lado 2r+1, igual que MaxFilter). Separable y solo en
+    la ventana de la máscara: en una foto de 12 MP es cientos de veces más rápido que filtrar la foto entera."""
+    if r <= 0 or not m.any():
+        return m
+    ys, xs = np.nonzero(np.any(m, axis=1))[0], np.nonzero(np.any(m, axis=0))[0]
+    y1, y2 = max(0, ys[0] - r), min(m.shape[0], ys[-1] + r + 1)
+    x1, x2 = max(0, xs[0] - r), min(m.shape[1], xs[-1] + r + 1)
+    v = m[y1:y2, x1:x2]
+    h = v.copy()
+    for d in range(1, r + 1):  # horizontal
+        h[:, d:] |= v[:, :-d]
+        h[:, :-d] |= v[:, d:]
+    w = h.copy()
+    for d in range(1, r + 1):  # vertical
+        w[d:, :] |= h[:-d, :]
+        w[:-d, :] |= h[d:, :]
+    salida = np.zeros_like(m)
+    salida[y1:y2, x1:x2] = w
+    return salida
+
+
+def encerrados(persona, vehiculo):
+    """Píxeles de la persona con vehículo a ambos lados en su columna o en su fila: la persona está DELANTE del vehículo
+    (lo tapa). Detrás o al lado, el vehículo queda de un solo lado."""
+    arriba = np.maximum.accumulate(vehiculo, axis=0)
+    abajo = np.maximum.accumulate(vehiculo[::-1], axis=0)[::-1]
+    izquierda = np.maximum.accumulate(vehiculo, axis=1)
+    derecha = np.maximum.accumulate(vehiculo[:, ::-1], axis=1)[:, ::-1]
+    return persona & ((arriba & abajo) | (izquierda & derecha))
+
+
+def personas_en(ctx: Contexto, imagen) -> list[Caja]:
+    """Las personas que ve el detector en esta imagen (mismo tamaño y umbral que el análisis)."""
+    det = ctx.detector()
+    chica = imagen.copy()
+    chica.thumbnail((det.lado * 2, det.lado * 2))
+    k = imagen.width / chica.width
+    _, ps = det.detectar_todo(chica)
+    return [(d.x1 * k, d.y1 * k, d.x2 * k, d.y2 * k) for d in ps if d.puntaje >= PUNTAJE_PERSONA]
+
+
+class Segmentador:
+    """SAM 2.1 tiny: el codificador mira la foto una vez y el decodificador da la máscara de cada caja (vehículo o persona)."""
+
+    def __init__(self, carpeta: Path, hilos: int = 2):
+        for nombre, sha in SEGMENTADOR_SHA256.items():
+            if not modelo_esperado(carpeta / nombre, sha):
+                raise ValueError(f"{nombre} no es el modelo esperado (SHA-256)")
+        opciones = opciones_livianas(hilos)
+        import onnxruntime as ort
+        self.codificador = ort.InferenceSession(str(carpeta / "encoder.onnx"), opciones, providers=["CPUExecutionProvider"])
+        self.decodificador = ort.InferenceSession(str(carpeta / "decoder.onnx"), opciones, providers=["CPUExecutionProvider"])
+        self._vista = None
+
+    def soltar(self) -> None:
+        self.codificador = self.decodificador = self._vista = None
+
+    def codificar(self, imagen) -> None:
+        self.ancho, self.alto = imagen.size
+        chica = imagen.copy()
+        chica.thumbnail((LADO_SEGMENTACION, LADO_SEGMENTACION))
+        self.chica = chica.size
+        x = np.asarray(chica.resize((LADO_SEGMENTACION, LADO_SEGMENTACION), Image.BILINEAR), np.float32) / 255.0
+        x = ((x - np.array(MEDIA_SAM, np.float32)) / np.array(DESVIO_SAM, np.float32)).transpose(2, 0, 1)[None].astype(np.float32)
+        self._vista = self.codificador.run(None, {"image": x})
+        self.codificador = None  # ya no hace falta (110 MB): las máscaras solo usan el decodificador
+
+    def mascara(self, caja: Caja):
+        """Máscara (bool, tamaño de la foto) del objeto de esa caja."""
+        e, h0, h1 = self._vista
+        sx, sy = LADO_SEGMENTACION / self.ancho, LADO_SEGMENTACION / self.alto
+        puntos = np.array([[[caja[0] * sx, caja[1] * sy], [caja[2] * sx, caja[3] * sy]]], np.float32)
+        logits, _ = self.decodificador.run(None, {"image_embed": e, "high_res_0": h0, "high_res_1": h1, "point_coords": puntos,
+                                                  "point_labels": np.array([[2, 3]], np.int64)})
+        chica = Image.fromarray((logits[0, 0] > 0).astype(np.uint8) * 255).resize(self.chica, Image.BILINEAR)
+        return np.asarray(chica.resize((self.ancho, self.alto), Image.BILINEAR)) > 127
+
+
 def recorte_inteligente(ancho: int, alto: int, foco: Caja, personas: list[Caja], proporcion: float, vehiculo: Caja | None = None) -> Caja:
     """El recorte más chico de esa proporción que contiene el foco ENTERO (nunca corta el vehículo) y deja aire alrededor
     del vehículo (AIRE), sin acercar más de 2×; si la foto no da para esa proporción, la más cercana posible. Dentro del
@@ -336,46 +518,81 @@ def recorte_inteligente(ancho: int, alto: int, foco: Caja, personas: list[Caja],
 
 # ───────────────────────────── Relleno (LaMa) ─────────────────────────────
 
+_VERIFICADOS: set[tuple[str, int, int, str]] = set()
+
+
+def modelo_esperado(ruta: Path, sha: str) -> bool:
+    """¿El archivo es el modelo esperado (SHA-256)? Se comprueba una vez por archivo (tamaño y fecha): SAM y LaMa se
+    cargan de nuevo en cada foto que los usa y volver a leer 340 MB cada vez costaría segundos en el teléfono."""
+    st = ruta.stat()
+    clave = (str(ruta), st.st_size, st.st_mtime_ns, sha)
+    if clave not in _VERIFICADOS:
+        h = hashlib.sha256()
+        with open(ruta, "rb") as f:
+            for bloque in iter(lambda: f.read(1 << 20), b""):
+                h.update(bloque)
+        if h.hexdigest() != sha:
+            return False
+        _VERIFICADOS.add(clave)
+    return True
+
+
+def opciones_livianas(hilos: int):
+    """Sesión de ONNX Runtime que devuelve la memoria al terminar (sin la reserva que se queda con el pico) y en pocos hilos."""
+    import onnxruntime as ort
+    opciones = ort.SessionOptions()
+    opciones.intra_op_num_threads = hilos
+    opciones.inter_op_num_threads = 1
+    opciones.enable_cpu_mem_arena = False
+    opciones.enable_mem_pattern = False
+    return opciones
+
+
 class Relleno:
     def __init__(self, ruta: Path, hilos: int = 2):
-        if hashlib.sha256(ruta.read_bytes()).hexdigest() != RELLENO_SHA256:
+        if not modelo_esperado(ruta, RELLENO_SHA256):
             raise ValueError(f"{ruta.name} no es el modelo esperado (SHA-256)")
         import onnxruntime as ort
-        opciones = ort.SessionOptions()
-        opciones.intra_op_num_threads = hilos
-        opciones.inter_op_num_threads = 1
-        self.sesion = ort.InferenceSession(str(ruta), opciones, providers=["CPUExecutionProvider"])
+        self.sesion = ort.InferenceSession(str(ruta), opciones_livianas(hilos), providers=["CPUExecutionProvider"])
 
     def borrar(self, imagen, persona: Caja, vehiculo: Caja | None):
-        """Borra a la persona y rellena con el fondo que la rodea. Trabaja en un cuadrado alrededor de ella (el doble de su
-        tamaño, reducido a 512 px): solo cambian los píxeles de la máscara, con un borde suavizado. Nunca entra en la caja
-        del vehículo."""
+        """Sin segmentación: borra la caja de la persona (un poco agrandada) menos la caja del vehículo, que no se toca."""
         W, H = imagen.size
         x1, y1, x2, y2 = persona
         pw, ph = x2 - x1, y2 - y1
-        m = (max(0.0, x1 - pw * 0.12), max(0.0, y1 - ph * 0.06), min(float(W), x2 + pw * 0.12), min(float(H), y2 + ph * 0.06))
-        lado = min(min(W, H), max(160, int(max(m[2] - m[0], m[3] - m[1]) * 2.2)))
-        cx, cy = (m[0] + m[2]) / 2, (m[1] + m[3]) / 2
+        quitar = np.zeros((H, W), bool)
+        quitar[int(max(0, y1 - ph * 0.06)):int(min(H, y2 + ph * 0.06 + 1)), int(max(0, x1 - pw * 0.12)):int(min(W, x2 + pw * 0.12 + 1))] = True
+        proteger = np.zeros((H, W), bool)
+        if vehiculo:
+            proteger[int(vehiculo[1]):int(vehiculo[3] + 1), int(vehiculo[0]):int(vehiculo[2] + 1)] = True
+        quitar &= ~proteger
+        return self.borrar_mascara(imagen, quitar, proteger) if quitar.any() else imagen
+
+    def borrar_mascara(self, imagen, quitar, proteger):
+        """Rellena SOLO los píxeles de «quitar» con el fondo que los rodea; los de «proteger» vuelven byte a byte de la
+        original. Trabaja en un cuadrado 2,2× alrededor del hueco, reducido a 512 px, con un borde suavizado."""
+        W, H = imagen.size
+        ys, xs = np.nonzero(quitar)
+        x1, x2, y1, y2 = int(xs.min()), int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1
+        lado = min(min(W, H), max(160, int(max(x2 - x1, y2 - y1) * 2.2)))
+        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
         rx = int(min(max(0, cx - lado / 2), W - lado)); ry = int(min(max(0, cy - lado / 2), H - lado))
         region = imagen.crop((rx, ry, rx + lado, ry + lado))
-        mascara = Image.new("L", (lado, lado), 0)
-        caja = (int(m[0] - rx), int(m[1] - ry), int(m[2] - rx + 0.999), int(m[3] - ry + 0.999))
-        mascara.paste(255, caja)
-        v = None
-        if vehiculo:  # lo que cae dentro del vehículo nunca se toca
-            v = (int(vehiculo[0] - rx), int(vehiculo[1] - ry), int(vehiculo[2] - rx + 0.999), int(vehiculo[3] - ry + 0.999))
-            mascara.paste(0, v)
+        q, p = quitar[ry:ry + lado, rx:rx + lado], proteger[ry:ry + lado, rx:rx + lado]
+        hueco_im = Image.fromarray(q.astype(np.uint8) * 255)
         entrada = np.asarray(region.resize((LADO_RELLENO, LADO_RELLENO), Image.BICUBIC), np.float32).transpose(2, 0, 1)[None] / 255.0
-        hueco = (np.asarray(mascara.resize((LADO_RELLENO, LADO_RELLENO), Image.NEAREST), np.float32) > 127).astype(np.float32)[None, None]
+        hueco = (np.asarray(hueco_im.resize((LADO_RELLENO, LADO_RELLENO), Image.BILINEAR)) > 0).astype(np.float32)[None, None]
         salida = self.sesion.run(None, {"image": entrada, "mask": hueco})[0][0]
         if salida.max() <= 1.5:  # algunas exportaciones devuelven 0–1 y otras 0–255
             salida = salida * 255.0
         relleno = Image.fromarray(np.clip(salida.transpose(1, 2, 0), 0, 255).astype(np.uint8)).resize((lado, lado), Image.BICUBIC)
-        suave = mascara.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(2))
-        if v:
-            suave.paste(0, v)
+        alfa = np.asarray(hueco_im.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(1.5)), np.float32) / 255.0
+        alfa[p] = 0.0
+        base = np.asarray(region)
+        mezcla = (np.asarray(relleno, np.float32) * alfa[..., None] + base.astype(np.float32) * (1 - alfa[..., None])).round().astype(np.uint8)
+        mezcla[p] = base[p]  # el vehículo, byte a byte
         imagen = imagen.copy()
-        imagen.paste(Image.composite(relleno, region, suave), (rx, ry))
+        imagen.paste(Image.fromarray(mezcla), (rx, ry))
         return imagen
 
 
@@ -427,3 +644,9 @@ def ruta_modelo_relleno(carpeta_datos: Path) -> Path | None:
     if os.environ.get("AP_RELLENO", "1") == "0":
         return None
     return Path(os.environ.get("AP_MODELO_RELLENO", str(carpeta_datos.parent / "modelos" / "lama_fp32.onnx")))
+
+
+def ruta_segmentador(carpeta_datos: Path) -> Path | None:
+    if os.environ.get("AP_SEGMENTACION", "1") == "0":
+        return None
+    return Path(os.environ.get("AP_MODELO_SEGMENTACION", str(carpeta_datos.parent / "modelos" / "sam2.1-tiny")))

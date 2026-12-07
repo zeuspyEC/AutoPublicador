@@ -358,7 +358,7 @@ class Procesado(unittest.TestCase):
             # Persona delante del vehículo: sin modelo de relleno (y aunque lo hubiera) no se inventa el carro: queda anotada
             ctx = contexto_de_prueba(persona=(0.40, 0.40, 0.55, 0.70))
             r = pr.procesar(origen, Path(d) / "s.jpg", pr.pasos_activos({}), ctx)
-            self.assertEqual((r["pasos"][2]["quitadas"], r["pasos"][2]["juntoAlVehiculo"], r["pasos"][2]["visibles"]), (0, 1, 1))
+            self.assertEqual((r["pasos"][2]["quitadas"], r["pasos"][2]["sinModelo"], r["pasos"][2]["visibles"]), (0, 1, 1))
             # Paso apagado por configuración: deja de correr y la firma cambia (las fotos se rehacen solas)
             ctx = contexto_de_prueba()
             sin_personas = pr.pasos_activos({"pasos": {"personas": False, "analisis": False}})
@@ -391,6 +391,107 @@ class Procesado(unittest.TestCase):
         sin = foto_de_prueba(400, 300)
         self.assertIs(pr.sin_ubicacion(sin), sin)
         self.assertEqual(pr.sin_ubicacion(PNG), PNG)
+
+
+class PersonasConMascaras(unittest.TestCase):
+    """Paso «personas» v2 con el código real (máscaras, protección del vehículo, motos, verificación, relleno y mezcla).
+    Solo los MODELOS se reemplazan (CI no los tiene): SAM por máscaras dibujadas y LaMa por un relleno gris. Con los
+    modelos reales se evaluó en las 26 fotos reales con vehículo y personas (bitácora v0.36.0)."""
+
+    def setUp(self):
+        import procesado as pr
+        if not pr.disponible():
+            self.skipTest("sin Pillow/numpy")
+        self.pr = pr
+
+    def escena(self):
+        import numpy as np
+        from PIL import Image
+        a = np.zeros((600, 800, 3), np.uint8); a[:] = (40, 120, 200)          # fondo
+        a[200:450, 200:600] = (128, 128, 128)                                  # vehículo
+        a[150:450, 610:660] = (220, 20, 20)                                    # persona AL LADO (toca la carrocería)
+        a[300:450, 380:420] = (220, 20, 20)                                    # persona DELANTE del vehículo
+        a[380:450, 50:110] = (20, 200, 20)                                     # moto que el detector toma por persona
+        return Image.fromarray(a)
+
+    def test_borra_al_lado_respeta_el_vehiculo_y_no_inventa(self):
+        import numpy as np
+        pr = self.pr
+        al_lado, delante, moto = (610.0, 150.0, 660.0, 450.0), (380.0, 300.0, 420.0, 450.0), (50.0, 380.0, 110.0, 450.0)
+
+        class Seg:  # SAM: la máscara de cada objeto (el vehículo sin la parte que tapa la persona de delante)
+            def codificar(self, im):
+                self.im = np.asarray(im)
+
+            def mascara(self, c):
+                m = np.zeros(self.im.shape[:2], bool)
+                m[int(c[1]):int(c[3]), int(c[0]):int(c[2])] = True
+                if c == (200.0, 200.0, 600.0, 450.0):
+                    m[300:450, 380:420] = False
+                return m
+
+            def soltar(self):
+                self.im = None
+
+        class Sesion:  # LaMa: rellena con gris oscuro (lo que importa aquí es qué píxeles cambian)
+            def run(self, _, entradas):
+                return [np.full((1, 3, 512, 512), 0.2, np.float32)]
+
+        class Det:  # el detector «ve» a una persona mientras siga roja
+            lado = 416
+
+            def detectar_todo(self, im, *a, **k):
+                import encuadre as en
+                x = np.asarray(im); f = x.shape[1] / 800
+                ps = [en.Deteccion(*(v * f for v in c), 0.9, 0) for c in (al_lado, delante) if tuple(x[int(300 * f), int((c[0] + c[2]) / 2 * f)]) == (220, 20, 20)]
+                return [], ps
+
+        rell = pr.Relleno.__new__(pr.Relleno); rell.sesion = Sesion()
+        ctx = pr.Contexto(None, None)
+        ctx.ruta_relleno, ctx._relleno, ctx.ruta_segmentador, ctx._segmentador, ctx._detector = Path("r"), rell, Path("s"), Seg(), Det()
+        t = pr.Trabajo(imagen=self.escena(), vehiculo=(200.0, 200.0, 600.0, 450.0), foco=(180.0, 180.0, 620.0, 470.0),
+                       personas=[(al_lado, 0.9), (delante, 0.8), (moto, 0.46)], motos=[(48.0, 378.0, 112.0, 452.0)])
+        antes = np.asarray(t.imagen).copy()
+        pr.QuitarPersonas().aplicar(t, ctx)
+        r, despues = t.registro[-1], np.asarray(t.imagen)
+        self.assertEqual((r["metodo"], r["quitadas"], r["tapanVehiculo"], r["motos"], r["visibles"]), ("mascaras", 1, 1, 1, 1))
+        vehiculo = np.zeros((600, 800), bool); vehiculo[200:450, 200:600] = True; vehiculo[300:450, 380:420] = False
+        self.assertTrue(np.array_equal(antes[vehiculo], despues[vehiculo]), "ni un píxel del vehículo cambia")
+        self.assertFalse((despues[150:450, 615:655] == (220, 20, 20)).all(axis=2).any(), "la persona de al lado ya no está")
+        self.assertTrue((despues[300:450, 380:420] == (220, 20, 20)).all(), "la de delante no se toca: borrarla inventaría el carro")
+        self.assertTrue(np.array_equal(antes[380:450, 50:110], despues[380:450, 50:110]), "la moto no se borra")
+        self.assertIsNone(ctx._segmentador, "SAM se suelta después de las máscaras (memoria del teléfono)")
+        self.assertIsNone(ctx._relleno, "LaMa se suelta después de borrar")
+
+    def test_modelo_esperado_se_comprueba_una_vez_y_de_nuevo_si_cambia(self):
+        import hashlib
+        import os
+        pr = self.pr
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "m.onnx"
+            f.write_bytes(b"modelo")
+            bueno = hashlib.sha256(b"modelo").hexdigest()
+            self.assertTrue(pr.modelo_esperado(f, bueno))
+            self.assertTrue(pr.modelo_esperado(f, bueno))  # de la caché
+            self.assertFalse(pr.modelo_esperado(f, "f" * 64), "la caché no vale para otro SHA")
+            f.write_bytes(b"alterado")  # mismo tamaño: cuenta la fecha
+            os.utime(f, ns=(f.stat().st_atime_ns, f.stat().st_mtime_ns + 10**9))
+            self.assertFalse(pr.modelo_esperado(f, bueno), "un archivo cambiado se vuelve a comprobar")
+
+    def test_reglas_de_mascaras(self):
+        import numpy as np
+        pr = self.pr
+        v = np.zeros((50, 50), bool); v[10:40, 10:40] = True
+        delante = np.zeros_like(v); delante[20:30, 20:30] = True; v2 = v & ~delante
+        al_lado = np.zeros_like(v); al_lado[15:35, 40:48] = True
+        self.assertEqual(int(pr.encerrados(delante, v2).sum()), 100)
+        self.assertEqual(int(pr.encerrados(al_lado, v).sum()), 0)
+        self.assertAlmostEqual(pr.iou((0, 0, 10, 10), (5, 0, 15, 10)), 1 / 3)
+        sin_seg = pr.Contexto(None, None); sin_seg.ruta_relleno = Path("r")
+        con_seg = pr.Contexto(None, None); con_seg.ruta_relleno, con_seg.ruta_segmentador = Path("r"), Path("s")
+        self.assertNotEqual(pr.firma(pr.pasos_activos({}), sin_seg), pr.firma(pr.pasos_activos({}), con_seg), "instalar SAM rehace las fotos")
+        self.assertIn("sin segmentación", pr.describir(pr.pasos_activos({}), sin_seg)[2]["aviso"])
+        self.assertIsNone(pr.describir(pr.pasos_activos({}), con_seg)[2]["aviso"])
 
 
 class Entrada(unittest.TestCase):
