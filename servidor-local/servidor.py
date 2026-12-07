@@ -53,7 +53,7 @@ if Image is not None:
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.5.2"
+VERSION = "1.6.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 5  # 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
@@ -353,7 +353,7 @@ def leer_detalle_amt(det: dict) -> dict | None:
 # ───────────────────────────── Almacenamiento ─────────────────────────────
 
 # Campos cuyo historial se guarda (precio, precio anterior, datos que completa el vendedor y correcciones)
-CAMPOS_HISTORIAL = ("precio", "precioAnterior", "version", "kilometraje", "color", "transmision", "combustible", "destacados", "deudas",
+CAMPOS_HISTORIAL = ("precio", "precioAnterior", "deudaAnterior", "version", "kilometraje", "color", "transmision", "combustible", "destacados", "deudas",
                     "negociable", "estado", "manual")
 # Campos que la app llena con valores por defecto: si difieren no se tratan como conflicto (el servidor conserva el suyo)
 CAMPOS_POR_DEFECTO = ("deudas", "negociable", "estado")
@@ -892,6 +892,7 @@ CLAVE_PROTEGIDAS = web.AppKey("consultas_con_clave", bool)
 CLAVE_ENCUADRADOR = web.AppKey("encuadrador", object)  # función(ruta de la foto) → encuadre o None; None si no hay detector
 CLAVE_AVISO_ENCUADRE = web.AppKey("aviso_encuadre", asyncio.Event)  # despierta al analizador (foto nueva o «automático»)
 CLAVE_TAREA_ENCUADRE = web.AppKey("tarea_encuadre", object)
+CLAVE_TAREA_ACTUALIZAR = web.AppKey("tarea_actualizar", object)
 
 
 def origen_permitido(origen: str | None) -> bool:
@@ -1099,32 +1100,137 @@ async def salud(request: web.Request):
                    "consultasConClave": request.app[CLAVE_PROTEGIDAS], "red": f"http://{ip_local()}:{PUERTO}"})
 
 
-async def consulta(request: web.Request):
-    placa, alm, f = placa_de(request), request.app[CLAVE_APP], request.app[CLAVE_FUENTES]
-    clave = f"consulta/{placa}"
-    if not pide_nuevo(request) and (c := alm.cache_leer(clave)):
-        return json_r(c, **{"X-Cache": "HIT"})
+async def consultar_sri_atm(app: web.Application, placa: str) -> dict:
+    """SRI + ATM de una placa, en vivo (la usan la ruta /consulta y la actualización diaria del catálogo)."""
+    alm, f = app[CLAVE_APP], app[CLAVE_FUENTES]
     (sri, ms_sri), (atm, ms_atm) = await asyncio.gather(medido(f.sri(placa)), medido(f.atm(placa)))
     alm.anotar_fuente(placa, "SRI", sri, ms_sri)
     alm.anotar_fuente(placa, "ATM", atm, ms_atm)
     cuerpo = {"placa": placa, "consultado": ahora_iso(), "sri": sri, "atm": atm}
     # Solo se guarda 6 h lo que el SRI respondió completo: si falló o faltó una parte, la próxima consulta vuelve a intentar
     if sri.get("encontrada") and not sri.get("incompleto"):
-        alm.cache_guardar(clave, cuerpo)
-    return json_r(cuerpo, **{"X-Cache": "MISS"})
+        alm.cache_guardar(f"consulta/{placa}", cuerpo)
+    return cuerpo
 
 
-async def amt(request: web.Request):
-    placa, alm, f = placa_de(request), request.app[CLAVE_APP], request.app[CLAVE_FUENTES]
-    clave = f"amt/{placa}"
-    if not pide_nuevo(request) and (c := alm.cache_leer(clave)):
-        return json_r(c, **{"X-Cache": "HIT"})
+async def consultar_amt(app: web.Application, placa: str) -> dict:
+    """AMT Quito (revisión técnica y kilometraje) de una placa, en vivo."""
+    alm, f = app[CLAVE_APP], app[CLAVE_FUENTES]
     resultado, ms = await medido(f.amt(placa))
     alm.anotar_fuente(placa, "AMT", resultado, ms)
     cuerpo = {"placa": placa, "consultado": ahora_iso(), "amt": resultado}
     if cuerpo["amt"].get("encontrada"):
-        alm.cache_guardar(clave, cuerpo)
-    return json_r(cuerpo, **{"X-Cache": "MISS"})
+        alm.cache_guardar(f"amt/{placa}", cuerpo)
+    return cuerpo
+
+
+async def consulta(request: web.Request):
+    placa, alm = placa_de(request), request.app[CLAVE_APP]
+    if not pide_nuevo(request) and (c := alm.cache_leer(f"consulta/{placa}")):
+        return json_r(c, **{"X-Cache": "HIT"})
+    return json_r(await consultar_sri_atm(request.app, placa), **{"X-Cache": "MISS"})
+
+
+async def amt(request: web.Request):
+    placa, alm = placa_de(request), request.app[CLAVE_APP]
+    if not pide_nuevo(request) and (c := alm.cache_leer(f"amt/{placa}")):
+        return json_r(c, **{"X-Cache": "HIT"})
+    return json_r(await consultar_amt(request.app, placa), **{"X-Cache": "MISS"})
+
+
+# ── Actualización diaria del catálogo: las placas guardadas se vuelven a consultar solas (SRI, ATM y AMT), sin que nadie
+# toque nada. Si un vehículo pasa de año o le aparece otra deuda, el catálogo lo muestra y avisa al vendedor
+# («deudaAnterior», como «precioAnterior»). Una placa a la vez y con pausa: el servidor sigue atendiendo sin demora.
+ACTUALIZAR_CADA_H = 24
+PAUSA_ENTRE_PLACAS_S = 20
+
+
+def recortar_consulta(c: dict) -> dict:
+    """Lo que guarda el catálogo de una consulta SRI + ATM (gemelo de recortar() en src/catalogo/inventario.ts)."""
+    sri = {k: v for k, v in (c.get("sri") or {}).items() if k not in ("pagos", "detallesPago", "planExcepcional")}
+    atm = dict(c.get("atm") or {})
+    atm["revisiones"] = (atm.get("revisiones") or [])[:3]
+    return {"placa": c.get("placa"), "consultado": c.get("consultado"), "sri": sri, "atm": atm}
+
+
+def recortar_amt(a: dict) -> dict:
+    """La AMT sin las mediciones de cada prueba (gemelo de recortarAmt() en inventario.ts)."""
+    return {**a, "revisiones": [{k: v for k, v in r.items() if k != "mediciones"} for r in (a.get("revisiones") or [])]}
+
+
+def pendientes_sri(consulta: dict | None) -> float:
+    """Total de valores pendientes en el SRI (gemelo de valoresPendientes().total en src/placas/informe.ts)."""
+    total = 0.0
+    for r in ((consulta or {}).get("sri") or {}).get("rubros") or []:
+        try:
+            v = float(r.get("valorRubro") or 0)
+        except (TypeError, ValueError):
+            continue
+        if v > 0:
+            total += v
+    return round(total, 2)
+
+
+def toca_actualizar(u: dict, ahora: datetime) -> bool:
+    if u.get("estado") == "vendido" or not placa_valida(str(u.get("placa") or "")):
+        return False
+    consultado = ((u.get("consulta") or {}).get("consultado") or "")
+    try:
+        antes = datetime.fromisoformat(consultado.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if antes.tzinfo is None:
+        antes = antes.replace(tzinfo=timezone.utc)
+    return ahora - antes >= timedelta(hours=ACTUALIZAR_CADA_H)
+
+
+async def actualizar_una(app: web.Application, placa: str) -> dict | None:
+    """Vuelve a consultar una placa del catálogo y guarda lo nuevo. None si el SRI no respondió completo (se deja como
+    estaba y se reintenta la próxima vuelta: nunca se borra lo que había por una consulta fallida)."""
+    c = await consultar_sri_atm(app, placa)
+    if not (c.get("sri") or {}).get("encontrada") or (c.get("sri") or {}).get("incompleto"):
+        return None
+    a = await consultar_amt(app, placa)
+    alm = app[CLAVE_APP]
+    u = alm.unidad(placa)  # se lee recién ahora: nada de lo que cambió un teléfono mientras tanto se pisa
+    if u is None or u.get("estado") == "vendido":
+        return None
+    antes, nueva = pendientes_sri(u.get("consulta")), pendientes_sri(c)
+    u = {**u, "consulta": recortar_consulta(c)}
+    if (a.get("amt") or {}).get("encontrada"):
+        u["amt"] = recortar_amt(a["amt"])
+    if nueva > antes + 0.009 and u.get("consulta"):
+        # Subió la deuda: queda cuánto era y desde cuándo, para el aviso del vendedor (se conserva el primer monto anterior)
+        if not u.get("deudaAnterior"):
+            u["deudaAnterior"] = {"total": antes, "hasta": ahora_iso()[:10]}
+    elif nueva <= antes - 0.009 or nueva <= 0:
+        u.pop("deudaAnterior", None)  # bajó o se pagó: el aviso ya no corresponde
+    u["actualizado"] = ahora_iso()
+    guardada = alm.guardar_unidad(u, "servidor · actualización diaria")
+    await avisar(app, {"tipo": "unidad", "unidad": guardada})
+    return guardada
+
+
+async def actualizar_catalogo(app: web.Application):
+    """Tarea de fondo: cada hora mira qué placas tienen la consulta de hace más de 24 h y las actualiza de una en una."""
+    await asyncio.sleep(300)  # primero que el servidor arranque y atienda
+    while True:
+        try:
+            ahora = datetime.now(timezone.utc)
+            for u in app[CLAVE_APP].unidades():
+                if not toca_actualizar(u, ahora):
+                    continue
+                try:
+                    r = await actualizar_una(app, u["placa"])
+                    print(f"Actualización diaria: {u['placa']} {'al día' if r else 'sin respuesta completa del SRI (se reintenta)'}", flush=True)
+                except Exception as ex:  # una placa que falla no frena las demás
+                    print(f"Actualización diaria: {u['placa']} falló: {ex}", flush=True)
+                await asyncio.sleep(PAUSA_ENTRE_PLACAS_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            traceback.print_exc()
+        await asyncio.sleep(3600)
 
 
 async def medido(corrutina) -> tuple[Any, float]:
@@ -1146,7 +1252,7 @@ async def placa_sri(request: web.Request):
 # Catálogo y fotos (con clave) ─────────────────────────────────────────────
 
 CAMPOS_UNIDAD = {"placa", "precio", "agregado", "consulta", "amt", "error", "version", "kilometraje", "color", "transmision", "combustible", "destacados",
-                 "deudas", "negociable", "estado", "actualizado", "precioAnterior", "manual"}  # precioAnterior y manual se perdían antes de v0.22
+                 "deudas", "negociable", "estado", "actualizado", "precioAnterior", "manual", "deudaAnterior"}  # precioAnterior y manual se perdían antes de v0.22
 
 
 @con_clave
@@ -1657,7 +1763,7 @@ async def tiempo_real(request: web.Request):
 
 # ───────────────────────────── Arranque ─────────────────────────────
 
-def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuadrador="del-telefono") -> web.Application:
+def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuadrador="del-telefono", actualizar_diario: bool = False) -> web.Application:
     app = web.Application(middlewares=[red, cors, datos_validos], client_max_size=MAX_FOTO_BYTES + 1024)
     app[CLAVE_APP] = Almacen(carpeta)
     app[CLAVE_ENCUADRADOR] = encuadrador_del_telefono(carpeta) if encuadrador == "del-telefono" else encuadrador
@@ -1669,10 +1775,12 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     async def al_iniciar(a: web.Application):
         a[CLAVE_FUENTES] = Fuentes(sesion or ClientSession())
         a[CLAVE_TAREA_ENCUADRE] = asyncio.create_task(encuadrar_pendientes(a)) if a[CLAVE_ENCUADRADOR] else None
+        a[CLAVE_TAREA_ACTUALIZAR] = asyncio.create_task(actualizar_catalogo(a)) if actualizar_diario else None
 
     async def al_cerrar(a: web.Application):
-        if a.get(CLAVE_TAREA_ENCUADRE):
-            a[CLAVE_TAREA_ENCUADRE].cancel()
+        for clave in (CLAVE_TAREA_ENCUADRE, CLAVE_TAREA_ACTUALIZAR):
+            if a.get(clave):
+                a[clave].cancel()
         for ws in list(a[CLAVE_CLIENTES]):
             await ws.close()
         if not sesion:
@@ -1744,7 +1852,7 @@ if __name__ == "__main__":
     for flujo in (sys.stdout, sys.stderr):  # la consola de Windows no es UTF-8 por defecto
         if hasattr(flujo, "reconfigure"):
             flujo.reconfigure(encoding="utf-8", errors="replace")
-    app = crear_app()
+    app = crear_app(actualizar_diario=os.environ.get("AP_ACTUALIZAR_DIARIO", "1") == "1")
     print(f"""
   AutoPublicador · servidor propio {VERSION}
   ─────────────────────────────────────────────

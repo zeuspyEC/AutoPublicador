@@ -33,6 +33,9 @@ export interface Unidad {
   actualizado?: string
   edicion?: number // versión del registro en el servidor del negocio (la pone el servidor; sube con cada cambio)
   precioAnterior?: number // si el precio bajó: se muestra «Antes $X» en el PDF, WhatsApp y AutoPublicador
+  // Lo pone el servidor en su actualización diaria cuando la deuda del SRI subió: cuánto era y cuándo se vio el cambio
+  // (solo para el vendedor; se quita solo cuando la deuda baja o se paga)
+  deudaAnterior?: { total: number; hasta: string }
   manual?: Partial<Record<CampoManual, string>> // correcciones del vendedor cuando las fuentes no traen el dato o lo traen mal
 }
 
@@ -175,6 +178,9 @@ export function alertasDe(u: Unidad): string[] {
   const hecha = revs.find((r) => r.fecha)
   const graves = (hecha?.defectos ?? []).filter((d) => /GRAVE|PELIGRO/i.test(d.resultado))
   if (hecha && graves.length && !/APROB/i.test(hecha.estado)) a.push(`Última revisión técnica «${estadoRtv(hecha.estado)}» con defectos graves: ${graves.map((d) => d.elemento.toLowerCase()).join(', ')}.`)
+  const deuda = u.consulta?.sri.encontrada ? valoresPendientes(u.consulta.sri).total : 0
+  if (u.deudaAnterior && deuda > u.deudaAnterior.total)
+    a.push(`La deuda en el SRI subió de ${dinero(u.deudaAnterior.total)} a ${dinero(deuda)} (visto el ${fecha(u.deudaAnterior.hasta)} en la actualización diaria).`)
   const km = +u.kilometraje.replace(/\D/g, '')
   if (km && k.ultima && km < k.ultima.km) a.push(`Escribiste ${kmTexto(km)}, pero la revisión técnica de ${fecha(k.ultima.fecha)} registró ${kmTexto(k.ultima.km)}.`)
   return a
@@ -285,6 +291,8 @@ export function fichaDe(u: Unidad): Ficha {
     ['Uso promedio', uso ? `${kmTexto(uso)} por año` : ''], [moto ? 'Tipo' : 'Carrocería', val('carroceria')],
     ['Puertas', moto ? '' : val('puertas')], ['Tracción', moto ? '' : val('traccion')],
     ['País de origen', val('pais')], ['Placa', u.placa],
+    // Tal como los entrega la AMT (la fuente oficial solo muestra el inicio y el final): el cliente los compara con el vehículo
+    ['Chasis (AMT)', u.amt?.encontrada ? u.amt.vehiculo?.chasis ?? '' : ''], ['Motor n.º (AMT)', u.amt?.encontrada ? u.amt.vehiculo?.motor ?? '' : ''],
   ]
   return { marca, modelo, anio, moto, datos: datos.filter(([, v]) => v) }
 }

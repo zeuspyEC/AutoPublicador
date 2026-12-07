@@ -250,6 +250,27 @@ class Encuadre(unittest.TestCase):
                          {"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.4})
 
 
+class ActualizacionDiaria(unittest.TestCase):
+    """Las placas del catálogo se vuelven a consultar solas cada 24 h (la consulta real se probó en el teléfono)."""
+
+    def test_deuda_y_recorte(self):
+        from datetime import datetime, timezone
+        c = {"placa": "PSC0647", "consultado": "2026-12-05T10:00:00.000Z",
+             "sri": {"encontrada": True, "rubros": [{"valorRubro": 31.56}, {"valorRubro": "5.00"}, {"valorRubro": 0}, {"valorRubro": "x"}],
+                     "pagos": [1], "detallesPago": [2], "planExcepcional": {}},
+             "atm": {"encontrada": True, "revisiones": [1, 2, 3, 4, 5]}}
+        self.assertEqual(s.pendientes_sri(c), 36.56)
+        self.assertEqual(s.pendientes_sri(None), 0.0)
+        r = s.recortar_consulta(c)
+        self.assertNotIn("pagos", r["sri"]); self.assertEqual(len(r["atm"]["revisiones"]), 3)
+        self.assertEqual(s.recortar_amt({"revisiones": [{"fecha": "x", "mediciones": [1]}]})["revisiones"], [{"fecha": "x"}])
+        ahora = datetime(2026, 12, 6, 11, tzinfo=timezone.utc)
+        self.assertTrue(s.toca_actualizar({"placa": "PSC0647", "consulta": c}, ahora))  # 25 h
+        self.assertFalse(s.toca_actualizar({"placa": "PSC0647", "consulta": {**c, "consultado": "2026-12-06T09:00:00.000Z"}}, ahora))
+        self.assertFalse(s.toca_actualizar({"placa": "PSC0647", "consulta": c, "estado": "vendido"}, ahora))
+        self.assertTrue(s.toca_actualizar({"placa": "PSC0647"}, ahora))  # nunca consultada
+
+
 class Defensas(unittest.TestCase):
     """Hallazgos de la revisión de seguridad del 2026-12-05."""
 
