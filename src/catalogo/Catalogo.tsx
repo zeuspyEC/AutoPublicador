@@ -727,7 +727,7 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
         <div className="marketplace-fotos">
           <p className="ayuda">Para Marketplace: <strong>{mk.listas} de {fotos.length} listas</strong>
             {mk.pendientes ? ` · ${mk.pendientes} preparándose (el servidor las encuadra solo)` : ''}{mk.errores ? ` · ${mk.errores} no se pudieron preparar` : ''}
-            {mk.visibles ? ` · ${mk.visibles} con alguien junto al vehículo: revísalas` : ''}.</p>
+            {mk.visibles ? ` · ${mk.visibles} con alguien que no se pudo borrar sin tocar el vehículo: revísalas` : ''}.</p>
           <button type="button" className="boton secundario" disabled={bajando || !mk.listas || !repo.zipMarketplace} onClick={() => void bajarZip()}>
             <Ico i={Download} /> {bajando ? 'Preparando el ZIP…' : `Descargar para Marketplace (${mk.listas})`}</button>
         </div>
@@ -761,7 +761,7 @@ function MarcaMarketplace({ p }: { p: NonNullable<Foto['procesada']> }) {
   if (p.estado === 'pendiente') return <span className="marca-marketplace preparando" title="El servidor la está preparando para Marketplace">{p.actualizando ? 'Actualizando…' : 'Preparando…'}</span>
   if (p.estado === 'error') return <span className="marca-marketplace con-error" title={p.error}>No se pudo preparar</span>
   const detalle = [p.recortada ? 'encuadrada' : 'completa', p.personasQuitadas ? `${p.personasQuitadas} persona(s) borrada(s)` : '',
-    p.personasFuera ? `${p.personasFuera} persona(s) fuera del encuadre` : '', p.personasVisibles ? `${p.personasVisibles} persona(s) junto al vehículo` : ''].filter(Boolean).join(', ')
+    p.personasFuera ? `${p.personasFuera} persona(s) fuera del encuadre` : '', p.personasVisibles ? `${p.personasVisibles} persona(s) que no se pudieron borrar sin tocar el vehículo` : ''].filter(Boolean).join(', ')
   return <a className={`marca-marketplace lista${p.personasVisibles ? ' revisar' : ''}`} href={p.url} target="_blank" rel="noreferrer" title={`Lista para Marketplace: ${detalle}. Tocar para verla.`}>
     {p.personasVisibles ? 'Revisar' : 'Marketplace ✓'}</a>
 }
