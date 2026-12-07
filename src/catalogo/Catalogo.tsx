@@ -33,6 +33,7 @@ import { migrarAlServidor, ultimoInforme, type InformeMigracion } from './migrac
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
 import { Datos } from './Datos'
 import { FotoServidor } from './FotoServidor'
+import { fecha, kilometraje } from '../placas/informe'
 
 // Miniaturas de la lista y del editor (~120 px en pantalla, hasta 3× en el celular): la foto de 1600 px pesa ~400 KB y
 // esta ~45 KB. Con 25 vehículos eran ~10 MB solo para abrir la lista (medido: 23 de 25 no cargaban a tiempo).
@@ -571,6 +572,7 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
   const fuentes = fuentesDe(u)
   const oficiales = oficialesDe(u)
   const faltan = faltantesDe(u)
+  const kmRtv = kilometraje(u.amt).ultima // el de la última revisión técnica (AMT): la ficha lo usa si no se escribe otro
   const entrada = (campo: 'version' | 'kilometraje' | 'color', etiqueta: string, ayuda = '') => (
     <label className={`campo${faltan.includes(etiqueta.toLowerCase()) ? ' faltante' : ''}`}><span>{etiqueta}</span><input className="entrada" value={u[campo]} placeholder={ayuda} inputMode={campo === 'kilometraje' ? 'numeric' : undefined}
       onChange={(e) => cambiar({ [campo]: campo === 'kilometraje' ? e.target.value.replace(/\D/g, '') : e.target.value })} /></label>
@@ -603,7 +605,7 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
           <input className="entrada" inputMode="decimal" aria-label="Precio anterior" value={u.precioAnterior ? String(u.precioAnterior) : ''} placeholder="Solo si bajó"
             onChange={(e) => { const n = precioDeTexto(e.target.value); cambiar({ precioAnterior: n > 0 ? n : undefined }) }} />
         </label>
-        {entrada('kilometraje', 'Kilometraje', u.amt?.encontrada ? 'Se usa el de la RTV' : '150000')}
+        {entrada('kilometraje', 'Kilometraje', kmRtv ? `${kmRtv.km.toLocaleString('es-EC')} (RTV ${fecha(kmRtv.fecha)}): se usa ese` : '150000')}
         {entrada('color', 'Color')}
         {entrada('version', 'Versión')}
         {/* Una moto con placa es a gasolina y su caja no se pregunta: sin transmisión ni combustible */}
@@ -625,6 +627,11 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
           </select>
         </label>
       </div>
+      {(kmRtv || u.amt?.vehiculo?.chasis || u.amt?.vehiculo?.motor) && (
+        <p className="ayuda">{[kmRtv && `Último kilometraje registrado: ${kmRtv.km.toLocaleString('es-EC')} km en la revisión técnica del ${fecha(kmRtv.fecha)}${u.kilometraje ? '' : ' (sale así en la ficha si no escribes otro)'}`,
+          u.amt?.vehiculo?.chasis && `Chasis ${u.amt.vehiculo.chasis}`, u.amt?.vehiculo?.motor && `Motor n.º ${u.amt.vehiculo.motor}`].filter(Boolean).join(' · ')}
+          {(u.amt?.vehiculo?.chasis || u.amt?.vehiculo?.motor) && ' (la AMT solo muestra el inicio y el final).'}</p>
+      )}
       {(u.precioAnterior ?? 0) > u.precio && <p className="aviso ok"><Ico i={TrendingDown} /> Bajó de precio: antes {precio(u.precioAnterior!)}, ahora {precio(u.precio)}. Sale así en el PDF, en WhatsApp y en las publicaciones de esta placa.</p>}
       <fieldset className="campo ficha-unidad">
         <legend>Ficha técnica: revisa, completa o corrige</legend>

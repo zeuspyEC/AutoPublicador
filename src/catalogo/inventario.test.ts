@@ -199,6 +199,16 @@ describe('catálogo: AMT Quito (servidor propio) y relación con AutoPublicador'
     ])
     expect(alertasDe(unidad())).toEqual([])
   })
+  it('actualización diaria del servidor: aviso si la deuda del SRI subió (y no si ya bajó); chasis y motor de la AMT en la ficha', () => {
+    // La deuda de la consulta de prueba es 121,63 (SPPAT + transferencia): la misma suma que pendientes_sri() del servidor
+    expect(alertasDe(unidad({ deudaAnterior: { total: 41.83, hasta: '2026-12-05' } })))
+      .toEqual(['La deuda en el SRI subió de $41,83 a $121,63 (visto el 05/12/2026 en la actualización diaria).'])
+    expect(alertasDe(unidad({ deudaAnterior: { total: 200, hasta: '2026-12-05' } }))).toEqual([])
+    const a = amt([['2025-06-10', 'APROBADO', 175729]])
+    const d = Object.fromEntries(fichaDe(unidad({ amt: { ...a, vehiculo: { ...a.vehiculo!, chasis: '9GA***1234', motor: 'F14***567' } } })).datos)
+    expect([d['Chasis (AMT)'], d['Motor n.º (AMT)']]).toEqual(['9GA***1234', 'F14***567'])
+    expect(Object.fromEntries(fichaDe(unidad()).datos)['Chasis (AMT)']).toBeUndefined()
+  })
   it('vigencia de la RTV, uso promedio por año e historial de revisiones (con fechas reales)', () => {
     const fin = `${new Date().getFullYear()}-12-31`
     const hoy = new Date().toISOString().slice(0, 10)

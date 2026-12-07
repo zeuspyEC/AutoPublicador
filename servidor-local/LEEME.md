@@ -61,6 +61,7 @@ vehículos en el teléfono, **«Pasar N de este teléfono al servidor»** (no bo
 | `AP_DATOS` | `./datos` | Base de datos, fotos y clave |
 | `AP_RESPALDO_SRI` | servidor de Cloudflare | Respaldo si el SRI no responde desde esta red |
 | `AP_ORIGENES` | — | Otros sitios (separados por comas) que pueden usar el servidor |
+| `AP_ACTUALIZAR_DIARIO` | `1` | Vuelve a consultar solo (SRI, ATM y AMT) cada vehículo del catálogo cuya consulta tenga más de 24 h; `0` lo apaga |
 
 ## Pruebas
 
