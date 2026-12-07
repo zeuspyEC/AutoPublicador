@@ -112,8 +112,30 @@ autopublicador restaurar ID      vuelve TODO a ese punto · restaurar ID --placa
 autopublicador admin-clave [U]   crea o cambia la contraseña de un usuario del panel (admin por defecto)
 autopublicador admin-usuario     crear NOMBRE --rol lector | revocar NOMBRE | borrar NOMBRE | lista
 autopublicador ssh-llave "ssh-ed25519 AAAA… mi-pc"   luego: ssh-iniciar (o SSH=1 en la configuración)
+autopublicador entrada           carpeta compartida de fotos (~/autopublicador/entrada) + Syncthing; ver «Fotos automáticas» abajo
+autopublicador relleno           modelo que borra personas de las fotos para Marketplace (208 MB, opcional) · relleno-quitar
 autopublicador limpiar | verificar | dependencias | rotar | publico | publico-cerrar | escritorio
 ```
+
+### Fotos automáticas (v0.35): de la cámara al catálogo sin tocar nada
+
+1. En el teléfono-servidor: `autopublicador entrada`. Crea `~/autopublicador/entrada`, instala Syncthing (paquete de
+   Termux: la app de Android no puede escribir en la carpeta de Termux) y lo deja encendido con AutoPublicador. Su panel
+   escucha **solo dentro del teléfono** (`127.0.0.1:8384`); desde la PC: `ssh -L 8384:127.0.0.1:8384 autopublicador` y
+   abrir `http://127.0.0.1:8384`. Ponle contraseña al panel la primera vez.
+2. En el equipo que toma las fotos (otro teléfono con Syncthing-Fork, o la PC): enlaza los dos equipos con el código del
+   dispositivo y comparte una carpeta. En el teléfono-servidor guárdala en `~/autopublicador/entrada` como **«Solo
+   recibir»** (Receive Only). Syncthing cifra de punta a punta y funciona desde cualquier lugar (por Tailscale o sus
+   relevos): no se abre ningún puerto ni acceso nuevo.
+3. Fotos dentro de una carpeta por vehículo con la placa en el nombre: `PBA1234`, `PBA-1234 Corolla rojo`. En la cámara
+   del iPhone, formato «Más compatible» (JPEG): HEIC no se puede leer y queda anotado.
+4. En unos segundos aparecen en el catálogo (vehículo nuevo sin precio: la app lo avisa), y poco después cada foto tiene
+   su versión para Marketplace. En la app: Catálogo → «Fotos automáticas» (qué llegó y qué necesita atención) y en cada
+   vehículo «Descargar para Marketplace».
+
+Borrar personas que el encuadre no deja fuera necesita `autopublicador relleno` (208 MB, ~1 GB de memoria por foto).
+**Pruébalo primero** y mira `autopublicador estado`; si el teléfono se queda sin memoria, `autopublicador relleno-quitar`.
+Sin él, esas fotos se marcan «Revisar».
 
 ## 6. Respaldos y recuperación
 

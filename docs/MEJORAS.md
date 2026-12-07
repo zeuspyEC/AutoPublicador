@@ -1,7 +1,7 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-177 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-05 (v0.33.0).
+182 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-06 (v0.35.0).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
@@ -46,6 +46,11 @@
 | FOT-14 | Ningún detector acierta siempre | ~~«Ajustar encuadre» por foto~~ → reemplazado en 0.33 por FOT-15 (el dueño no quiere pasos a mano) | App, Srv | FOT-13 | B | — | ✖ quitado 0.33 |
 | FOT-15 | Interiores, motores y vehículos de fondo daban un recorte falso | Foto de cerca → completa; vehículo cortado en el borde y lejos del centro → no cuenta; grande, entero y central desde 0,45 | Srv | FOT-13 | M | 302 fotos reales: 32 cambian, todas bien; 270 iguales | ✔ 0.33 |
 | FOT-16 | Fotos devueltas de «Quitados» esperaban hasta 10 min su análisis | Se analizan al instante, como las subidas | Srv | FOT-13 | B | Srv | ✔ 0.33 |
+| FOT-17 | Pasar las fotos de la cámara al catálogo era a mano, vehículo por vehículo | Carpeta compartida (Syncthing) vigilada por el servidor: crea el vehículo, no duplica, quita el GPS | Srv, Cmd, App | FOT-01 | M | Entrada + Automatizacion | ✔ 0.35 (○ enlazar el equipo del dueño) |
+| FOT-18 | Cada foto había que recortarla y limpiarla para Marketplace | Cadena de pasos en segundo plano: encuadre 4:3 adaptado a cada foto, personas fuera o borradas, tamaño final, con registro por foto | Srv | FOT-13 | M | Procesado + 317 fotos reales | ✔ 0.35 |
+| FOT-19 | Bajar las fotos una por una para publicarlas | ZIP por vehículo solo con las listas, nombres ordenados | Srv, App | FOT-18 | B | Automatizacion | ✔ 0.35 |
+| FOT-20 | Borrar personas pesa (LaMa, ~1 GB por foto) | Opcional con `autopublicador relleno`; medir en el S7 antes de dejarlo | Cmd | FOT-18 | M | Real en el teléfono | ○ |
+| FOT-21 | Una persona delante del vehículo no se puede borrar sin tocarlo | Segmentar el vehículo píxel a píxel como paso nuevo de la cadena | Srv | FOT-18 | A | Fotos reales | ◇ |
 | FOT-12 | Fotos sin archivo o archivos sin registro pasaban inadvertidos | Detectados en la revisión | Srv | — | B | Srv | ✔ 0.22 |
 
 ## RES · Respaldos y recuperación
@@ -212,7 +217,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 
 ---
 
-**Resumen (contado de las filas, 2026-12-05):** 177 mejoras · 142 hechas · 2 quitadas · 6 parciales · 5 pendientes de una acción concreta · 22 en plan (fases B a F).
+**Resumen (contado de las filas, 2026-12-06):** 182 mejoras · 145 hechas · 2 quitadas · 6 parciales · 6 pendientes de una acción concreta · 23 en plan (fases B a F).
 
 ## AUD · Auditoría de punta a punta (v0.23)
 

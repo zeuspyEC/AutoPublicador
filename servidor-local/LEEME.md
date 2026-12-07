@@ -4,7 +4,7 @@
 > (instalación en una línea: `curl -fsSL https://raw.githubusercontent.com/zeuspyEC/AutoPublicador/main/servidor-local/android/instalar.sh | bash`).
 
 El servidor es `servidor.py` (API, SQLite, fotos, tiempo real) con sus módulos: `admin.py` (panel), `respaldos.py` (puntos de
-restauración y copias), `datos.py` (bitácora e indicadores), `encuadre.py` (vehículo de cada foto) y `comun.py`. La lista
+restauración y copias), `datos.py` (bitácora e indicadores), `encuadre.py` (vehículo de cada foto), `procesado.py` (fotos para Marketplace), `entrada.py` (fotos desde una carpeta compartida) y `comun.py`. La lista
 completa y al día de rutas está en `src/contrato.json` (una prueba la compara con el servidor y la puerta). Lo principal:
 
 | Qué | Ruta | Notas |
@@ -16,6 +16,8 @@ completa y al día de rutas está en `src/contrato.json` (una prueba la compara 
 | Fotos | `GET/POST /fotos/ABC1234` · `PUT /fotos/ABC1234/orden` · `DELETE /fotos/ABC1234/ID` | Hasta 15 por vehículo, 6 MB cada una. La app las guarda reducidas a 1600 px. |
 | Una foto | `GET /fotos/ABC1234/ID.jpg` · `?lado=N` | Pública con su identificador (imposible de adivinar). Con `?lado=N` entrega una versión con el lado corto en N px (múltiplos de 120), para el PDF y las miniaturas: se genera una vez con Pillow y queda en `fotos-reducidas/`, junto a `datos/` (no entra en respaldos; si se borra, se vuelve a generar). Sin Pillow entrega la original. |
 | Encuadre | (automático, sin ruta propia) | El listado de fotos trae `encuadre` (rectángulo del vehículo, o null = foto completa) y `ancho`/`alto`. Toda foto que entra queda «falta analizar» y la tarea de fondo la analiza sola. El automático lo calcula `encuadre.py` en segundo plano (YOLOX-tiny en ONNX Runtime; sin numpy, onnxruntime o el modelo en `../modelos/yolox_tiny.onnx`, las fotos van centradas). |
+| Fotos para Marketplace | `GET /fotos/ABC1234/marketplace.zip` · `GET /fotos/ABC1234/ID/marketplace.jpg` | Versión de cada foto preparada en segundo plano por `procesado.py` (encuadre 4:3 sin cortar el vehículo, personas fuera o borradas, sin metadatos); la original no se toca. El listado de fotos trae `procesada` (`pendiente` · `lista` · `error`). El ZIP pide la clave y lleva **solo las listas** (`ABC1234-01.jpg`…; `X-Fotos-Pendientes` dice cuántas faltan). |
+| Automatización | `GET /catalogo/automatizacion` | Pide la clave. Pasos de la cadena (y si les falta un modelo), cuántas fotos están listas y la carpeta compartida: lo recibido y lo que necesita atención, con el motivo. |
 | Tiempo real | `WS /ws` (la clave va en el primer mensaje, no en la dirección) | Avisa cada cambio a todos los teléfonos conectados. |
 | Estado | `GET /salud` | Versión, contrato, fuentes y conectados (por el túnel, sin detalles internos). |
 
@@ -62,6 +64,13 @@ vehículos en el teléfono, **«Pasar N de este teléfono al servidor»** (no bo
 | `AP_RESPALDO_SRI` | servidor de Cloudflare | Respaldo si el SRI no responde desde esta red |
 | `AP_ORIGENES` | — | Otros sitios (separados por comas) que pueden usar el servidor |
 | `AP_ACTUALIZAR_DIARIO` | `1` | Vuelve a consultar solo (SRI, ATM y AMT) cada vehículo del catálogo cuya consulta tenga más de 24 h; `0` lo apaga |
+| `AP_ENTRADA` | `datos/../entrada` | Carpeta compartida que se vigila (una carpeta por vehículo con la placa en el nombre); vacía la apaga. Si no existe, no se hace nada |
+| `AP_PROCESAR` | `1` | Prepara las fotos para Marketplace en segundo plano (necesita Pillow y numpy); `0` lo apaga |
+| `AP_RELLENO` | `1` | Borrar personas con el modelo LaMa si está en `modelos/lama_fp32.onnx` (o `AP_MODELO_RELLENO`); `0` no lo usa aunque esté |
+
+**Pasos de la cadena** (`datos/procesado.json`, opcional): `{"pasos": {"personas": false}, "ajustes": {"encuadre": {"proporcion": [1, 1]}, "tamano": {"ladoMaximo": 1600}}}`.
+`analisis` y `tamano` no se apagan. Cambiar algo (o instalar un modelo) cambia la firma de la cadena y las fotos se rehacen solas.
+Un paso nuevo es una clase con `nombre`, `version` y `aplicar(trabajo, ctx)` agregada a `PASOS` en `procesado.py`.
 
 ## Pruebas
 
