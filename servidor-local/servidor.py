@@ -40,6 +40,8 @@ from typing import Any
 
 from comun import ahora_iso, ip_permitida, json_r, resumen_vehiculo  # compartido con admin.py y respaldos.py
 import encuadre as enc  # detecta el vehículo de cada foto (opcional: sin numpy/onnxruntime/modelo no se usa)
+import entrada as ent  # recepción automática desde una carpeta compartida (v0.35)
+import procesado as proc  # cadena de procesamiento: fotos listas para Marketplace (v0.35)
 
 try:  # Reducir fotos al tamaño que se muestra (PDF y miniaturas). Opcional: sin Pillow se entrega la original.
     from PIL import Image, ImageOps
@@ -53,10 +55,10 @@ if Image is not None:
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 5  # 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 6  # 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -457,6 +459,8 @@ class Almacen:
         """)
         self._migrar_esquema()
         datos.crear(self.db)  # bitácora permanente (la primera vez se reconstruye con lo que había)
+        ent.crear(self.db)  # registro de lo recibido de la carpeta compartida
+        self.firma_procesado: str | None = None  # firma de la cadena de procesamiento en uso (None: no corre)
         self._mantenimiento()
         self.db.commit()
 
@@ -506,7 +510,7 @@ class Almacen:
         """Sin borrar nada: agrega a «fotos» la huella de contenido (sha256), la visual (huella) y el dispositivo de origen,
         y calcula la sha256 de las fotos que ya estaban (lee cada archivo una sola vez)."""
         columnas = {f[1] for f in self.db.execute("PRAGMA table_info(fotos)")}
-        for col in ("sha256", "huella", "origen", "encuadre"):  # encuadre: JSON del vehículo de la foto (encuadre.py)
+        for col in ("sha256", "huella", "origen", "encuadre", "procesado"):  # encuadre: JSON del vehículo (encuadre.py) · procesado: foto para Marketplace (procesado.py)
             if col not in columnas:
                 self.db.execute(f"ALTER TABLE fotos ADD COLUMN {col} TEXT")
         self.db.execute("CREATE INDEX IF NOT EXISTS fotos_placa_sha ON fotos (placa, sha256)")
@@ -647,6 +651,7 @@ class Almacen:
         except OSError:
             pass
         shutil.rmtree(self.carpeta.parent / "fotos-reducidas" / placa, ignore_errors=True)  # se regeneran si vuelve
+        shutil.rmtree(self.carpeta.parent / "fotos-procesadas" / placa, ignore_errors=True)
 
     def papelera_lista(self) -> list[dict]:
         filas = self.db.execute("SELECT placa, quitado, datos, fotos FROM papelera ORDER BY quitado DESC").fetchall()
@@ -682,9 +687,68 @@ class Almacen:
         return bool(f and f[0] == "baja")
 
     def fotos(self, placa: str) -> list[dict]:
-        filas = self.db.execute("SELECT id, orden, ancho, alto, bytes, sha256, huella, creado, origen, encuadre FROM fotos WHERE placa=? ORDER BY orden, creado", (placa,)).fetchall()
+        filas = self.db.execute("SELECT id, orden, ancho, alto, bytes, sha256, huella, creado, origen, encuadre, procesado FROM fotos WHERE placa=? ORDER BY orden, creado", (placa,)).fetchall()
         return [{"id": i, "placa": placa, "orden": o, "ancho": an, "alto": al, "bytes": b, "sha256": sh, "huella": hu, "creado": cr, "origen": og,
-                 "url": f"/fotos/{placa}/{i}.jpg", "encuadre": encuadre_publico(en)} for i, o, an, al, b, sh, hu, cr, og, en in filas]
+                 "url": f"/fotos/{placa}/{i}.jpg", "encuadre": encuadre_publico(en), "procesada": self.procesada_publica(placa, i, pr)}
+                for i, o, an, al, b, sh, hu, cr, og, en, pr in filas]
+
+    # ── Foto para Marketplace (procesado.py). En la columna «procesado» (JSON): NULL = falta procesar ·
+    #    {"firma", "estado": "lista", "pasos": [...], "ancho", "alto", "bytes", "ms", "momento"} = hecha con esa cadena ·
+    #    {"firma", "estado": "error", "error", "intentos"} = no se pudo (se reintenta hasta 3 veces). Una foto hecha con otra
+    #    firma (se agregó o cambió un paso, o se instaló un modelo) vuelve a «pendiente» sola. El archivo va FUERA de datos/
+    #    (fotos-procesadas/, como las reducidas): no entra en respaldos y, si se borra, se vuelve a hacer.
+    def procesada_publica(self, placa: str, ident: str, texto: str | None) -> dict | None:
+        if self.firma_procesado is None:
+            return None  # la cadena no corre en este servidor (faltan Pillow o numpy)
+        d = json.loads(texto) if texto else {}
+        estado = d.get("estado") if d.get("firma") == self.firma_procesado else None
+        if estado == "error" and int(d.get("intentos") or 0) < MAX_INTENTOS_PROCESADO:
+            estado = None  # se volverá a intentar
+        if estado is None:
+            return {"estado": "pendiente", "actualizando": d.get("estado") == "lista"}
+        if estado == "error":
+            return {"estado": "error", "error": d.get("error") or "no se pudo procesar"}
+        pasos = {x.get("paso"): x for x in d.get("pasos") or []}
+        per = pasos.get("personas") or {}
+        return {"estado": "lista", "url": f"/fotos/{placa}/{ident}/marketplace.jpg", "ancho": d.get("ancho"), "alto": d.get("alto"),
+                "recortada": "recorte" in (pasos.get("encuadre") or {}), "personasQuitadas": int(per.get("quitadas") or 0),
+                "personasFuera": int((pasos.get("encuadre") or {}).get("personasFuera") or 0), "personasVisibles": int(per.get("visibles") or 0)}
+
+    def ruta_procesada(self, placa: str, ident: str) -> Path:
+        self.ruta_foto(placa, ident)  # valida placa e identificador
+        return self.carpeta.parent / "fotos-procesadas" / placa / f"{ident}.jpg"
+
+    def fotos_por_procesar(self, limite: int = 10) -> list[tuple[str, str]]:
+        """Las que faltan, las hechas con otra firma, las que fallaron menos de 3 veces y las listas cuyo archivo se perdió."""
+        if self.firma_procesado is None:
+            return []
+        pendientes = []
+        for ident, placa, texto in self.db.execute("SELECT id, placa, procesado FROM fotos ORDER BY creado DESC").fetchall():
+            try:
+                d = json.loads(texto) if texto else {}
+            except ValueError:
+                d = {}
+            if d.get("firma") != self.firma_procesado or (d.get("estado") == "error" and int(d.get("intentos") or 0) < MAX_INTENTOS_PROCESADO) \
+                    or (d.get("estado") == "lista" and not self.ruta_procesada(placa, ident).exists()):
+                if d.get("estado") == "error" and d.get("firma") == self.firma_procesado and time.time() - float(d.get("cuando") or 0) < 60 * int(d.get("intentos") or 1):
+                    continue  # espera entre reintentos: 1, 2 y 3 min
+                pendientes.append((ident, placa))
+            if len(pendientes) >= limite:
+                break
+        return pendientes
+
+    def guardar_procesado(self, placa: str, ident: str, valor: dict | None) -> bool:
+        n = self.db.execute("UPDATE fotos SET procesado=? WHERE id=? AND placa=?",
+                            (None if valor is None else json.dumps(valor, ensure_ascii=False), ident, placa)).rowcount
+        self.db.commit()
+        return n > 0
+
+    def procesado_de(self, placa: str, ident: str) -> dict:
+        f = self.db.execute("SELECT procesado FROM fotos WHERE id=? AND placa=?", (ident, placa)).fetchone()
+        try:
+            return json.loads(f[0]) if f and f[0] else {}
+        except ValueError:
+            return {}
 
     # ── Encuadre (dónde está el vehículo de cada foto). En la columna «encuadre» (JSON):
     #    NULL = falta analizar · {"v":1,"ninguno":true} = analizada, sin vehículo claro (se muestra centrada)
@@ -772,6 +836,7 @@ class Almacen:
         self.db.commit()
         self.ruta_foto(placa, ident).unlink(missing_ok=True)
         self.borrar_reducidas(placa, ident)
+        self.ruta_procesada(placa, ident).unlink(missing_ok=True)
         return n > 0
 
     def revisar_catalogo(self) -> dict:
@@ -826,7 +891,7 @@ class Almacen:
             destino.parent.mkdir(parents=True, exist_ok=True)
             if self.ruta_foto(de, f["id"]).exists():
                 os.replace(self.ruta_foto(de, f["id"]), destino)
-            self.db.execute("UPDATE fotos SET placa=?, orden=? WHERE id=?", (a, orden, f["id"]))
+            self.db.execute("UPDATE fotos SET placa=?, orden=?, procesado=NULL WHERE id=?", (a, orden, f["id"]))
             orden += 1
             movidas += 1
         # Sube la edición de «a» (un teléfono con una copia vieja recibe conflicto, no pisa lo que la unión completó) y «de»
@@ -893,6 +958,13 @@ CLAVE_ENCUADRADOR = web.AppKey("encuadrador", object)  # función(ruta de la fot
 CLAVE_AVISO_ENCUADRE = web.AppKey("aviso_encuadre", asyncio.Event)  # despierta al analizador (foto nueva o «automático»)
 CLAVE_TAREA_ENCUADRE = web.AppKey("tarea_encuadre", object)
 CLAVE_TAREA_ACTUALIZAR = web.AppKey("tarea_actualizar", object)
+CLAVE_CADENA = web.AppKey("cadena", object)  # (pasos, contexto) de procesado.py, o None si la cadena no corre aquí
+CLAVE_AVISO_PROCESADO = web.AppKey("aviso_procesado", asyncio.Event)  # despierta a la cadena (foto nueva)
+CLAVE_TAREA_PROCESADO = web.AppKey("tarea_procesado", object)
+CLAVE_VIGILANTE = web.AppKey("vigilante", object)  # entrada.Vigilante de la carpeta compartida, o None
+CLAVE_TAREA_ENTRADA = web.AppKey("tarea_entrada", object)
+MAX_INTENTOS_PROCESADO = 3
+CLAVE_CONSULTAR_NUEVOS = web.AppKey("consultar_nuevos", bool)  # un vehículo creado por sus fotos se consulta enseguida (no en pruebas)
 
 
 def origen_permitido(origen: str | None) -> bool:
@@ -1400,6 +1472,7 @@ async def subir_foto(request: web.Request):
     foto = alm.agregar_foto(placa, datos, ancho, alto, huella, dispositivo(request))
     await avisar(request.app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)}, request.headers.get("X-Cliente"))
     request.app[CLAVE_AVISO_ENCUADRE].set()  # la foto nueva se analiza en segundo plano
+    request.app[CLAVE_AVISO_PROCESADO].set()  # y se prepara su versión para Marketplace
     return json_r({**foto, "estado": "nueva"}, 201)
 
 
@@ -1581,6 +1654,236 @@ async def encuadrar_pendientes(app: web.Application):
         ejecutor.shutdown(wait=False, cancel_futures=True)
 
 
+# ── Fotos para Marketplace (procesado.py): la cadena corre en segundo plano, de una foto a la vez ───────────────────────
+
+def cadena_del_servidor(carpeta: Path):
+    """(pasos, contexto) con lo que hay en este equipo; None si faltan Pillow o numpy (el catálogo sigue igual)."""
+    if not proc.disponible():
+        return None
+    detector = Path(os.environ.get("AP_MODELO_ENCUADRE", str(carpeta.parent / "modelos" / "yolox_tiny.onnx")))
+    if detector.exists() and hashlib.sha256(detector.read_bytes()).hexdigest() != enc.MODELO_SHA256:
+        detector = None  # no es el modelo esperado: sin detector (fotos completas), igual que el encuadre
+    pasos = proc.pasos_activos(proc.leer_config(carpeta))
+    return pasos, proc.Contexto(detector, proc.ruta_modelo_relleno(carpeta))
+
+
+async def procesar_fotos(app: web.Application):
+    """Prepara la foto para Marketplace de cada foto que lo necesite (nueva, de otra firma, archivo perdido o fallida).
+    Un solo hilo y una pausa entre fotos: el servidor sigue atendiendo. Al reiniciar retoma sola lo pendiente (el estado
+    vive en la base). Avisa a los teléfonos para que vean el progreso."""
+    pasos, ctx = app[CLAVE_CADENA]
+    alm, aviso = app[CLAVE_APP], app[CLAVE_AVISO_PROCESADO]
+    ejecutor = ThreadPoolExecutor(1, thread_name_prefix="procesado")
+    bucle = asyncio.get_running_loop()
+    fallos_modelo = 0
+    try:
+        while True:
+          try:
+            pendientes = alm.fotos_por_procesar(10)
+            if not pendientes:
+                aviso.clear()
+                try:
+                    await asyncio.wait_for(aviso.wait(), 300)
+                except TimeoutError:
+                    pass
+                continue
+            for ident, placa in pendientes:
+                antes = alm.procesado_de(placa, ident)
+                intentos = (int(antes.get("intentos") or 0) if antes.get("firma") == alm.firma_procesado else 0) + 1
+                # Se marca ANTES: si la foto tumba el proceso, al reiniciar cuenta como un intento (no queda en bucle)
+                alm.guardar_procesado(placa, ident, {"firma": alm.firma_procesado, "estado": "error", "error": "se interrumpió",
+                                                     "intentos": intentos, "cuando": time.time()})
+                origen, destino = alm.ruta_foto(placa, ident), alm.ruta_procesada(placa, ident)
+                try:
+                    if not origen.exists():
+                        raise FileNotFoundError("falta el archivo original")
+                    r = await bucle.run_in_executor(ejecutor, proc.procesar, origen, destino, pasos, ctx)
+                    valor = {"firma": alm.firma_procesado, "estado": "lista", **r, "momento": ahora_iso()}
+                    fallos_modelo = 0
+                except enc.ErrorModelo as ex:  # el modelo no cargó: no es culpa de la foto
+                    alm.guardar_procesado(placa, ident, antes or None)
+                    fallos_modelo += 1
+                    print(f"Fotos para Marketplace: el modelo no está disponible ({ex}); se reintenta en {min(3600, 60 * fallos_modelo)} s.", flush=True)
+                    await asyncio.sleep(min(3600, 60 * fallos_modelo))
+                    break
+                except Exception as ex:
+                    print(f"Fotos para Marketplace: no se pudo {placa}/{ident[:8]} (intento {intentos}): {ex}", flush=True)
+                    valor = {"firma": alm.firma_procesado, "estado": "error", "error": str(ex)[:200], "intentos": intentos, "cuando": time.time()}
+                if alm.guardar_procesado(placa, ident, valor):
+                    await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
+                else:
+                    destino.unlink(missing_ok=True)  # la foto se quitó mientras se procesaba
+                await asyncio.sleep(0.2)
+          except asyncio.CancelledError:
+            raise
+          except Exception:  # base ocupada, disco lleno…: la tarea no muere
+            traceback.print_exc()
+            await asyncio.sleep(30)
+    finally:
+        ejecutor.shutdown(wait=False, cancel_futures=True)
+
+
+async def ver_foto_marketplace(request: web.Request):
+    """La foto para Marketplace (pública con su identificador, como la original). 404 si todavía no está lista."""
+    placa, ident = placa_de(request), request.match_info["id"]
+    alm = request.app[CLAVE_APP]
+    if not ID_FOTO.fullmatch(ident) or not (ruta := alm.ruta_procesada(placa, ident)).exists():
+        return json_r({"error": "Esa foto todavía no está lista para Marketplace."}, 404)
+    return web.FileResponse(ruta, headers={"Content-Type": "image/jpeg", "Cache-Control": "no-cache",
+                                           "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
+
+
+def armar_zip(placa: str, archivos: list[Path]) -> bytes:
+    import io
+    import zipfile
+    salida = io.BytesIO()
+    with zipfile.ZipFile(salida, "w", zipfile.ZIP_STORED) as z:  # JPEG ya comprimido: guardarlo tal cual es más rápido
+        for n, ruta in enumerate(archivos, 1):
+            z.write(ruta, f"{placa}-{n:02d}.jpg")
+    return salida.getvalue()
+
+
+@con_clave
+async def zip_marketplace(request: web.Request):
+    """Todas las fotos del vehículo LISTAS para Marketplace (resultado final de la cadena), en su orden: «PBA1234-01.jpg»…
+    Las que aún se procesan no entran (la respuesta dice cuántas faltan). Las originales nunca van aquí."""
+    placa, alm = placa_de(request), request.app[CLAVE_APP]
+    fotos = alm.fotos(placa)
+    listas = [f for f in fotos if (f.get("procesada") or {}).get("estado") == "lista" and alm.ruta_procesada(placa, f["id"]).exists()]
+    faltan = len(fotos) - len(listas)
+    if not listas:
+        return json_r({"error": "Todavía no hay fotos listas para Marketplace." if fotos else "Este vehículo no tiene fotos.",
+                       "pendientes": faltan}, 409)
+    cuerpo = await asyncio.get_running_loop().run_in_executor(None, armar_zip, placa, [alm.ruta_procesada(placa, f["id"]) for f in listas])
+    datos.registrar(alm.db, "exportacion", placa=placa, dispositivo=dispositivo(request), valor=len(cuerpo),
+                    detalle={"formato": "zip", "conjunto": "fotos-marketplace", "fotos": len(listas), "pendientes": faltan})
+    alm.db.commit()
+    return web.Response(body=cuerpo, headers={"Content-Type": "application/zip", "Content-Disposition": f'attachment; filename="{placa}-marketplace.zip"',
+                                              "X-Fotos-Listas": str(len(listas)), "X-Fotos-Pendientes": str(faltan),
+                                              "Access-Control-Expose-Headers": "X-Fotos-Listas, X-Fotos-Pendientes, Content-Disposition"})
+
+
+@con_clave
+async def ver_automatizacion(request: web.Request):
+    """Estado de la automatización para la app: la cadena (pasos y avisos), cuántas fotos están listas y la recepción."""
+    app, alm = request.app, request.app[CLAVE_APP]
+    cadena = app[CLAVE_CADENA]
+    cuentas = {"listas": 0, "pendientes": 0, "errores": 0, "personasVisibles": 0, "personasQuitadas": 0}
+    if cadena:
+        for (placa,) in alm.db.execute("SELECT DISTINCT placa FROM fotos").fetchall():
+            for f in alm.fotos(placa):
+                p = f.get("procesada") or {}
+                cuentas[{"lista": "listas", "error": "errores"}.get(p.get("estado"), "pendientes")] += 1
+                cuentas["personasVisibles"] += p.get("personasVisibles") or 0
+                cuentas["personasQuitadas"] += p.get("personasQuitadas") or 0
+    return json_r({"cadena": {"activa": bool(cadena), "firma": alm.firma_procesado, "pasos": proc.describir(*cadena) if cadena else []},
+                   "fotos": cuentas, "entrada": ent.resumen(alm.db, app[CLAVE_VIGILANTE])})
+
+
+# ── Recepción desde la carpeta compartida (entrada.py) ────────────────────────────────────────────────────────────
+
+MAX_BYTES_ENTRADA = 25 * 1024 * 1024  # fotos de cámara (12–50 MP) sin reducir: el límite de 6 MB es de la subida por la app
+
+
+def unidad_nueva(placa: str) -> dict:
+    """Vehículo que llega solo por sus fotos: sin precio todavía (la app avisa «falta precio») y con los valores por
+    defecto de la app (UNIDAD_VACIA en inventario.ts). Los datos oficiales los trae enseguida la actualización."""
+    return {"placa": placa, "precio": 0, "agregado": ahora_iso()[:10], "version": "", "kilometraje": "", "color": "", "transmision": "",
+            "combustible": "", "destacados": "", "deudas": "aparte", "negociable": True, "estado": "disponible", "actualizado": ahora_iso()}
+
+
+def placa_del_catalogo(alm: Almacen, placa: str) -> str:
+    """Si el catálogo ya tiene ese vehículo escrito de la otra forma (ABC123 = ABC0123), se usa el del catálogo."""
+    if alm.unidad(placa) is not None:
+        return placa
+    canon = placa_canonica(placa)
+    return next((u["placa"] for u in alm.unidades() if placa_canonica(u["placa"]) == canon), placa)
+
+
+async def recibir_archivo(app: web.Application, a: "ent.Archivo") -> str:
+    """Una foto de la carpeta compartida → al vehículo de su carpeta. Devuelve el estado anotado."""
+    alm = app[CLAVE_APP]
+    placa = ent.placa_de_carpeta(a.carpeta or "", placa_valida)
+    if placa is None:
+        ent.anotar(alm.db, a, "sin-placa", detalle=f"Carpeta «{a.carpeta or '(raíz)'}»: ponle la placa en el nombre, p. ej. PBA1234")
+        return "sin-placa"
+    placa = placa_del_catalogo(alm, placa)
+    if a.extension in ent.NO_ADMITIDAS:
+        ent.anotar(alm.db, a, "formato", placa, detalle=f"{a.extension.upper()[1:]} no se puede leer aquí")
+        return "formato"
+    if a.tamano > MAX_BYTES_ENTRADA:
+        ent.anotar(alm.db, a, "no-valida", placa, detalle="más de 25 MB")
+        return "no-valida"
+    original = await asyncio.get_running_loop().run_in_executor(None, a.ruta.read_bytes)
+    sha = hashlib.sha256(original).hexdigest()
+    if ya := ent.ya_recibida(alm.db, placa, sha):
+        ent.anotar(alm.db, a, "repetida", placa, sha, ya)
+        return "repetida"
+    tipo, ancho, alto = medidas_imagen(original)
+    if tipo and (not ancho or not alto) and Image is not None:
+        try:
+            import io
+            with Image.open(io.BytesIO(original)) as im:
+                ancho, alto = im.size
+        except Exception:
+            tipo = None
+    if not tipo or not ancho or not alto or ancho * alto > MAX_PIXELES_FOTO:
+        ent.anotar(alm.db, a, "no-valida", placa, sha, detalle="no es una imagen JPEG, PNG o WebP legible, o pasa de 40 MP")
+        return "no-valida"
+    creada = False
+    if alm.unidad(placa) is None:
+        if alm.quitado_del_catalogo(placa):  # se quitó a propósito: unas fotos que llegan tarde no lo resucitan
+            ent.anotar(alm.db, a, "quitado", placa, sha, detalle="devuélvelo desde «Quitados» si corresponde")
+            return "quitado"
+        u = alm.guardar_unidad(unidad_nueva(placa), "carpeta compartida")
+        await avisar(app, {"tipo": "unidad", "unidad": u})
+        creada = True
+    datos_foto = proc.sin_ubicacion_segura(original) if tipo == "jpeg" else original  # sin la ubicación GPS de la cámara
+    ya, estado = alm.repetida(placa, hashlib.sha256(datos_foto).hexdigest(), None, False)
+    if ya:
+        ent.anotar(alm.db, a, "repetida", placa, sha, ya["id"])
+        return "repetida"
+    if len(alm.fotos(placa)) >= MAX_FOTOS:
+        ent.anotar(alm.db, a, "lleno", placa, sha, detalle=f"máximo {MAX_FOTOS} fotos por vehículo")
+        return "lleno"
+    foto = alm.agregar_foto(placa, datos_foto, ancho, alto, None, "carpeta compartida")
+    ent.anotar(alm.db, a, "recibida", placa, sha, foto["id"])
+    await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
+    app[CLAVE_AVISO_ENCUADRE].set()
+    app[CLAVE_AVISO_PROCESADO].set()
+    if creada and app[CLAVE_CONSULTAR_NUEVOS]:  # vehículo nuevo: sus datos oficiales (SRI, ATM, AMT) se consultan ya
+        tarea = asyncio.create_task(actualizar_una(app, placa))
+        _tareas_sueltas.add(tarea)  # referencia hasta que termine (si no, la puede recoger la basura)
+        tarea.add_done_callback(_tareas_sueltas.discard)
+    return "recibida"
+
+
+_tareas_sueltas: set[asyncio.Task] = set()
+
+
+async def vigilar_entrada(app: web.Application):
+    """Cada 15 s mira la carpeta compartida y recibe lo que ya terminó de copiarse, en el orden en que se tomó."""
+    vig, alm = app[CLAVE_VIGILANTE], app[CLAVE_APP]
+    bucle = asyncio.get_running_loop()
+    while True:
+        try:
+            if vig.activa():
+                for a in await bucle.run_in_executor(None, vig.listos, alm.db):
+                    try:
+                        r = await recibir_archivo(app, a)
+                        print(f"Carpeta compartida: {a.relativa} → {r}", flush=True)
+                    except Exception as ex:  # una foto que falla no frena las demás (se reintenta en la próxima vuelta)
+                        print(f"Carpeta compartida: {a.relativa} falló: {ex}", flush=True)
+                        ent.anotar(alm.db, a, "error", detalle=str(ex)[:200])
+                vig.ultimo_error = None
+        except asyncio.CancelledError:
+            raise
+        except Exception as ex:
+            vig.ultimo_error = str(ex)[:200]
+            traceback.print_exc()
+        await asyncio.sleep(ent.CADA_S)
+
+
 @con_clave
 @idempotente
 async def ordenar_fotos(request: web.Request):
@@ -1643,6 +1946,7 @@ async def devolver_papelera(request: web.Request):
     except ValueError as e:
         return json_r({"error": str(e)}, 409)
     request.app[CLAVE_AVISO_ENCUADRE].set()  # sus fotos vuelven sin encuadre: se analizan ya, como las recién subidas
+    request.app[CLAVE_AVISO_PROCESADO].set()
     await avisar(request.app, {"tipo": "todo"}, request.headers.get("X-Cliente"))
     return json_r(u)
 
@@ -1763,7 +2067,10 @@ async def tiempo_real(request: web.Request):
 
 # ───────────────────────────── Arranque ─────────────────────────────
 
-def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuadrador="del-telefono", actualizar_diario: bool = False) -> web.Application:
+def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuadrador="del-telefono", actualizar_diario: bool = False,
+              cadena=None, entrada: Path | None = None) -> web.Application:
+    """cadena: "del-servidor" (la de este equipo), (pasos, contexto) en pruebas, o None (sin fotos para Marketplace).
+    entrada: carpeta compartida que se vigila (None: sin recepción automática). En pruebas ambas van apagadas."""
     app = web.Application(middlewares=[red, cors, datos_validos], client_max_size=MAX_FOTO_BYTES + 1024)
     app[CLAVE_APP] = Almacen(carpeta)
     app[CLAVE_ENCUADRADOR] = encuadrador_del_telefono(carpeta) if encuadrador == "del-telefono" else encuadrador
@@ -1771,14 +2078,21 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     app[CLAVE_ACCESO] = clave_de_acceso(carpeta)
     app[CLAVE_PROTEGIDAS] = CONSULTAS_CON_CLAVE
     app[CLAVE_CLIENTES] = set()
+    app[CLAVE_CADENA] = cadena_del_servidor(carpeta) if cadena == "del-servidor" else cadena
+    app[CLAVE_APP].firma_procesado = proc.firma(*app[CLAVE_CADENA]) if app[CLAVE_CADENA] else None
+    app[CLAVE_AVISO_PROCESADO] = asyncio.Event()
+    app[CLAVE_VIGILANTE] = ent.Vigilante(entrada) if entrada else None
+    app[CLAVE_CONSULTAR_NUEVOS] = actualizar_diario
 
     async def al_iniciar(a: web.Application):
         a[CLAVE_FUENTES] = Fuentes(sesion or ClientSession())
         a[CLAVE_TAREA_ENCUADRE] = asyncio.create_task(encuadrar_pendientes(a)) if a[CLAVE_ENCUADRADOR] else None
         a[CLAVE_TAREA_ACTUALIZAR] = asyncio.create_task(actualizar_catalogo(a)) if actualizar_diario else None
+        a[CLAVE_TAREA_PROCESADO] = asyncio.create_task(procesar_fotos(a)) if a[CLAVE_CADENA] else None
+        a[CLAVE_TAREA_ENTRADA] = asyncio.create_task(vigilar_entrada(a)) if a[CLAVE_VIGILANTE] else None
 
     async def al_cerrar(a: web.Application):
-        for clave in (CLAVE_TAREA_ENCUADRE, CLAVE_TAREA_ACTUALIZAR):
+        for clave in (CLAVE_TAREA_ENCUADRE, CLAVE_TAREA_ACTUALIZAR, CLAVE_TAREA_PROCESADO, CLAVE_TAREA_ENTRADA):
             if a.get(clave):
                 a[clave].cancel()
         for ws in list(a[CLAVE_CLIENTES]):
@@ -1808,6 +2122,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_post("/catalogo/uso", anotar_uso)
     r.add_get("/catalogo/datos/indicadores", ver_indicadores)
     r.add_get("/catalogo/datos/exportar", exportar_datos)
+    r.add_get("/catalogo/automatizacion", ver_automatizacion)
     r.add_get("/cambios", historial_cambios)
     r.add_put("/catalogo/{placa}", guardar_unidad)
     r.add_delete("/catalogo/{placa}", borrar_unidad)
@@ -1815,7 +2130,9 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_post("/fotos/{placa}", subir_foto)
     r.add_put("/fotos/{placa}/orden", ordenar_fotos)
     r.add_put("/fotos/{placa}/{id}/huella", poner_huella)
+    r.add_get("/fotos/{placa}/marketplace.zip", zip_marketplace)
     r.add_get("/fotos/{placa}/{id}.jpg", ver_foto)
+    r.add_get("/fotos/{placa}/{id}/marketplace.jpg", ver_foto_marketplace)
     r.add_delete("/fotos/{placa}/{id}", borrar_foto)
     r.add_get("/ws", tiempo_real)
     # La app compilada (npm run build) también se sirve aquí: en la misma red Wi-Fi el teléfono la abre sin internet
@@ -1852,7 +2169,9 @@ if __name__ == "__main__":
     for flujo in (sys.stdout, sys.stderr):  # la consola de Windows no es UTF-8 por defecto
         if hasattr(flujo, "reconfigure"):
             flujo.reconfigure(encoding="utf-8", errors="replace")
-    app = crear_app(actualizar_diario=os.environ.get("AP_ACTUALIZAR_DIARIO", "1") == "1")
+    app = crear_app(actualizar_diario=os.environ.get("AP_ACTUALIZAR_DIARIO", "1") == "1",
+                    cadena="del-servidor" if os.environ.get("AP_PROCESAR", "1") == "1" else None,
+                    entrada=Path(os.environ.get("AP_ENTRADA", str(DATOS.parent / "entrada"))) if os.environ.get("AP_ENTRADA", "x") else None)
     print(f"""
   AutoPublicador · servidor propio {VERSION}
   ─────────────────────────────────────────────

@@ -271,6 +271,292 @@ class ActualizacionDiaria(unittest.TestCase):
         self.assertTrue(s.toca_actualizar({"placa": "PSC0647"}, ahora))  # nunca consultada
 
 
+def foto_de_prueba(ancho=1200, alto=900, gps=False, orientacion=None) -> bytes:
+    """JPEG real (Pillow) con un «vehículo» gris en el centro; opcionalmente con ubicación GPS y orientación EXIF."""
+    import io
+    from PIL import Image
+    im = Image.new("RGB", (ancho, alto), (90, 140, 200))
+    im.paste((120, 120, 120), (ancho // 4, alto // 3, ancho * 3 // 4, alto * 3 // 4))
+    exif = Image.Exif()
+    if gps:
+        exif[0x8825] = {1: "S", 2: (0.0, 8.0, 30.0), 3: "W", 4: (78.0, 29.0, 10.0)}
+    if orientacion:
+        exif[0x0112] = orientacion
+    salida = io.BytesIO()
+    im.save(salida, "JPEG", quality=90, exif=exif.tobytes() if (gps or orientacion) else b"")
+    return salida.getvalue()
+
+
+class DetectorDePrueba:
+    """Hace de YOLOX: un vehículo en el centro (la caja gris de foto_de_prueba) y, si se pide, una persona a un lado."""
+    lado = 416
+
+    def __init__(self, persona=None):
+        self.persona = persona
+
+    def detectar_todo(self, img, minimo=0.25, minimo_personas=0.35):
+        import encuadre as en
+        w, h = img.size
+        v = [en.Deteccion(w / 4, h / 3, w * 3 / 4, h * 3 / 4, 0.9, 2)]
+        p = [en.Deteccion(*(c * (w if i % 2 == 0 else h) for i, c in enumerate(self.persona)), 0.8, 0)] if self.persona else []
+        return v, p
+
+
+def contexto_de_prueba(persona=None):
+    import procesado as pr
+    ctx = pr.Contexto(None, None)
+    ctx.ruta_detector = Path("detector-de-prueba")  # «hay detector» (cambia la firma como el real)
+    ctx._detector = DetectorDePrueba(persona)
+    return ctx
+
+
+class Procesado(unittest.TestCase):
+    """Cadena de fotos para Marketplace (procesado.py). El detector y el relleno reales se midieron con las 317 fotos reales
+    del catálogo (bitácora v0.35.0); aquí se prueba el comportamiento con un detector de prueba."""
+
+    def setUp(self):
+        import procesado as pr
+        if not pr.disponible():
+            self.skipTest("sin Pillow/numpy")
+        self.pr = pr
+
+    def test_recorte_contiene_el_vehiculo_en_4_3_y_deja_fuera_a_la_persona(self):
+        pr = self.pr
+        foco = (500.0, 400.0, 1100.0, 800.0)
+        r = pr.recorte_inteligente(1600, 1200, foco, [], 4 / 3)
+        self.assertAlmostEqual((r[2] - r[0]) / (r[3] - r[1]), 4 / 3, places=3)
+        self.assertTrue(r[0] <= foco[0] and r[1] <= foco[1] and r[2] >= foco[2] and r[3] >= foco[3], "nunca corta el vehículo")
+        self.assertTrue(r[0] >= 0 and r[1] >= 0 and r[2] <= 1600 and r[3] <= 1200)
+        self.assertGreaterEqual(r[2] - r[0], 1600 / pr.ACERCAMIENTO_MAXIMO)  # no acerca de más
+        persona = (1150.0, 450.0, 1250.0, 750.0)  # a la derecha del vehículo, dentro del recorte centrado
+        self.assertGreater(pr.area(pr.interseccion(persona, r)), 0)
+        r2 = pr.recorte_inteligente(1600, 1200, foco, [persona], 4 / 3)
+        self.assertEqual(pr.area(pr.interseccion(persona, r2)), 0, "se corre el recorte para dejarla fuera")
+        self.assertTrue(r2[0] <= foco[0] and r2[2] >= foco[2])
+        # Foto vertical con un vehículo alto: no cabe en 4:3 → la proporción más cercana, sin cortar nada
+        r3 = pr.recorte_inteligente(900, 1600, (50.0, 100.0, 850.0, 1500.0), [], 4 / 3)
+        self.assertTrue(r3[1] <= 100 and r3[3] >= 1500 and r3[2] - r3[0] <= 900)
+
+    def test_cadena_con_vehiculo_sin_vehiculo_y_persona(self):
+        from PIL import Image
+        pr = self.pr
+        with tempfile.TemporaryDirectory() as d:
+            origen = Path(d) / "o.jpg"
+            origen.write_bytes(foto_de_prueba(1200, 1600, gps=True))  # vertical, como salen del teléfono
+            r = pr.procesar(origen, Path(d) / "p.jpg", pr.pasos_activos({}), contexto_de_prueba())
+            with Image.open(Path(d) / "p.jpg") as im:
+                self.assertAlmostEqual(im.width / im.height, 4 / 3, delta=0.01)
+                self.assertNotIn(0x8825, im.getexif(), "la foto para Marketplace no lleva la ubicación")
+            self.assertEqual([p["paso"] for p in r["pasos"]], ["analisis", "encuadre", "personas", "tamano"])
+            self.assertEqual(origen.read_bytes(), foto_de_prueba(1200, 1600, gps=True), "la original no se toca")
+            # Sin vehículo (interior, motor): foto completa, aunque el detector vea «personas» (en interiores son los asientos)
+            ctx = contexto_de_prueba()
+            ctx._detector.detectar_todo = lambda img, *a, **k: ([], [__import__("encuadre").Deteccion(10, 10, 100, 300, 0.9, 0)])
+            r = pr.procesar(origen, Path(d) / "q.jpg", pr.pasos_activos({}), ctx)
+            self.assertEqual((r["ancho"], r["alto"]), (1200, 1600))
+            self.assertEqual(r["pasos"][2]["visibles"], 0)
+            # Persona delante del vehículo: sin modelo de relleno (y aunque lo hubiera) no se inventa el carro: queda anotada
+            ctx = contexto_de_prueba(persona=(0.40, 0.40, 0.55, 0.70))
+            r = pr.procesar(origen, Path(d) / "s.jpg", pr.pasos_activos({}), ctx)
+            self.assertEqual((r["pasos"][2]["quitadas"], r["pasos"][2]["juntoAlVehiculo"], r["pasos"][2]["visibles"]), (0, 1, 1))
+            # Paso apagado por configuración: deja de correr y la firma cambia (las fotos se rehacen solas)
+            ctx = contexto_de_prueba()
+            sin_personas = pr.pasos_activos({"pasos": {"personas": False, "analisis": False}})
+            self.assertEqual([p.nombre for p in sin_personas], ["analisis", "encuadre", "tamano"])  # «analisis» no se apaga
+            self.assertNotEqual(pr.firma(sin_personas, ctx), pr.firma(pr.pasos_activos({}), ctx))
+            con_relleno = contexto_de_prueba()
+            con_relleno.ruta_relleno = Path("relleno")
+            self.assertNotEqual(pr.firma(pr.pasos_activos({}), con_relleno), pr.firma(pr.pasos_activos({}), ctx), "instalar el modelo rehace las fotos")
+            self.assertIn("sin modelo de relleno", pr.describir(pr.pasos_activos({}), ctx)[2]["aviso"])
+            # Ajustes por paso: otra proporción u otro tamaño cambian la foto y la firma; un ajuste absurdo se ignora
+            cuadrada = pr.pasos_activos({"ajustes": {"encuadre": {"proporcion": [1, 1]}, "tamano": {"ladoMaximo": 400}}})
+            r = pr.procesar(origen, Path(d) / "c.jpg", cuadrada, ctx)
+            self.assertEqual(r["ancho"], r["alto"])
+            self.assertLessEqual(r["ancho"], 400)
+            self.assertNotEqual(pr.firma(cuadrada, ctx), pr.firma(pr.pasos_activos({}), ctx))
+            raro = pr.pasos_activos({"ajustes": {"encuadre": {"proporcion": [0, "x"]}, "tamano": {"ladoMaximo": 5}}})
+            self.assertEqual(pr.firma(raro, ctx), pr.firma(pr.pasos_activos({}), ctx))
+
+    def test_sin_ubicacion_no_recomprime_y_conserva_la_orientacion(self):
+        import io
+        from PIL import Image
+        pr = self.pr
+        con = foto_de_prueba(400, 300, gps=True, orientacion=6)
+        limpia = pr.sin_ubicacion(con)
+        with Image.open(io.BytesIO(limpia)) as im:
+            self.assertNotIn(0x8825, im.getexif())
+            self.assertEqual(im.getexif().get(0x0112), 6)
+        inicio = lambda b: b.index(b"\xff\xda")  # los datos comprimidos de la imagen quedan byte a byte iguales
+        self.assertEqual(limpia[inicio(limpia):], con[inicio(con):])
+        sin = foto_de_prueba(400, 300)
+        self.assertIs(pr.sin_ubicacion(sin), sin)
+        self.assertEqual(pr.sin_ubicacion(PNG), PNG)
+
+
+class Entrada(unittest.TestCase):
+    def test_placa_de_la_carpeta(self):
+        import entrada as en
+        casos = {"PBA1234": "PBA1234", "pba-1234 corolla rojo": "PBA1234", "Corolla PBA 1234": "PBA1234", "IA123B moto": "IA123B",
+                 "fotos sueltas": None, "PB1234": None, "XPBA12345": None}
+        self.assertEqual({k: en.placa_de_carpeta(k, s.placa_valida) for k in casos}, casos)
+
+    def test_solo_entrega_lo_que_termino_de_copiarse(self):
+        import entrada as en
+        import os
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            db = sqlite3.connect(":memory:")
+            en.crear(db)
+            base = Path(d)
+            (base / "PBA1234").mkdir()
+            (base / ".stversions").mkdir()
+            foto = base / "PBA1234" / "IMG_1.jpg"
+            foto.write_bytes(b"x" * 10)
+            for temporal in (".syncthing.IMG_2.jpg.tmp", "IMG_3.jpg.part", "~IMG_4.jpg", "nota.txt"):
+                (base / "PBA1234" / temporal).write_bytes(b"x")
+            (base / ".stversions" / "vieja.jpg").write_bytes(b"x")
+            v = en.Vigilante(base)
+            self.assertEqual(v.listos(db), [], "la primera vez solo se mira")
+            self.assertEqual(v.listos(db), [], "recién escrita: puede seguir copiándose")
+            viejo = time.time() - 60
+            os.utime(foto, (viejo, viejo))
+            v.listos(db)
+            listos = v.listos(db)
+            self.assertEqual([a.relativa for a in listos], ["PBA1234/IMG_1.jpg"])
+            en.anotar(db, listos[0], "recibida", "PBA1234", "sha", "f" * 32)
+            self.assertEqual(v.listos(db), [], "lo recibido no se vuelve a entregar")
+            foto.write_bytes(b"y" * 20)  # la misma ruta con otro contenido: se vuelve a mirar
+            os.utime(foto, (viejo + 1, viejo + 1))
+            v.listos(db)
+            self.assertEqual(len(v.listos(db)), 1)
+            db.close()
+
+
+class Automatizacion(AioHTTPTestCase):
+    """De punta a punta en el servidor: carpeta compartida → vehículo y fotos → cadena en segundo plano → ZIP."""
+
+    async def get_application(self):
+        import procesado as pr
+        if not pr.disponible():
+            self.skipTest("sin Pillow/numpy")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.entrada = Path(self.tmp.name) / "entrada"
+        self.entrada.mkdir()
+        app = s.crear_app(Path(self.tmp.name) / "datos", encuadrador=None, cadena=(pr.pasos_activos({}), contexto_de_prueba()), entrada=self.entrada)
+        self.clave = app[s.CLAVE_ACCESO]
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.tmp.cleanup()
+
+    def h(self):
+        return {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io"}
+
+    async def recibir_todo(self):
+        import os
+        import time
+        vig = self.app[s.CLAVE_VIGILANTE]
+        viejo = time.time() - 60
+        for f in self.entrada.rglob("*"):
+            if f.is_file() and f.stat().st_mtime > viejo + 30:  # solo los recién puestos (como si ya hubieran terminado de copiarse)
+                os.utime(f, (viejo, viejo))
+        vig.listos(self.app[s.CLAVE_APP].db)
+        return [await s.recibir_archivo(self.app, a) for a in vig.listos(self.app[s.CLAVE_APP].db)]
+
+    async def esperar_listas(self, placa):
+        import asyncio
+        alm = self.app[s.CLAVE_APP]
+        for _ in range(300):
+            if all((f.get("procesada") or {}).get("estado") == "lista" for f in alm.fotos(placa)):
+                return alm.fotos(placa)
+            await asyncio.sleep(0.05)
+        return alm.fotos(placa)
+
+    async def test_de_la_carpeta_al_zip(self):
+        import io
+        import zipfile
+        from PIL import Image
+        (self.entrada / "pba-1234 corolla").mkdir()
+        (self.entrada / "pba-1234 corolla" / "IMG_1.jpg").write_bytes(foto_de_prueba(1200, 1600, gps=True))
+        (self.entrada / "pba-1234 corolla" / "IMG_2.jpg").write_bytes(foto_de_prueba(1600, 1200))
+        (self.entrada / "pba-1234 corolla" / "IMG_3.HEIC").write_bytes(b"heic")
+        (self.entrada / "fotos sin placa").mkdir()
+        (self.entrada / "fotos sin placa" / "a.jpg").write_bytes(foto_de_prueba())
+        self.assertEqual(sorted(await self.recibir_todo()), ["formato", "recibida", "recibida", "sin-placa"])
+        alm = self.app[s.CLAVE_APP]
+        u = alm.unidad("PBA1234")
+        self.assertEqual((u["precio"], u["estado"], u["deudas"]), (0, "disponible", "aparte"), "vehículo nuevo: sin precio (la app lo avisa)")
+        fotos = alm.fotos("PBA1234")
+        self.assertEqual(len(fotos), 2)
+        with Image.open(alm.ruta_foto("PBA1234", fotos[0]["id"])) as im:
+            self.assertNotIn(0x8825, im.getexif(), "la foto del catálogo no lleva la ubicación del patio")
+        # Volver a revisar la carpeta (o reiniciar) no duplica nada; la misma foto con otro nombre tampoco
+        self.assertEqual(await self.recibir_todo(), [])
+        (self.entrada / "pba-1234 corolla" / "copia.jpg").write_bytes(foto_de_prueba(1200, 1600, gps=True))
+        self.assertEqual(await self.recibir_todo(), ["repetida"])
+        self.assertEqual(len(alm.fotos("PBA1234")), 2)
+
+        # La cadena trabaja sola en segundo plano
+        listas = await self.esperar_listas("PBA1234")
+        self.assertEqual([f["procesada"]["estado"] for f in listas], ["lista", "lista"])
+        self.assertTrue(listas[0]["procesada"]["recortada"])
+        r = await self.client.get(listas[0]["procesada"]["url"])
+        self.assertEqual((r.status, r.headers["Content-Type"]), (200, "image/jpeg"))
+
+        # ZIP: solo con la clave, solo las listas, con nombres ordenados
+        self.assertEqual((await self.client.get("/fotos/PBA1234/marketplace.zip")).status, 401)
+        r = await self.client.get("/fotos/PBA1234/marketplace.zip", headers=self.h())
+        self.assertEqual((r.status, r.headers["X-Fotos-Listas"], r.headers["X-Fotos-Pendientes"]), (200, "2", "0"))
+        with zipfile.ZipFile(io.BytesIO(await r.read())) as z:
+            self.assertEqual(z.namelist(), ["PBA1234-01.jpg", "PBA1234-02.jpg"])
+            with Image.open(io.BytesIO(z.read("PBA1234-01.jpg"))) as im:
+                self.assertAlmostEqual(im.width / im.height, 4 / 3, delta=0.01)
+        # Una foto que vuelve a «pendiente» (p. ej. cambió la cadena) no sale en el ZIP como si estuviera lista
+        alm.firma_procesado = "otra-cadena"
+        self.assertEqual({f["procesada"]["estado"] for f in alm.fotos("PBA1234")}, {"pendiente"})
+        r = await self.client.get("/fotos/PBA1234/marketplace.zip", headers=self.h())
+        self.assertEqual((r.status, (await r.json())["pendientes"]), (409, 2))
+        self.assertEqual((await self.client.get("/fotos/ABC1234/marketplace.zip", headers=self.h())).status, 409)
+        self.app[s.CLAVE_AVISO_PROCESADO].set()  # la cadena las rehace sola con la firma nueva
+        self.assertEqual([f["procesada"]["estado"] for f in await self.esperar_listas("PBA1234")], ["lista", "lista"])
+
+        # Estado para la app: cadena, cuentas y lo que necesita atención en la recepción
+        e = await (await self.client.get("/catalogo/automatizacion", headers=self.h())).json()
+        self.assertTrue(e["cadena"]["activa"] and e["entrada"]["activa"])
+        self.assertEqual([p["nombre"] for p in e["cadena"]["pasos"]], ["analisis", "encuadre", "personas", "tamano"])
+        self.assertEqual(sorted(p["estado"] for p in e["entrada"]["problemas"]), ["formato", "sin-placa"])
+        self.assertEqual((e["entrada"]["cuentas"]["recibida"], e["fotos"]["listas"]), (2, 2))
+
+        # Borrar la foto borra su versión para Marketplace
+        procesada = alm.ruta_procesada("PBA1234", listas[0]["id"])
+        self.assertTrue(procesada.exists())
+        await self.client.delete(f"/fotos/PBA1234/{listas[0]['id']}", headers=self.h())
+        self.assertFalse(procesada.exists())
+
+        # Un vehículo quitado del catálogo no lo resucitan sus fotos que llegan tarde
+        await self.client.delete("/catalogo/PBA1234", headers=self.h())
+        (self.entrada / "PBA1234").mkdir()
+        (self.entrada / "PBA1234" / "tarde.jpg").write_bytes(foto_de_prueba(800, 600))
+        self.assertEqual(await self.recibir_todo(), ["quitado"])
+        self.assertIsNone(alm.unidad("PBA1234"))
+
+    async def test_recupera_lo_pendiente_y_reintenta_lo_fallido(self):
+        """Tras un reinicio la cadena retoma sola (el estado vive en la base); un archivo perdido se rehace; una foto que no
+        se puede procesar se intenta 3 veces y queda en «error» con el motivo (no en bucle)."""
+        alm = self.app[s.CLAVE_APP]
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-06"}, headers=self.h())
+        f = alm.agregar_foto("ABC1234", foto_de_prueba(), 1200, 900)  # entra sin aviso: como si el servidor se hubiera reiniciado
+        self.app[s.CLAVE_AVISO_PROCESADO].set()
+        self.assertEqual((await self.esperar_listas("ABC1234"))[0]["procesada"]["estado"], "lista")
+        alm.ruta_procesada("ABC1234", f["id"]).unlink()
+        self.assertIn((f["id"], "ABC1234"), alm.fotos_por_procesar())
+        mala = alm.agregar_foto("ABC1234", b"\xff\xd8\xff no es una foto", 10, 10)
+        alm.guardar_procesado("ABC1234", mala["id"], {"firma": alm.firma_procesado, "estado": "error", "error": "x", "intentos": 3, "cuando": 0})
+        self.assertEqual(next(x for x in alm.fotos("ABC1234") if x["id"] == mala["id"])["procesada"]["estado"], "error")
+        self.assertNotIn((mala["id"], "ABC1234"), alm.fotos_por_procesar())
+
+
 class Defensas(unittest.TestCase):
     """Hallazgos de la revisión de seguridad del 2026-12-05."""
 
