@@ -28,6 +28,8 @@ umask 077  # archivos nuevos: solo los lee el usuario de Termux (otras apps no)
 #   autopublicador admin-clave [U] crea o cambia la contraseña de un usuario del panel (por defecto «admin»)
 #   autopublicador admin-usuario   crear|borrar|revocar|lista NOMBRE [--rol admin|lector]
 #   autopublicador ssh-llave "…"   autoriza una llave pública SSH · ssh-iniciar / ssh-detener
+#   autopublicador entrada         crea la carpeta compartida de fotos (~/autopublicador/entrada) y explica cómo enlazarla con Syncthing
+#   autopublicador relleno         instala el modelo que BORRA personas de las fotos para Marketplace (208 MB, opcional) · relleno-quitar
 #   autopublicador limpiar | verificar | dependencias | rotar | escritorio
 set -u
 
@@ -560,6 +562,7 @@ iniciar() {
   [ "$PUBLICO" = 1 ] && publico >/dev/null
   [ "$ESCRITORIO" = 1 ] && escritorio
   [ "$SSH" = 1 ] && ssh_iniciar >/dev/null
+  sincronizar_entrada
   [ "${AP_RESUCITANDO:-}" = 1 ] || programar_resucitador
   notificar
   if [ "${AP_REVISANDO:-}" = 1 ] || [ "${AP_RESUCITANDO:-}" = 1 ]; then estado; else revisar; fi
@@ -735,6 +738,54 @@ encuadre_listo() {
   fi
   return 0
 }
+# Fotos para Marketplace (v0.35, procesado.py): el servidor las encuadra solo con el modelo de arriba. Borrar a las personas
+# que el encuadre no deja fuera necesita otro modelo (LaMa, Apache-2.0, 208 MB): NO se instala solo, porque pesa y usa
+# ~1 GB de memoria por foto; se pide con «autopublicador relleno» y se quita con «relleno-quitar». Sin él, esas fotos
+# quedan marcadas «Revisar» en la app. Mismo cuidado que el detector: se baja una vez y se comprueba su SHA-256.
+MODELO_RELLENO_URL="https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
+MODELO_RELLENO_SHA256="1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"
+relleno() {
+  local modelo="$BASE/modelos/lama_fp32.onnx" libre
+  encuadre_listo || { falla "Primero tiene que funcionar el encuadre (numpy, onnxruntime y su modelo): «autopublicador revisar»."; return 1; }
+  if [ "$(sha256sum "$modelo" 2>/dev/null | cut -c1-64)" != "$MODELO_RELLENO_SHA256" ]; then
+    libre="$(df -Pk "$BASE" | awk 'NR==2{print int($4/1024)}')"
+    [ "${libre:-0}" -ge 600 ] || { falla "Hace falta al menos 600 MB libres (hay ${libre:-?} MB)."; return 1; }
+    info "Descargando el modelo de relleno (208 MB, una sola vez)…"
+    mkdir -p "$BASE/modelos"
+    curl -fL -m 1800 -o "$modelo.parcial" "$MODELO_RELLENO_URL" || { rm -f "$modelo.parcial"; falla "No se pudo descargar."; return 1; }
+    [ "$(sha256sum "$modelo.parcial" | cut -c1-64)" = "$MODELO_RELLENO_SHA256" ] || { rm -f "$modelo.parcial"; falla "El modelo descargado no es el esperado (SHA-256): no se usa."; return 1; }
+    mv -f "$modelo.parcial" "$modelo"
+  fi
+  ok "Modelo de relleno listo. Al reiniciar el servidor, las fotos con personas se rehacen solas (borrándolas)."
+  info "Si el teléfono se queda sin memoria, quítalo con «autopublicador relleno-quitar»."
+  detener >/dev/null; iniciar
+}
+relleno_quitar() { rm -f "$BASE/modelos/lama_fp32.onnx" "$BASE/modelos/lama_fp32.onnx.parcial"; ok "Modelo de relleno quitado."; detener >/dev/null; iniciar; }
+# Carpeta compartida (entrada.py): lo que aparezca aquí, en una carpeta por vehículo con la placa en el nombre, entra solo
+# al catálogo. La sincronización la hace Syncthing (cifrada de punta a punta; por Tailscale o por sus relevos desde
+# cualquier lugar): el servidor solo LEE la carpeta, nunca borra ni cambia nada en ella.
+entrada() {
+  mkdir -p "$BASE/entrada"
+  ok "Carpeta compartida: $BASE/entrada (el servidor la revisa cada 15 s)."
+  hay syncthing || { info "Instalando Syncthing (paquete de Termux)…"; pkg install -y syncthing >/dev/null 2>&1 || { falla "No se pudo instalar Syncthing."; return 1; }; }
+  sincronizar_entrada
+  info "1) Syncthing queda encendido en este teléfono (se enciende solo con AutoPublicador). Su panel: http://127.0.0.1:8384"
+  info "   (solo desde este teléfono; desde la PC: túnel SSH «ssh -L 8384:127.0.0.1:8384 …»). Pon ahí una contraseña."
+  info "2) En el equipo que toma las fotos instala Syncthing y enlaza los dos equipos con el código del dispositivo."
+  info "3) Comparte una carpeta y, en ESTE teléfono, guárdala en $BASE/entrada como «Solo recibir» (Receive Only)."
+  info "4) Dentro, una carpeta por vehículo con la placa en el nombre: «PBA1234» o «PBA-1234 Corolla rojo»."
+  info "Lo que llegó y lo que necesita atención se ve en la app: Catálogo → «Fotos automáticas»."
+}
+
+# Syncthing de Termux (la app de Android no puede escribir en la carpeta de Termux). Solo si se pidió con «entrada» (existe
+# la carpeta) y está instalado; su panel escucha solo dentro del teléfono (127.0.0.1), nunca en la red.
+sincronizar_entrada() {
+  [ -n "${AP_PRUEBA:-}" ] && return 0
+  [ -d "$BASE/entrada" ] && hay syncthing || return 0
+  pgrep -x syncthing >/dev/null 2>&1 && return 0
+  nohup syncthing serve --no-browser --gui-address=127.0.0.1:8384 >> "$BASE/syncthing.log" 2>&1 &
+}
+
 # Pillow reduce las fotos al tamaño que se muestra (PDF y miniaturas: ~4 veces menos datos por internet). Se usa el paquete
 # YA COMPILADO de Termux (pip tendría que compilarlo en el teléfono) y se enlaza al final del entorno de Python: las
 # librerías del servidor siguen teniendo prioridad. Si falta, el servidor entrega la foto original: nada deja de funcionar.
@@ -991,6 +1042,9 @@ case "${1:-estado}" in
   publico-cerrar) publico_cerrar ;;
   escritorio) escritorio ;;
   limpiar) limpiar ;;
+  entrada) entrada ;;
+  relleno) relleno ;;
+  relleno-quitar) relleno_quitar ;;
   verificar) verificar ;;
   rotar) rotar forzar ;;
   ssh-iniciar) ssh_iniciar ;;
