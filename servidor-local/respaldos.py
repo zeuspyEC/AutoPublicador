@@ -537,7 +537,9 @@ def ensayo(r: Rutas, ident: str | None = None) -> dict:
             clave = None
         puerto = _puerto_libre()
         entorno = {k: v for k, v in os.environ.items() if not k.startswith(("AP_PUERTA", "AP_SOLO_TAILSCALE"))}
-        entorno.update({"AP_PUERTO": str(puerto), "AP_DATOS": str(carpeta / "datos"), "AP_HOST": "127.0.0.1", "AP_APP": str(carpeta / "sin-app")})
+        # El ensayo solo comprueba que el servidor abre los datos: no consulta fuentes, no procesa fotos ni vigila carpetas
+        entorno.update({"AP_PUERTO": str(puerto), "AP_DATOS": str(carpeta / "datos"), "AP_HOST": "127.0.0.1", "AP_APP": str(carpeta / "sin-app"),
+                        "AP_ACTUALIZAR_DIARIO": "0", "AP_PROCESAR": "0", "AP_ENTRADA": ""})
         proceso = subprocess.Popen([sys.executable, str(RAIZ / "servidor.py")], cwd=str(RAIZ), env=entorno,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         base = f"http://127.0.0.1:{puerto}"
