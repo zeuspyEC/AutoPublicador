@@ -1,7 +1,7 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-182 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-06 (v0.35.0).
+195 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-10 (v0.38.0 en validación).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
@@ -128,6 +128,7 @@
 | SYN-08 | La conexión en tiempo real se cortaba | Reconexión automática | App | — | B | E2E tiempo-real | ✔ (anterior) |
 | SYN-09 | Una clave cambiada parecía «sin conexión» | Estado «clave del negocio no es correcta» | App | — | B | E2E | ✔ 0.21 |
 | SYN-10 | «Gana el último» en general | Nunca gana el último: conservar e informar | Srv, App | SYN-03/04 | M | E2E | ✔ 0.23 (versión por vehículo y conflicto campo por campo) |
+| SYN-11 | La carpeta compartida no reconoce una foto recomprimida | Huella visual al recibir, con el umbral medido en fotos reales de WhatsApp | Srv | — | M | Medición + Srv | ◇ |
 
 ## UI · Diseño y uso
 
@@ -197,6 +198,9 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | OBS-04 | El historial no se ve en la app | Vista de historial | App | OBS-01 | B | E2E | ◇ E |
 | OBS-05 | Los registros no se pueden llevar | Exportar registros desde el panel | Pan | — | B | pruebas_admin | ◇ E |
 | OBS-06 | Fallas sin aviso | Notificaciones en el teléfono-servidor | Cmd | — | B | Teléfono | ✔ 0.20 |
+| OBS-07 | La tarea de las fotos puede terminar sin avisar (0.38, sin publicar) | Arranque protegido, aviso y reencendido | Srv | FOT-27 | B | Fallo provocado en las 4 tareas | ○ antes de publicar la 0.38 |
+| OBS-08 | `revisar` no mira las fotos | Pendientes, la más antigua, errores, pausa y tareas vivas | Srv, Cmd | OBS-07 | B | Srv + réplica en el S7 | ◇ decide el dueño |
+| OBS-09 | No se sabe cuánto tarda cada etapa ni se comparan versiones sin un programa aparte | Tiempo por etapa e informe único | Srv, Cmd | FOT-26 | M | 317 fotos: 0 diferencias | ◇ decide el dueño |
 
 ## PRU · Pruebas y calidad
 
@@ -211,6 +215,8 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | PRU-07 | El panel no tiene E2E en el repositorio | E2E del panel en `pruebas/e2e` | Pan | — | B | E2E | ◇ E |
 | PRU-08 | La restauración completa no se probó en el teléfono real | Ensayo en una carpeta aparte | Cmd, Res | — | M | Manual | ◇ F |
 | PRU-09 | Umbral de huella medido con 125 fotos | Volver a medir con más fotos | App | — | B | Medición | ◇ C |
+| PRU-10 | GitHub publica sin probar las fotos: 17 pruebas saltadas en la v0.37 y 40 en la v0.38 | Mismas versiones que el teléfono y fallo si se salta alguna ([§9](AUDITORIA-Y-PLAN.md)) | Pruebas | — | B | Rama aparte: 0 saltadas | ○ antes de publicar la 0.38 |
+| PRU-11 | No se comprueba lo ya publicado | GitHub baja `version.txt` y `app.zip` y los compara con el commit | Pruebas | — | B | Publicación real | ◇ |
 
 ## DOC · Documentación
 
