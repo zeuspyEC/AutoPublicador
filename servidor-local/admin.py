@@ -35,7 +35,7 @@ from typing import Any, Awaitable, Callable
 
 from aiohttp import ClientSession, ClientTimeout, web
 
-from comun import ip_permitida, json_r  # compartido con servidor.py y respaldos.py
+from comun import ip_permitida, json_r, memoria_equipo  # compartido con servidor.py y respaldos.py
 import respaldos as rp  # puntos de restauración (respaldos incrementales, en esta misma carpeta)
 
 VERSION = "1.4.0"
@@ -577,11 +577,8 @@ def procesos() -> list[dict]:
 
 
 def memoria() -> dict | None:
-    info = dict(re.findall(r"^(\w+):\s+(\d+)", leer("/proc/meminfo"), re.M))
-    if "MemTotal" not in info:
-        return None
-    total, libre = int(info["MemTotal"]) * 1024, int(info.get("MemAvailable", info.get("MemFree", 0))) * 1024
-    return {"total": total, "disponible": libre, "usado": total - libre}
+    m = memoria_equipo()
+    return {**m, "usado": m["total"] - m["disponible"]} if m else None
 
 
 def disco(ruta: str) -> dict | None:

@@ -31,7 +31,6 @@
 .cargando .pasos { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .5rem; }
 .cargando .pasos li { display: flex; align-items: center; gap: .6rem; }
 .girando { width: 1.05rem; height: 1.05rem; border-radius: 50%; border: 3px solid var(--primario-claro); border-top-color: var(--primario); animation: girar .8s linear infinite; flex: none; }
-@keyframes girar { to { transform: rotate(360deg); } }
 
 .error-consulta { border-color: var(--peligro); }
 .error-consulta strong { color: var(--peligro); }

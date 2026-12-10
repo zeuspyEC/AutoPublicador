@@ -1,13 +1,16 @@
-"""Lo que comparten servidor.py, admin.py y respaldos.py (antes cada uno tenía su copia).
+"""Lo que comparten servidor.py, admin.py, respaldos.py, procesado.py y cache_fotos.py (antes cada uno tenía su copia).
 
 Solo biblioteca estándar: respaldos.py lo importa sin cargar el servidor entero. aiohttp se importa dentro de json_r,
 que solo usan el servidor y el panel.
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
+import re
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 # Tailscale usa 100.64.0.0/10 y fd7a:115c:a1e0::/48 (cifrado de punta a punta con WireGuard).
@@ -41,6 +44,26 @@ def resumen_vehiculo(u: dict) -> str:
     partes = (base.get("descripcionMarca") or atm.get("marca") or "", base.get("descripcionModelo") or atm.get("modelo") or "",
               base.get("anioAuto") or atm.get("anio") or "")
     return " ".join(str(x) for x in partes if x).strip() or "sin datos oficiales"
+
+
+def sha256_archivo(ruta: Path) -> str:
+    """Suma del contenido de un archivo, leído por partes (un modelo pesa 200 MB: no cabe entero en la memoria del teléfono)."""
+    h = hashlib.sha256()
+    with open(ruta, "rb") as f:
+        while bloque := f.read(1 << 20):
+            h.update(bloque)
+    return h.hexdigest()
+
+
+def memoria_equipo() -> dict | None:
+    """Memoria total y la que Linux/Android puede dar ahora sin cerrar procesos, en bytes (None donde no se sabe, p. ej. Windows)."""
+    try:
+        info = dict(re.findall(r"^(\w+):\s+(\d+)", Path("/proc/meminfo").read_text(), re.M))
+    except OSError:
+        return None
+    if "MemTotal" not in info:
+        return None
+    return {"total": int(info["MemTotal"]) * 1024, "disponible": int(info.get("MemAvailable", info.get("MemFree", 0))) * 1024}
 
 
 def json_r(cuerpo: Any, estado: int = 200, **cabeceras):

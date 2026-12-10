@@ -38,7 +38,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from comun import ahora_iso, ip_permitida, json_r, resumen_vehiculo  # compartido con admin.py y respaldos.py
+from comun import ahora_iso, ip_permitida, json_r, resumen_vehiculo, sha256_archivo  # compartido con admin.py y respaldos.py
 import encuadre as enc  # detecta el vehículo de cada foto (opcional: sin numpy/onnxruntime/modelo no se usa)
 import entrada as ent  # recepción automática desde una carpeta compartida (v0.35)
 import cache_fotos
@@ -1214,14 +1214,19 @@ def placa_de(request: web.Request) -> str:
     return placa
 
 
-async def avisar(app: web.Application, evento: dict, excepto: str | None = None):
-    """Envía el cambio a todos los conectados por WebSocket (tiempo real)."""
-    evento = {**evento, "revision": app[CLAVE_APP].subir_revision(), "origen": excepto}
+async def difundir(app: web.Application, evento: dict):
+    """Manda un aviso a todos los conectados tal cual. Para un cambio de datos se usa «avisar», que además sube la revisión."""
     for ws in list(app[CLAVE_CLIENTES]):
         try:
             await ws.send_json(evento, dumps=lambda o: json.dumps(o, ensure_ascii=False))
         except (ConnectionError, RuntimeError):
             app[CLAVE_CLIENTES].discard(ws)
+
+
+async def avisar(app: web.Application, evento: dict, excepto: str | None = None):
+    """Envía el cambio a todos los conectados por WebSocket (tiempo real)."""
+    evento = {**evento, "revision": app[CLAVE_APP].subir_revision(), "origen": excepto}
+    await difundir(app, evento)
 
 
 # Rutas de consulta (abiertas, igual que el servidor de Cloudflare) ─────────
@@ -1656,7 +1661,7 @@ def encuadrador_del_telefono(carpeta: Path):
     ruta = Path(os.environ.get("AP_MODELO_ENCUADRE", str(carpeta.parent / "modelos" / "yolox_tiny.onnx")))
     if not (enc.disponible() and ruta.exists()):
         return None
-    if hashlib.sha256(ruta.read_bytes()).hexdigest() != enc.MODELO_SHA256:  # el mismo que comprueba el comando al bajarlo
+    if sha256_archivo(ruta) != enc.MODELO_SHA256:  # el mismo que comprueba el comando al bajarlo
         print(f"Encuadre: el modelo {ruta.name} no es el esperado (SHA-256): no se usa.", flush=True)
         return None
     detector = None
@@ -1730,7 +1735,7 @@ def cadena_del_servidor(carpeta: Path):
     if not proc.disponible():
         return None
     detector = Path(os.environ.get("AP_MODELO_ENCUADRE", str(carpeta.parent / "modelos" / "yolox_tiny.onnx")))
-    if detector.exists() and hashlib.sha256(detector.read_bytes()).hexdigest() != enc.MODELO_SHA256:
+    if detector.exists() and sha256_archivo(detector) != enc.MODELO_SHA256:
         detector = None  # no es el modelo esperado: sin detector (fotos completas), igual que el encuadre
     pasos = proc.pasos_activos(proc.leer_config(carpeta))
     try:
@@ -1738,8 +1743,8 @@ def cadena_del_servidor(carpeta: Path):
     except (OSError, sqlite3.Error) as ex:  # sin permiso o sin espacio: se trabaja sin caché en disco
         print(f"Caché de fotos: no disponible ({ex}); se procesa sin ella.", flush=True)
         cache = None
-    return pasos, proc.Contexto(detector, proc.ruta_modelo_relleno(carpeta), hilos=proc.hilos_de_modelos(), ruta_segmentador=proc.ruta_segmentador(carpeta),
-                                ruta_personas=proc.ruta_detector_personas(carpeta), cache=cache, residentes=proc.modelos_residentes(), juntos=True)
+    return pasos, proc.Contexto(detector, proc.ruta_modelo(carpeta, "relleno"), hilos=proc.hilos_de_modelos(), ruta_segmentador=proc.ruta_modelo(carpeta, "segmentador"),
+                                ruta_personas=proc.ruta_modelo(carpeta, "personas"), cache=cache, residentes=proc.modelos_residentes(), juntos=True)
 
 
 def finales_danadas(sumas: list[tuple[str, str, Path, str]]) -> list[tuple[str, str]]:
@@ -1747,7 +1752,7 @@ def finales_danadas(sumas: list[tuple[str, str, Path, str]]) -> list[tuple[str, 
     malas = []
     for ident, placa, archivo, suma in sumas:
         try:
-            if cache_fotos.suma_de(archivo) != suma:
+            if sha256_archivo(archivo) != suma:
                 malas.append((ident, placa))
         except OSError:
             malas.append((ident, placa))
@@ -1761,11 +1766,7 @@ async def anunciar_pausa(app: web.Application, motivo: str | None):
         return
     print(f"Fotos para Marketplace: {'en pausa. ' + motivo if motivo else 'continúa'}.", flush=True)
     alm.pausa_procesado = motivo
-    for ws in list(app[CLAVE_CLIENTES]):
-        try:
-            await ws.send_json({"tipo": "pausa", "motivo": motivo}, dumps=lambda o: json.dumps(o, ensure_ascii=False))
-        except (ConnectionError, RuntimeError):
-            app[CLAVE_CLIENTES].discard(ws)
+    await difundir(app, {"tipo": "pausa", "motivo": motivo})
 
 
 MODELO_DANADO = "Un modelo que borra personas está dañado o incompleto: las fotos con personas esperan (se repara con «autopublicador relleno»)"
@@ -1773,11 +1774,7 @@ MODELO_DANADO = "Un modelo que borra personas está dañado o incompleto: las fo
 
 async def difundir_progreso(app: web.Application, placa: str, ident: str, progreso: dict):
     """La etapa que empieza AHORA, a los conectados. No es un cambio de datos: no sube la revisión ni toca la base."""
-    for ws in list(app[CLAVE_CLIENTES]):
-        try:
-            await ws.send_json({"tipo": "progreso", "placa": placa, "id": ident, "progreso": progreso}, dumps=lambda o: json.dumps(o, ensure_ascii=False))
-        except (ConnectionError, RuntimeError):
-            app[CLAVE_CLIENTES].discard(ws)
+    await difundir(app, {"tipo": "progreso", "placa": placa, "id": ident, "progreso": progreso})
 
 
 async def procesar_fotos(app: web.Application):

@@ -127,6 +127,25 @@ las mismas calidades (`CALIDAD`) y el mismo margen (`MARGEN_FOTO`, que el trabaj
 respaldo para navegadores sin `OffscreenCanvas` o si el trabajador falla. El dibujo también: el rápido (SVG con las clases
 de la app) y html-to-image como respaldo, que ahora avisa en la consola si se usa.
 
+## Revisión de la v0.38 (2026-12-10)
+
+Al agregar la caché y el borrado por etapas se habían repetido funciones. Inventario: 1183 funciones (486 Python), 14 pares parecidos.
+
+| Qué estaba repetido | Dónde estaba | Dónde queda |
+|---|---|---|
+| Suma SHA-256 de un archivo ×3 (y dos lecturas enteras de un modelo en memoria) | `respaldos.py`, `cache_fotos.py` (`suma_de`), `procesado.py` (`modelo_esperado`), `servidor.py` | `comun.sha256_archivo` |
+| Lectura de `/proc/meminfo` ×2 | `admin.py`, `procesado.py` | `comun.memoria_equipo` |
+| Bucle de aviso a los teléfonos ×3 | `avisar`, `anunciar_pausa`, `difundir_progreso` en `servidor.py` | `difundir` |
+| Ubicación de cada modelo ×3 (cuerpos idénticos) | `procesado.py` | `ruta_modelo` con la tabla `MODELOS_OPCIONALES` |
+| Animación de espera ×2 (`giro`, `girar`) | `catalogo.css`, `placas.css` | `girar` en `index.css` |
+
+**Siguen separados, con motivo:** `avisar_etapa`/`aviso_de`/`en_el_bucle` (una función y sus internas: cruzan del hilo de las fotos al
+bucle del servidor) · `consulta`/`amt` (dos rutas con la misma forma y distinta fuente) · `ruta_procesada`/`ruta_reducida` (una línea,
+carpetas distintas) · `encuadre.analizar` y el paso `analisis` de la cadena: YOLOX mira la foto en los dos, con las mismas reglas
+(`protagonista`, `foco_de`, una sola copia); el primero da el encuadre de miniaturas y PDF al instante aunque la cola de Marketplace
+tarde o esté en pausa, y funciona con la cadena apagada (`AP_PROCESAR=0`) · las escrituras «a un parcial y renombrar»: cada una produce el contenido de otra forma (copiar,
+comprimir, codificar una imagen) y comparte la regla, no el código.
+
 ## Cómo repetir
 
 ```bash

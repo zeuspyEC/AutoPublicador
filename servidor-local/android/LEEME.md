@@ -113,7 +113,7 @@ autopublicador admin-clave [U]   crea o cambia la contraseña de un usuario del 
 autopublicador admin-usuario     crear NOMBRE --rol lector | revocar NOMBRE | borrar NOMBRE | lista
 autopublicador ssh-llave "ssh-ed25519 AAAA… mi-pc"   luego: ssh-iniciar (o SSH=1 en la configuración)
 autopublicador entrada           carpeta compartida de fotos (~/autopublicador/entrada) + Syncthing; ver «Fotos automáticas» abajo
-autopublicador relleno           modelos que borran personas de las fotos para Marketplace (SAM 2.1 + LaMa + D-FINE, 380 MB, opcional) · relleno-quitar
+autopublicador relleno           modelos que borran personas de las fotos para Marketplace (SAM 2.1 + LaMa + D-FINE, ~800 MB con sus copias optimizadas, opcional; pide 1,8 GB libres) · relleno-quitar
 autopublicador limpiar | verificar | dependencias | rotar | publico | publico-cerrar | escritorio
 ```
 
@@ -133,7 +133,7 @@ autopublicador limpiar | verificar | dependencias | rotar | publico | publico-ce
    su versión para Marketplace. En la app: Catálogo → «Fotos automáticas» (qué llegó y qué necesita atención) y en cada
    vehículo «Descargar para Marketplace».
 
-Borrar personas que el encuadre no deja fuera necesita `autopublicador relleno` (SAM 2.1 + LaMa + D-FINE, 380 MB; medido en el S7: pico 1,1-1,3 GB y ~110-135 s por foto con una persona borrada, ~12 s las demás; se cargan de a uno y se sueltan).
+Borrar personas que el encuadre no deja fuera necesita `autopublicador relleno` (SAM 2.1 + LaMa + D-FINE, 380 MB y otro tanto de copias optimizadas que cargan 5 veces más rápido; medido en el S7: pico 1,1-1,3 GB, 86 s de mediana por foto con personas borradas, 9-12 s las demás; se cargan de a uno y se sueltan).
 **Pruébalo primero** y mira `autopublicador estado`; si el teléfono se queda sin memoria, `autopublicador relleno-quitar`.
 Sin él, esas fotos se marcan «Revisar».
 

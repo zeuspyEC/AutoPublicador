@@ -42,7 +42,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent
 sys.path.insert(0, str(RAIZ))  # comun.py está junto a este archivo (también si se llama desde otra carpeta)
-from comun import resumen_vehiculo  # noqa: E402
+from comun import resumen_vehiculo, sha256_archivo  # noqa: E402
 VERSION_MANIFIESTO = 1
 ID_PUNTO = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{6}(-\d{1,3})?$")
 MOTIVO = re.compile(r"^[A-Za-z0-9-]{1,60}$")
@@ -108,14 +108,6 @@ class Cerrojo:
 
 
 # ───────────────────────── utilidades ─────────────────────────
-def sha256_archivo(ruta: Path) -> str:
-    h = hashlib.sha256()
-    with open(ruta, "rb") as f:
-        while b := f.read(BLOQUE):
-            h.update(b)
-    return h.hexdigest()
-
-
 def escribir_atomico(destino: Path, datos: bytes) -> None:
     parcial = destino.with_name(destino.name + ".parcial")
     with open(parcial, "wb") as f:
