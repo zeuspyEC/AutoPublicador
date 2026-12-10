@@ -33,7 +33,8 @@ Activarlo, desactivarlo o cambiar su versión cambia la FIRMA de la cadena: el s
 las fotos hechas con otra firma (lo mismo cuando se instala el modelo de relleno). Cada foto guarda qué hizo cada paso.
 
 Nada se calcula dos veces (v0.38, cache_fotos.py): la foto final se guarda por el contenido del archivo y la firma (la
-misma foto en otro vehículo sale al instante) y cada operación de un modelo (detector, máscara de SAM, relleno de LaMa)
+misma foto en otro vehículo sale al instante), la foto al terminar cada paso se guarda por el original y los pasos hasta
+ahí (cambiar o agregar un paso no repite los anteriores) y cada operación de un modelo (detector, máscara de SAM, relleno de LaMa)
 se guarda por sus entradas EXACTAS: si cambia una regla, solo se recalcula lo que esa regla cambió. Reutilizar un
 resultado guardado da exactamente la misma foto que calcularlo.
 
@@ -60,9 +61,10 @@ import encuadre as enc
 
 try:  # dependencias opcionales: sin ellas la cadena no corre y las fotos quedan «pendientes» (el catálogo sigue igual)
     import numpy as np
-    from PIL import Image, ImageFilter, ImageOps
+    from PIL import Image, ImageFilter, ImageOps, __version__ as VERSION_PIL
 except ImportError:  # pragma: no cover - depende del equipo
     np = Image = ImageFilter = ImageOps = None  # type: ignore[assignment]
+    VERSION_PIL = ""
 
 # LaMa (Suvorov et al., Samsung AI; Apache-2.0), exportado a ONNX por Carve (huggingface.co/Carve/LaMa-ONNX, lama_fp32.onnx).
 # Opcional: pesa 208 MB y necesita ~1 GB de memoria. Sin él, las personas que no se pueden dejar fuera del recorte quedan
@@ -122,7 +124,12 @@ INDICIO = 0.05  # D-FINE en la foto entera: desde este puntaje hay «indicio» d
 #   (medido en las 317 reales: con 0,05 las búsquedas por zona bajan 46 % y no se pierde ninguna de las 20 personas que
 #   solo se ven por zonas; con 0,10 ya se perdían 2 y con 0,15, 5)
 RASTRO = 0.10  # una «persona» con > 10 % de su caja sobre píxeles ya borrados es el rastro de ese borrado
-VERSION_RELLENO = 1  # sube si cambia cómo se prepara el hueco o se mezcla el relleno (invalida los rellenos guardados)
+# Cada etapa tiene SU versión y solo invalida lo suyo. OPERACIONES: cómo se prepara la entrada o se lee la salida de un modelo
+# (subirla descarta los resultados guardados de esa operación y de ninguna otra). REGLAS: lo que se decide con esos resultados
+# (subirla vuelve a decidir las fotos, pero ningún modelo corre de nuevo salvo que la regla le pida algo distinto).
+OPERACIONES = {"deteccion": 1, "mascara": 1, "relleno": 1}
+REGLAS = {"deteccion": 1, "proteccion": 1, "borrado": 1, "validacion": 1}
+VERSION_ESTADO = 1  # forma en que se guarda la foto al terminar cada paso (guardar_estado)
 ETAPAS = {  # lo que la app muestra mientras se prepara una foto: cada una corresponde a una operación real
     "abriendo": "Analizando la fotografía",
     "detectando": "Detectando el vehículo, personas y objetos",
@@ -205,11 +212,17 @@ class Contexto:
     sueltan después de cada uso. cache: cache_fotos.CacheFotos (None: una en memoria, solo para este proceso)."""
 
     def __init__(self, ruta_detector: Path | None, ruta_relleno: Path | None = None, hilos: int = 2, ruta_segmentador: Path | None = None,
-                 ruta_personas: Path | None = None, cache: "cf.CacheFotos | None" = None, residentes: bool = False):
+                 ruta_personas: Path | None = None, cache: "cf.CacheFotos | None" = None, residentes: bool = False, juntos: bool = False):
         self.ruta_detector = ruta_detector if ruta_detector and ruta_detector.exists() and enc.disponible() else None
         self.ruta_relleno = ruta_relleno if ruta_relleno and ruta_relleno.exists() and disponible() else None
         self.ruta_segmentador = ruta_segmentador if ruta_segmentador and all((ruta_segmentador / n).exists() for n in SEGMENTADOR_SHA256) and disponible() else None
         self.ruta_personas = ruta_personas if ruta_personas and ruta_personas.exists() and enc.disponible() else None
+        # juntos (el servidor): SAM, LaMa y D-FINE se instalan como un conjunto. Si hay uno y falta otro (se borró, una descarga
+        # a medias), NO se sigue con un método peor: la foto que necesite el que falta espera (ErrorModelo) hasta repararlo
+        partes = [(p, p.exists()) for r in (ruta_relleno, ruta_personas, *((ruta_segmentador / n for n in SEGMENTADOR_SHA256) if ruta_segmentador else ()))
+                  if (p := r)]
+        if juntos and disponible() and any(hay for _, hay in partes) and not all(hay for _, hay in partes):
+            self.ruta_relleno, self.ruta_segmentador, self.ruta_personas = ruta_relleno, ruta_segmentador, ruta_personas
         self.hilos = hilos
         self.cache = cache if cache is not None else cf.CacheFotos(None)
         self.residentes = residentes
@@ -319,6 +332,10 @@ class Paso(Protocol):
 class Analisis:
     nombre, version = "analisis", enc.VERSION_ENCUADRE  # mismo criterio que el encuadre de la app: si sube, se rehace
     descripcion = "Busca el vehículo protagonista y las personas (YOLOX, en el propio servidor)"
+    modelos = ("yolox",)
+
+    def config(self) -> dict:
+        return {"operaciones": {"deteccion": OPERACIONES["deteccion"]}}
 
     def aplicar(self, t: Trabajo, ctx: Contexto) -> None:
         det = ctx.detector()
@@ -370,6 +387,10 @@ class QuitarPersonas:
     descripcion = ("Borra personas solo cuando está seguro: entiende la escena, confirma a cada persona de cerca, separa píxel a "
                    "píxel personas y vehículos (SAM 2.1), rellena solo la persona (LaMa), comprueba el resultado y vuelve a "
                    "buscar en la foto ya editada (hasta 3 pasadas); si duda, no borra")
+    modelos = ("yolox", "dfine", "sam", "lama")
+
+    def config(self) -> dict:
+        return {"operaciones": dict(OPERACIONES), "reglas": dict(REGLAS)}
 
     def aplicar(self, t: Trabajo, ctx: Contexto) -> None:
         """Pasada 1 (etapas 1-5) y, con relleno instalado, las pasadas siguientes (etapa 6): detección → borrado → nueva
@@ -406,6 +427,10 @@ class QuitarPersonas:
                 t.ya_vistas = []
             r["metodo"] = r["metodo"] or r2["metodo"]
             r["detalle"] += [{**d, "pasada": paso} for d in r2.pop("detalle")]
+            for e, cuentas in r2.pop("etapas").items():
+                for c2, v in cuentas.items():
+                    if c2 != "v":
+                        r["etapas"][e][c2] += v
             for c2, v in r2.items():
                 if isinstance(v, int) and c2 != "visibles":
                     r[c2] = r.get(c2, 0) + v
@@ -419,7 +444,11 @@ class QuitarPersonas:
     @staticmethod
     def _nuevo(t: Trabajo) -> dict:
         return {"paso": "personas", "metodo": None, "candidatas": 0, "quitadas": 0, "vehiculos": 0, "noConfirmadas": 0,
-                "tapanVehiculo": 0, "dudosas": 0, "sinVerificar": 0, "visibles": 0, "detalle": [], "tamano": [t.ancho, t.alto]}
+                "tapanVehiculo": 0, "dudosas": 0, "sinVerificar": 0, "visibles": 0, "detalle": [], "tamano": [t.ancho, t.alto],
+                "etapas": {"deteccion": {"v": REGLAS["deteccion"], "candidatas": 0, "confirmadas": 0},
+                           "proteccion": {"v": REGLAS["proteccion"], "revisadas": 0, "separables": 0},
+                           "borrado": {"v": REGLAS["borrado"], "intentos": 0},
+                           "validacion": {"v": REGLAS["validacion"], "aprobados": 0, "deshechos": 0}}}
 
     def _sin_vehiculo(self, t: Trabajo, ctx: Contexto) -> dict:
         """Interior, motor o detalle: no se borra a nadie. Con D-FINE (que no confunde los asientos con personas tanto como
@@ -535,6 +564,7 @@ class QuitarPersonas:
                 anotar(r, c, "vehiculo")  # de cerca era un vehículo u otro objeto: no es persona (ni se borra ni pide revisión)
             else:
                 anotar(r, c, "visible", "noConfirmadas")  # ni persona ni vehículo con seguridad: no se toca y queda «Revisar»
+        r["etapas"]["deteccion"].update(candidatas=len(candidatas), confirmadas=len(confirmadas))
         if confirmadas and not ctx.hay_relleno:
             for c, _ in confirmadas:
                 anotar(r, c, "visible", "sinModelo")
@@ -549,7 +579,29 @@ class QuitarPersonas:
 
     def _con_mascaras(self, t: Trabajo, ctx: Contexto, confirmadas: list[tuple[Caja, "Mirada"]], candidatas: list[Caja], r: dict) -> None:
         r["metodo"] = "mascaras"
-        # Etapa 3: máscaras de las personas confirmadas y de todo lo protegido cerca de ellas (el protagonista siempre).
+        try:
+            borrar, proteger = self._proteger(t, ctx, confirmadas, r)
+            # Etapas 4 y 5 por GRUPO: las personas que se superponen se borran juntas (borrando una, la otra quedaría y la
+            # comprobación la vería «todavía ahí»)
+            for grupo in agrupar(borrar):
+                quitar = np.zeros_like(proteger)
+                for _, _, q in grupo:
+                    quitar |= q
+                if len(grupo) > 1 and not hay_fondo_alrededor(quitar):
+                    for c, _, _ in grupo:
+                        anotar(r, c, "visible", "sinFondo")
+                    continue
+                t.etapa("borrando")
+                self._borrar_y_comprobar(t, ctx, [(c, m) for c, m, _ in grupo], candidatas,
+                                         lambda im: ctx.rellenar(im, quitar, proteger), proteger, r)
+        finally:
+            ctx.liberar_pesados()
+
+    @staticmethod
+    def _proteger(t: Trabajo, ctx: Contexto, confirmadas: list[tuple[Caja, "Mirada"]], r: dict) -> tuple[list, Any]:
+        """Etapa 3, protección: no toca la foto. Devuelve a quién se puede borrar sin dañar nada (persona, mirada, píxeles que
+        se quitarían) y los píxeles protegidos; a las demás les anota por qué no."""
+        # Máscaras de las personas confirmadas y de todo lo protegido cerca de ellas (el protagonista siempre).
         # SAM se carga, se usa y se suelta antes de LaMa: en el teléfono no caben los dos a la vez. Las máscaras que ya
         # están en la caché (misma foto, misma caja, mismo modelo) no hacen correr SAM.
         t.etapa("separando")
@@ -615,23 +667,8 @@ class QuitarPersonas:
                 anotar(r, c, "visible", "sinFondo")
                 continue
             borrar.append((c, mirada, quitar))
-        del personas, objetos, otros
-        try:
-            # Etapas 4 y 5 por GRUPO: las personas que se superponen se borran juntas (borrando una, la otra quedaría y la
-            # comprobación la vería «todavía ahí»)
-            for grupo in agrupar(borrar):
-                quitar = np.zeros_like(proteger)
-                for _, _, q in grupo:
-                    quitar |= q
-                if len(grupo) > 1 and not hay_fondo_alrededor(quitar):
-                    for c, _, _ in grupo:
-                        anotar(r, c, "visible", "sinFondo")
-                    continue
-                t.etapa("borrando")
-                self._borrar_y_comprobar(t, ctx, [(c, m) for c, m, _ in grupo], candidatas,
-                                         lambda im: ctx.rellenar(im, quitar, proteger), proteger, r)
-        finally:
-            ctx.liberar_pesados()
+        r["etapas"]["proteccion"].update(revisadas=len(confirmadas), separables=len(borrar))
+        return borrar, proteger
 
     def _con_cajas(self, t: Trabajo, ctx: Contexto, confirmadas: list[tuple[Caja, "Mirada"]], candidatas: list[Caja], r: dict) -> None:
         """Sin segmentación: se borra la caja de la persona menos las cajas de lo protegido; la que pisa la caja del
@@ -655,32 +692,38 @@ class QuitarPersonas:
     @staticmethod
     def _borrar_y_comprobar(t: Trabajo, ctx: Contexto, grupo: list[tuple[Caja, "Mirada"]], candidatas: list[Caja], borrar,
                             proteger, r: dict) -> None:
-        """Etapas 4 y 5 para un grupo de personas: se borra, se mira de nuevo de cerca y, si algo no cuadra, se deshace.
-        «Sigue ahí»: el detector ve una persona (aunque sea débil) en el lugar de alguna del grupo (sin contar a las
-        candidatas que no se iban a borrar ni a las de pasadas anteriores que se dejaron). «Objeto perdido»: un objeto
-        confirmado que la mirada de cerca VEÍA antes ya no se ve."""
+        """Etapas 4 y 5 para un grupo de personas: se borra, se valida (validar_borrado) y, si algo no cuadra, se deshace."""
+        r["etapas"]["borrado"]["intentos"] += 1
         previa = t.imagen
         nueva = borrar(previa)
         if not np.array_equal(np.asarray(previa)[proteger], np.asarray(nueva)[proteger]):  # pragma: no cover - error de programación
             raise RuntimeError("el borrado cambió píxeles protegidos")
         t.etapa("verificando")
-        cajas = [c for c, _ in grupo]
-        todo = (min(c[0] for c in cajas), min(c[1] for c in cajas), max(c[2] for c in cajas), max(c[3] for c in cajas))
-        despues = mirar_de_cerca(ctx, nueva, todo)
-        otras = [c for c in candidatas + t.ya_vistas if all(iou(c, g) <= MISMO_OBJETO for g in cajas)]
-        sigue = any(any(c[0] <= (p[0] + p[2]) / 2 <= c[2] and c[1] <= (p[1] + p[3]) / 2 <= c[3] for c in cajas)
-                    and all(iou(p, o) <= MISMO_OBJETO for o in otras) for p in despues.personas + despues.debiles)
-        perdido = False
-        for _, antes in grupo:
-            vistos = [q for q in antes.protegidos if any(iou(q, recortar(p, antes.zona)) > MISMO_OBJETO for p in antes.objetos)]
-            perdido |= any(all(iou(q, recortar(d, antes.zona)) <= MISMO_OBJETO for d in despues.protegidos) for q in vistos)
-        if sigue or perdido:
-            for c in cajas:  # se deshace (y queda anotado por qué)
-                anotar(r, c, "visible", "personaSigue" if sigue else "objetoPerdido")
-        else:
+        problema = validar_borrado(ctx, nueva, grupo, candidatas + t.ya_vistas)
+        r["etapas"]["validacion"]["deshechos" if problema else "aprobados"] += 1
+        if problema is None:
             t.imagen = nueva
-            for c in cajas:
-                anotar(r, c, "borrada")
+        for c, _ in grupo:  # con un problema la foto queda como estaba (y anotado por qué)
+            anotar(r, c, *(("visible", problema) if problema else ("borrada",)))
+
+
+def validar_borrado(ctx: Contexto, nueva, grupo: list[tuple[Caja, "Mirada"]], conocidas: list[Caja]) -> str | None:
+    """Etapa 5: mira de cerca la foto ya editada y dice si el borrado se acepta (None) o por qué no. No edita nada.
+    «personaSigue»: el detector ve una persona (aunque sea débil) en el lugar de alguna del grupo (sin contar a las
+    conocidas que no se iban a borrar: las otras candidatas y las de pasadas anteriores que se dejaron).
+    «objetoPerdido»: un objeto confirmado que la mirada de cerca VEÍA antes ya no se ve."""
+    cajas = [c for c, _ in grupo]
+    todo = (min(c[0] for c in cajas), min(c[1] for c in cajas), max(c[2] for c in cajas), max(c[3] for c in cajas))
+    despues = mirar_de_cerca(ctx, nueva, todo)
+    otras = [c for c in conocidas if all(iou(c, g) <= MISMO_OBJETO for g in cajas)]
+    if any(any(c[0] <= (p[0] + p[2]) / 2 <= c[2] and c[1] <= (p[1] + p[3]) / 2 <= c[3] for c in cajas)
+           and all(iou(p, o) <= MISMO_OBJETO for o in otras) for p in despues.personas + despues.debiles):
+        return "personaSigue"
+    for _, antes in grupo:
+        vistos = [q for q in antes.protegidos if any(iou(q, recortar(p, antes.zona)) > MISMO_OBJETO for p in antes.objetos)]
+        if any(all(iou(q, recortar(d, antes.zona)) <= MISMO_OBJETO for d in despues.protegidos) for q in vistos):
+            return "objetoPerdido"
+    return None
 
 
 def anotar(r: dict, c: Caja, destino: str, motivo: str | None = None) -> None:
@@ -873,6 +916,62 @@ def abrir(ruta: Path):
     return im.convert("RGB")
 
 
+CAMPOS_ESTADO = ("vehiculo", "foco", "personas", "protegidos", "recorte", "registro", "rodados")
+
+
+def clave_estado(sha: str, pasos: list[Paso], ctx: Contexto) -> str:
+    """La foto original + los pasos hasta aquí: versión y ajustes de cada uno y los modelos que ESE paso usa. Cambiar un paso
+    (o un modelo) invalida su estado y los que vienen después; los de antes siguen valiendo."""
+    hay = {"yolox": ctx.hay_detector, "dfine": ctx.hay_detector_personas, "sam": ctx.hay_segmentador, "lama": ctx.hay_relleno}
+    return cf.huella("estado", VERSION_ESTADO, VERSION_PIL, sha, [
+        {"paso": p.nombre, "v": p.version, "config": p.config() if hasattr(p, "config") else {},
+         "modelos": [ctx.id_modelo(m) for m in getattr(p, "modelos", ()) if hay[m]]} for p in pasos])
+
+
+def guardar_estado(clave: str, t: Trabajo, original, ctx: Contexto) -> None:
+    """Lo que sabe la cadena en este punto y, si la foto ya cambió, solo el rectángulo que cambió (PNG, sin pérdida)."""
+    datos: dict[str, Any] = {c: getattr(t, c) for c in CAMPOS_ESTADO}
+    parche = b""
+    if t.imagen is not original:
+        cambio = (np.asarray(t.imagen) != np.asarray(original)).any(axis=2)
+        if cambio.any():
+            ys, xs = np.nonzero(cambio.any(axis=1))[0], np.nonzero(cambio.any(axis=0))[0]
+            zona = [int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1]
+            salida = io.BytesIO()
+            t.imagen.crop(tuple(zona)).save(salida, "PNG", compress_level=3)
+            datos["zona"], parche = zona, salida.getvalue()
+    cabeza = json.dumps(datos).encode()
+    ctx.cache.guardar("estado", clave, len(cabeza).to_bytes(4, "big") + cabeza + parche)
+
+
+def retomar_estado(clave: str, t: Trabajo, ctx: Contexto) -> bool:
+    guardado = ctx.cache.leer("estado", clave)
+    if guardado is None:
+        return False
+    n = int.from_bytes(guardado[:4], "big")
+    d = json.loads(guardado[4:4 + n])
+    caja = lambda c: tuple(c) if c is not None else None
+    t.vehiculo, t.foco, t.recorte = caja(d["vehiculo"]), caja(d["foco"]), caja(d["recorte"])
+    t.personas = [(tuple(c), p) for c, p in d["personas"]]
+    t.protegidos, t.rodados = [tuple(c) for c in d["protegidos"]], [tuple(c) for c in d["rodados"]]
+    t.registro = d["registro"]
+    if d.get("zona"):
+        t.imagen = t.imagen.copy()
+        with Image.open(io.BytesIO(guardado[4 + n:])) as im:
+            t.imagen.paste(im.convert("RGB"), tuple(d["zona"][:2]))
+    return True
+
+
+def prioridad_baja() -> None:
+    """El hilo de la cadena (y los que abren los modelos, que la heredan) cede el procesador a todo lo demás: las consultas
+    del catálogo pasan primero. Solo Linux/Android, donde la prioridad es de cada hilo."""
+    try:
+        if hasattr(os, "setpriority"):
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), PRIORIDAD)
+    except OSError as ex:
+        print(f"Fotos para Marketplace: no se pudo bajar la prioridad ({ex}).", flush=True)
+
+
 def procesar(origen: Path, destino: Path, pasos: list[Paso], ctx: Contexto, avisar=None) -> dict:
     """Corre la cadena y guarda la foto para Marketplace en «destino» (escritura atómica). Devuelve lo que hizo cada paso y
     cuántas operaciones de modelos salieron de la caché («reutilizado»). avisar({"etapa", "texto", …}): progreso real.
@@ -882,9 +981,19 @@ def procesar(origen: Path, destino: Path, pasos: list[Paso], ctx: Contexto, avis
     if avisar:
         avisar({"etapa": "abriendo", "texto": ETAPAS["abriendo"]})
     t = Trabajo(imagen=abrir(origen), avisar=avisar, detener=ctx.detener)
+    original, sha = t.imagen, cf.suma_de(origen)
+    hechos = 0
     try:
-        for p in pasos:
+        # Se sigue desde el último paso cuyo resultado todavía vale. El último no se guarda: su resultado es la foto final
+        claves = [clave_estado(sha, pasos[:i + 1], ctx) for i in range(len(pasos) - 1)]
+        for i in reversed(range(len(claves))):
+            if retomar_estado(claves[i], t, ctx):
+                hechos = i + 1
+                break
+        for i, p in enumerate(pasos[hechos:], hechos):
             p.aplicar(t, ctx)
+            if i < len(claves):
+                guardar_estado(claves[i], t, original, ctx)
     finally:
         ctx.cache.confirmar()  # lo calculado queda guardado aunque la foto falle después (el reintento lo aprovecha)
     destino.parent.mkdir(parents=True, exist_ok=True)
@@ -898,6 +1007,7 @@ def procesar(origen: Path, destino: Path, pasos: list[Paso], ctx: Contexto, avis
     finally:
         parcial.unlink(missing_ok=True)  # disco lleno u otro fallo: no queda basura (si salió bien, ya no existe)
     return {"pasos": t.registro, "ancho": t.imagen.width, "alto": t.imagen.height, "bytes": destino.stat().st_size,
+            "suma": cf.suma_de(destino), "original": sha, "pasosReutilizados": [p.nombre for p in pasos[:hechos]],
             "ms": round((time.monotonic() - inicio) * 1000), "reutilizado": ctx.cache.reiniciar_cuentas()}
 
 
@@ -1017,7 +1127,7 @@ class Vista:
     def sel(self, clases: list[int], umbral: float) -> list:
         if self._huella is None:
             self._huella = huella_imagen(self.img)
-        clave = cf.huella("deteccion", self.ctx.id_modelo(self.cual), self._huella, list(clases), umbral)
+        clave = cf.huella("deteccion", OPERACIONES["deteccion"], self.ctx.id_modelo(self.cual), self._huella, list(clases), umbral)
         guardado = self.ctx.cache.leer("deteccion", clave)
         if guardado is not None:
             return [enc.Deteccion(*d) for d in json.loads(guardado)]
@@ -1048,7 +1158,7 @@ class Mascaras:
         return self.mascara_y_calidad(caja)[0]
 
     def mascara_y_calidad(self, caja: Caja):
-        clave = cf.huella("mascara", self.ctx.id_modelo("sam"), LADO_SEGMENTACION, self.huella, [float(v) for v in caja])
+        clave = cf.huella("mascara", OPERACIONES["mascara"], self.ctx.id_modelo("sam"), LADO_SEGMENTACION, self.huella, [float(v) for v in caja])
         guardado = self.ctx.cache.leer("mascara", clave)
         if guardado is not None:
             with Image.open(io.BytesIO(guardado[8:])) as im:
@@ -1339,7 +1449,7 @@ def rellenar(imagen, quitar, proteger, modelo, cache: "cf.CacheFotos | None" = N
     rx = int(min(max(0, cx - lado / 2), W - lado)); ry = int(min(max(0, cy - lado / 2), H - lado))
     region = imagen.crop((rx, ry, rx + lado, ry + lado))
     q, p = quitar[ry:ry + lado, rx:rx + lado], proteger[ry:ry + lado, rx:rx + lado]
-    clave = cf.huella("relleno", id_modelo, VERSION_RELLENO, LADO_RELLENO, huella_imagen(region), list(q.shape),
+    clave = cf.huella("relleno", id_modelo, OPERACIONES["relleno"], LADO_RELLENO, huella_imagen(region), list(q.shape),
                       np.packbits(q).tobytes(), np.packbits(p).tobytes()) if cache is not None else None
     guardado = cache.leer("relleno", clave) if cache is not None else None
     if guardado is not None:
@@ -1503,6 +1613,7 @@ def hilos_de_modelos() -> int:
         return 2 if modelos_residentes() else min(4, os.cpu_count() or 2)
 
 
+PRIORIDAD = 10  # «nice» del hilo de la cadena (0 = normal, 19 = la más baja)
 MEMORIA_RESIDENTES = 6 * 1024 ** 3  # con 6 GB o más, SAM y LaMa quedan cargados (el S7 tiene 3,7 GB: se sueltan)
 
 

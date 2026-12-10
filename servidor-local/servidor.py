@@ -56,7 +56,7 @@ if Image is not None:
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 6  # 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
@@ -463,6 +463,7 @@ class Almacen:
         ent.crear(self.db)  # registro de lo recibido de la carpeta compartida
         self.firma_procesado: str | None = None  # firma de la cadena de procesamiento en uso (None: no corre)
         self.pausa_procesado: str | None = None  # por qué la cadena está esperando (calor, espacio), o None
+        self.esperan_modelo: dict[str, tuple[float, int]] = {}  # foto que necesita un modelo dañado → (cuándo reintentar, veces)
         self.progreso: dict[str, dict] = {}  # foto que se está preparando ahora → etapa real (procesado.ETAPAS); solo en memoria
         self._mantenimiento()
         self.db.commit()
@@ -714,7 +715,7 @@ class Almacen:
             return {"estado": "error", "error": d.get("error") or "no se pudo procesar"}
         pasos = {x.get("paso"): x for x in d.get("pasos") or []}
         per = pasos.get("personas") or {}
-        return {"estado": "lista", "url": f"/fotos/{placa}/{ident}/marketplace.jpg", "ancho": d.get("ancho"), "alto": d.get("alto"),
+        return {"estado": "lista", "url": f"/fotos/{placa}/{ident}/marketplace.jpg?v={(d.get('suma') or d.get('momento') or '')[:12]}", "ancho": d.get("ancho"), "alto": d.get("alto"),
                 "recortada": "recorte" in (pasos.get("encuadre") or {}), "personasQuitadas": int(per.get("quitadas") or 0),
                 "personasFuera": int((pasos.get("encuadre") or {}).get("personasFuera") or 0), "personasVisibles": int(per.get("visibles") or 0),
                 "revisar": proc.motivos_para_revisar(d.get("pasos") or [])}
@@ -741,6 +742,15 @@ class Almacen:
         except OSError:
             return False
 
+    def sumas_procesadas(self) -> list[tuple[str, str, Path, str]]:
+        """(foto, placa, archivo, suma SHA-256 con que se guardó) de las fotos listas."""
+        salida = []
+        for ident, placa, texto in self.db.execute("SELECT id, placa, procesado FROM fotos WHERE procesado IS NOT NULL").fetchall():
+            d = self.procesado_de(placa, ident)
+            if d.get("estado") == "lista" and d.get("suma"):
+                salida.append((ident, placa, self.ruta_procesada(placa, ident), d["suma"]))
+        return salida
+
     def limpiar_parciales(self) -> int:
         """Restos de un corte a mitad de una escritura: nunca son fotos válidas (las válidas se renombran al terminar)."""
         n = 0
@@ -761,6 +771,8 @@ class Almacen:
                 d = json.loads(texto) if texto else {}
             except ValueError:
                 d = {}
+            if self.esperan_modelo.get(ident, (0, 0))[0] > time.time():
+                continue  # su modelo no abre: se reintenta después, sin frenar a las demás
             if d.get("firma") != self.firma_procesado or (d.get("estado") == "error" and not agotada(d)) \
                     or (d.get("estado") == "lista" and not self.procesada_entera(placa, ident, d)):
                 if d.get("estado") == "error" and d.get("firma") == self.firma_procesado and time.time() - float(d.get("cuando") or 0) < 60 * int(d.get("intentos") or 1):
@@ -1727,7 +1739,36 @@ def cadena_del_servidor(carpeta: Path):
         print(f"Caché de fotos: no disponible ({ex}); se procesa sin ella.", flush=True)
         cache = None
     return pasos, proc.Contexto(detector, proc.ruta_modelo_relleno(carpeta), hilos=proc.hilos_de_modelos(), ruta_segmentador=proc.ruta_segmentador(carpeta),
-                                ruta_personas=proc.ruta_detector_personas(carpeta), cache=cache, residentes=proc.modelos_residentes())
+                                ruta_personas=proc.ruta_detector_personas(carpeta), cache=cache, residentes=proc.modelos_residentes(), juntos=True)
+
+
+def finales_danadas(sumas: list[tuple[str, str, Path, str]]) -> list[tuple[str, str]]:
+    """Las fotos listas cuyo archivo falta o ya no es el que se guardó (memoria del teléfono dañada, apagón)."""
+    malas = []
+    for ident, placa, archivo, suma in sumas:
+        try:
+            if cache_fotos.suma_de(archivo) != suma:
+                malas.append((ident, placa))
+        except OSError:
+            malas.append((ident, placa))
+    return malas
+
+
+async def anunciar_pausa(app: web.Application, motivo: str | None):
+    """La cadena se puso a esperar (o siguió): la app lo muestra enseguida, sin volver a abrirla."""
+    alm = app[CLAVE_APP]
+    if alm.pausa_procesado == motivo:
+        return
+    print(f"Fotos para Marketplace: {'en pausa. ' + motivo if motivo else 'continúa'}.", flush=True)
+    alm.pausa_procesado = motivo
+    for ws in list(app[CLAVE_CLIENTES]):
+        try:
+            await ws.send_json({"tipo": "pausa", "motivo": motivo}, dumps=lambda o: json.dumps(o, ensure_ascii=False))
+        except (ConnectionError, RuntimeError):
+            app[CLAVE_CLIENTES].discard(ws)
+
+
+MODELO_DANADO = "Un modelo que borra personas está dañado o incompleto: las fotos con personas esperan (se repara con «autopublicador relleno»)"
 
 
 async def difundir_progreso(app: web.Application, placa: str, ident: str, progreso: dict):
@@ -1747,10 +1788,13 @@ async def procesar_fotos(app: web.Application):
     vive en la base). Avisa a los teléfonos para que vean el progreso."""
     pasos, ctx = app[CLAVE_CADENA]
     alm, aviso = app[CLAVE_APP], app[CLAVE_AVISO_PROCESADO]
-    ejecutor = ThreadPoolExecutor(1, thread_name_prefix="procesado")
+    ejecutor = ThreadPoolExecutor(1, thread_name_prefix="procesado", initializer=proc.prioridad_baja)
     bucle = asyncio.get_running_loop()
-    fallos_modelo = 0
     await bucle.run_in_executor(ejecutor, alm.limpiar_parciales)
+    # Al arrancar (p. ej. tras un apagón) se comprueba que cada foto lista siga siendo la que se guardó; si no, se rehace
+    for ident, placa in await bucle.run_in_executor(ejecutor, finales_danadas, alm.sumas_procesadas()):
+        print(f"Fotos para Marketplace: {placa}/{ident[:8]} estaba dañada o faltaba; se prepara de nuevo.", flush=True)
+        alm.guardar_procesado(placa, ident, None)
 
     def avisar_etapa(placa: str, ident: str):
         """Lo llama la cadena desde su hilo al EMPEZAR cada operación: el progreso que ve la app es el real."""
@@ -1770,21 +1814,21 @@ async def procesar_fotos(app: web.Application):
             pendientes = alm.fotos_por_procesar(10)
             if not pendientes:
                 aviso.clear()
+                await anunciar_pausa(app, MODELO_DANADO if alm.esperan_modelo else None)
                 await bucle.run_in_executor(ejecutor, ctx.cache.conservar, alm.shas_vigentes())
                 await bucle.run_in_executor(ejecutor, ctx.liberar_todo)
                 try:
-                    await asyncio.wait_for(aviso.wait(), 300)
+                    await asyncio.wait_for(aviso.wait(), 60 if alm.esperan_modelo else 300)
                 except TimeoutError:
                     pass
                 continue
             for ident, placa in pendientes:
                 while motivo := await bucle.run_in_executor(ejecutor, proc.freno, alm.carpeta, alm.pausa_procesado is not None, ctx.memoria_minima()):
                     if alm.pausa_procesado is None:
-                        print(f"Fotos para Marketplace: en pausa. {motivo}.", flush=True)
                         await bucle.run_in_executor(ejecutor, ctx.liberar_todo)  # que la espera no ocupe memoria
-                    alm.pausa_procesado = motivo
+                    await anunciar_pausa(app, motivo)
                     await asyncio.sleep(30)
-                alm.pausa_procesado = None
+                await anunciar_pausa(app, MODELO_DANADO if alm.esperan_modelo else None)
                 antes = alm.procesado_de(placa, ident)
                 sha, inicio = alm.sha_de(placa, ident), time.monotonic()
                 hecho = await bucle.run_in_executor(ejecutor, ctx.cache.usar_final, sha, alm.firma_procesado, alm.ruta_procesada(placa, ident))
@@ -1809,18 +1853,24 @@ async def procesar_fotos(app: web.Application):
                     firma = alm.firma_procesado
                     alm.progreso[ident] = {"etapa": "abriendo", "texto": proc.ETAPAS["abriendo"]}
                     r = await bucle.run_in_executor(ejecutor, proc.procesar, origen, destino, pasos, ctx, avisar_etapa(placa, ident))
-                    await bucle.run_in_executor(ejecutor, ctx.cache.guardar_final, sha, firma, destino, r)
+                    if sha and r["original"] != sha:  # nunca debería pasar: se dice, y ese resultado no se comparte
+                        print(f"ATENCIÓN: la original {placa}/{ident[:8]} no es la que se recibió (su SHA-256 cambió).", flush=True)
+                    else:
+                        await bucle.run_in_executor(ejecutor, ctx.cache.guardar_final, sha, firma, destino, r)
                     valor = {"firma": firma, "estado": "lista", **r, "momento": ahora_iso()}
-                    fallos_modelo = 0
+                    alm.esperan_modelo.pop(ident, None)
                 except (asyncio.CancelledError, proc.Interrumpido):  # el servidor se apaga: no cuenta como un intento fallido
                     alm.guardar_procesado(placa, ident, antes or None)
                     raise asyncio.CancelledError from None
                 except enc.ErrorModelo as ex:  # el modelo no cargó: no es culpa de la foto
                     alm.guardar_procesado(placa, ident, antes or None)
-                    fallos_modelo += 1
-                    print(f"Fotos para Marketplace: el modelo no está disponible ({ex}); se reintenta en {min(3600, 60 * fallos_modelo)} s.", flush=True)
-                    await asyncio.sleep(min(3600, 60 * fallos_modelo))
-                    break
+                    veces = alm.esperan_modelo.get(ident, (0, 0))[1] + 1
+                    alm.esperan_modelo[ident] = (time.time() + min(3600, 60 * veces), veces)
+                    print(f"Fotos para Marketplace: {placa}/{ident[:8]} espera un modelo ({ex}); se reintenta en {min(60, veces)} min.", flush=True)
+                    await bucle.run_in_executor(ejecutor, ctx.liberar_todo)
+                    await anunciar_pausa(app, MODELO_DANADO)
+                    await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
+                    continue
                 except Exception as ex:
                     print(f"Fotos para Marketplace: no se pudo {placa}/{ident[:8]} (intento {intentos}): {ex}", flush=True)
                     valor = {"firma": alm.firma_procesado, "estado": "error", "error": str(ex)[:200], "intentos": intentos, "cuando": time.time()}
@@ -1847,6 +1897,14 @@ async def ver_foto_marketplace(request: web.Request):
     alm = request.app[CLAVE_APP]
     if not ID_FOTO.fullmatch(ident) or not (ruta := alm.ruta_procesada(placa, ident)).exists():
         return json_r({"error": "Esa foto todavía no está lista para Marketplace."}, 404)
+    # «?lado=N»: la misma reducción de ver_foto, para las miniaturas. El nombre lleva la versión: si la foto se rehace, es otra
+    if (lado := lado_pedido(request.query.get("lado"))) and (suma := alm.procesado_de(placa, ident).get("suma")):
+        reducida = alm.ruta_reducida(placa, ident, lado).with_name(f"{ident}.m{suma[:12]}-{lado}.jpg")
+        if not reducida.exists():
+            for vieja in reducida.parent.glob(f"{ident}.m*-{lado}.jpg"):
+                vieja.unlink(missing_ok=True)
+        if reducida.exists() or await reducir_una_vez(ruta, reducida, lado):
+            ruta = reducida
     return web.FileResponse(ruta, headers={"Content-Type": "image/jpeg", "Cache-Control": "no-cache",
                                            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
 
@@ -2175,7 +2233,7 @@ async def tiempo_real(request: web.Request):
             return ws
     clientes = request.app[CLAVE_CLIENTES]
     clientes.add(ws)
-    await ws.send_json({"tipo": "hola", "revision": request.app[CLAVE_APP].revision(), "conectados": len(clientes)})
+    await ws.send_json({"tipo": "hola", "revision": request.app[CLAVE_APP].revision(), "conectados": len(clientes), "pausa": request.app[CLAVE_APP].pausa_procesado})
     try:
         async for msg in ws:
             if msg.type == WSMsgType.TEXT and msg.data == "ping":

@@ -32,8 +32,8 @@ function soltarTurno() {
  * recorteFoto). El recuadro debe tener position relative y overflow hidden. Se pide al servidor la resolución que
  * necesita ese acercamiento, para que no se pixele.
  */
-export function FotoServidor({ src, alt, lado, escala = 2, perezosa = false, encuadre, ancho, alto }: {
-  src: string; alt: string; lado: number | 'medir'; escala?: number; perezosa?: boolean; encuadre?: Encuadre | null; ancho?: number; alto?: number
+export function FotoServidor({ src, alt, lado, escala = 2, perezosa = false, encuadre, ancho, alto, alFallar }: {
+  src: string; alt: string; lado: number | 'medir'; escala?: number; perezosa?: boolean; encuadre?: Encuadre | null; ancho?: number; alto?: number; alFallar?: () => void
 }) {
   const ref = useRef<HTMLImageElement>(null)
   const [caja, setCaja] = useState<{ w: number; h: number } | null>(null)
@@ -116,7 +116,7 @@ export function FotoServidor({ src, alt, lado, escala = 2, perezosa = false, enc
           setEstado('reintentando')
           clearTimeout(reintento.current)
           reintento.current = window.setTimeout(() => setIntento((x) => x + 1), 2000 * 2 ** intento)
-        } else setEstado('fallo')
+        } else { setEstado('fallo'); alFallar?.() }
       }} />
   )
 }

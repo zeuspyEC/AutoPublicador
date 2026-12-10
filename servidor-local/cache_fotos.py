@@ -1,10 +1,14 @@
 """Caché de la cadena de fotos para Marketplace (procesado.py): lo que ya se calculó no se vuelve a calcular.
 
-Dos niveles, los dos por CONTENIDO (no por nombre de archivo, placa ni vehículo):
+Tres niveles, todos por CONTENIDO (no por nombre de archivo, placa ni vehículo):
 
   biblioteca → la foto final. Clave: sha256 del archivo original + firma de la cadena (pasos, versiones, ajustes y
                modelos). La misma foto en dos vehículos, subida otra vez o movida al unir dos registros se resuelve en
                milisegundos y el JPEG se guarda una sola vez (cada vehículo tiene un enlace al mismo archivo).
+
+  estado     → cómo queda la foto al terminar CADA paso de la cadena (procesado.py: guardar_estado). Clave: la foto
+               original + los pasos hasta ahí, con sus versiones, ajustes y modelos. Si cambia o se agrega un paso, los
+               anteriores no se repiten: se sigue desde el último que todavía vale.
 
   memo       → cada operación cara de un modelo: una corrida de un detector sobre una imagen, la máscara de SAM de una
                caja, el relleno de LaMa de un hueco. Clave: sha256 de TODAS sus entradas exactas (los píxeles que ve el
@@ -14,7 +18,8 @@ Dos niveles, los dos por CONTENIDO (no por nombre de archivo, placa ni vehículo
                entradas, mismo modelo): reutilizarlo no cambia la foto.
 
 Todo vive en <servidor>/cache-procesado/, FUERA de datos/ (como fotos-procesadas/): no entra en respaldos y, si se
-borra, se vuelve a calcular. Tiene un límite de tamaño: cuando se pasa, se descarta lo que hace más tiempo no se usa.
+borra, se vuelve a calcular. Cada resultado lleva su suma de comprobación: uno dañado se descarta y se calcula de nuevo
+(nunca llega a una foto). Tiene un límite de tamaño: cuando se pasa, se descarta lo que hace más tiempo no se usa.
 La caché nunca detiene el trabajo: si su base se daña o el disco se llena, se calcula como si no existiera.
 """
 from __future__ import annotations
@@ -29,6 +34,7 @@ import time
 import uuid
 from pathlib import Path
 
+ESQUEMA = 2  # forma de la base: si cambia, se empieza otra (todo se puede volver a calcular)
 LIMITE_BYTES = int(os.environ.get("AP_CACHE_MB", "600")) * 1024 * 1024
 
 
@@ -40,6 +46,14 @@ def huella(*partes) -> str:
         h.update(len(b).to_bytes(8, "big"))
         h.update(b)
     return h.hexdigest()
+
+
+SUMA = 16  # bytes de SHA-256 delante de cada resultado guardado
+
+
+def suma_de(archivo: Path) -> str:
+    with open(archivo, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 CARAS = {"mascara", "relleno"}  # etapas que se escriben al disco apenas terminan (las demás, una vez por foto)
@@ -61,21 +75,40 @@ class CacheFotos:
                 f.unlink(missing_ok=True)
             try:
                 self._abrir()
-            except sqlite3.DatabaseError:  # base dañada (apagón): es regenerable, se empieza otra
-                self._cerrar()
-                for f in ("cache.sqlite", "cache.sqlite-wal", "cache.sqlite-shm"):
-                    (carpeta / f).unlink(missing_ok=True)
-                self._abrir()
+            except sqlite3.DatabaseError as ex:  # base dañada (apagón) o de otra forma: es regenerable
+                self._empezar_otra(ex)
+
+    def _empezar_otra(self, motivo) -> None:
+        print(f"Caché de fotos: se empieza otra base ({motivo}).", flush=True)
+        self._cerrar()
+        for f in ("cache.sqlite", "cache.sqlite-wal", "cache.sqlite-shm"):
+            (self.carpeta / f).unlink(missing_ok=True)  # type: ignore[operator]
+        self._abrir()
+
+    def _fallo(self, que: str, ex: Exception) -> None:
+        """Un error de la base nunca detiene el trabajo. Ocupada o sin espacio: se sigue sin ella esta vez. Dañada en
+        marcha: se empieza otra; si no, fallaría en cada foto hasta que alguien reiniciara el servidor."""
+        print(f"Caché de fotos: no se pudo {que} ({ex}); se calcula.", flush=True)
+        if isinstance(ex, sqlite3.DatabaseError) and any(t in str(ex) for t in ("malformed", "not a database", "corrupt")):
+            try:
+                self._empezar_otra(ex)
+            except (sqlite3.Error, OSError) as otra:
+                print(f"Caché de fotos: no se pudo empezar otra base ({otra}); se sigue sin caché.", flush=True)
+                self.db = None
 
     def _abrir(self) -> None:
         self.db = sqlite3.connect(self.carpeta / "cache.sqlite", check_same_thread=False)  # type: ignore[operator]
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
+        forma = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if forma not in (0, ESQUEMA):
+            raise sqlite3.DatabaseError(f"tiene la forma {forma}, no la {ESQUEMA}")
+        self.db.execute(f"PRAGMA user_version={ESQUEMA}")
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS memo (clave TEXT PRIMARY KEY, etapa TEXT NOT NULL, valor BLOB NOT NULL, bytes INTEGER NOT NULL, usado REAL NOT NULL);
         CREATE INDEX IF NOT EXISTS memo_usado ON memo (usado);
-        CREATE TABLE IF NOT EXISTS biblioteca (sha TEXT NOT NULL, firma TEXT NOT NULL, registro TEXT NOT NULL, bytes INTEGER NOT NULL,
-                                               usado REAL NOT NULL, PRIMARY KEY (sha, firma));
+        CREATE TABLE IF NOT EXISTS biblioteca (sha TEXT NOT NULL, firma TEXT NOT NULL, registro TEXT NOT NULL, suma TEXT NOT NULL,
+                                               bytes INTEGER NOT NULL, usado REAL NOT NULL, PRIMARY KEY (sha, firma));
         """)
         self.db.commit()
 
@@ -106,11 +139,13 @@ class CacheFotos:
             elif self.db is not None:
                 try:
                     f = self.db.execute("SELECT valor FROM memo WHERE clave=?", (clave,)).fetchone()
-                    if f:
-                        v = bytes(f[0])
+                    if f and hashlib.sha256(f[0][SUMA:]).digest()[:SUMA] != f[0][:SUMA]:
+                        print(f"Caché de fotos: un resultado guardado ({etapa}) estaba dañado; se calcula de nuevo.", flush=True)
+                    elif f:
+                        v = bytes(f[0][SUMA:])
                         self.db.execute("UPDATE memo SET usado=? WHERE clave=?", (time.time(), clave))
                 except sqlite3.Error as ex:
-                    print(f"Caché de fotos: no se pudo leer ({ex}); se calcula.", flush=True)
+                    self._fallo("leer", ex)
             if v is not None:
                 self.contar(etapa, True)
             return v
@@ -124,12 +159,13 @@ class CacheFotos:
                 while self._ram_bytes > self.limite and self._ram:
                     self._ram_bytes -= len(self._ram.pop(next(iter(self._ram))))
             elif self.db is not None:
+                valor = hashlib.sha256(valor).digest()[:SUMA] + valor
                 try:
                     self.db.execute("INSERT OR REPLACE INTO memo VALUES (?, ?, ?, ?, ?)", (clave, etapa, valor, len(valor), time.time()))
                     if etapa in CARAS:  # minutos de trabajo en el teléfono: si se corta ahí mismo, esto ya quedó
                         self.db.commit()
                 except sqlite3.Error as ex:
-                    print(f"Caché de fotos: no se pudo guardar ({ex}).", flush=True)
+                    self._fallo("guardar", ex)
 
     def confirmar(self) -> None:
         """Escribe al disco lo guardado (una vez por foto, no por operación) y respeta el límite de tamaño."""
@@ -139,8 +175,9 @@ class CacheFotos:
                     self.db.commit()
                     self._podar()
                 except sqlite3.Error as ex:
-                    print(f"Caché de fotos: no se pudo escribir ({ex}).", flush=True)
-                    self.db.rollback()
+                    self._fallo("escribir", ex)
+                    if self.db is not None and self.db.in_transaction:
+                        self.db.rollback()
 
     # ── biblioteca de fotos finales ──
     def ruta_final(self, sha: str, firma: str) -> Path:
@@ -152,11 +189,12 @@ class CacheFotos:
             return None
         with self._cerrojo:
             try:
-                f = self.db.execute("SELECT registro, bytes FROM biblioteca WHERE sha=? AND firma=?", (sha, firma)).fetchone()
+                f = self.db.execute("SELECT registro, suma FROM biblioteca WHERE sha=? AND firma=?", (sha, firma)).fetchone()
                 if not f:
                     return None
                 archivo = self.ruta_final(sha, firma)
-                if not archivo.exists() or archivo.stat().st_size != f[1]:  # perdido o incompleto: se vuelve a hacer
+                if not archivo.exists() or suma_de(archivo) != f[1]:  # perdido, incompleto o dañado: se vuelve a hacer
+                    print("Caché de fotos: una foto guardada faltaba o estaba dañada; se procesa de nuevo.", flush=True)
                     self.db.execute("DELETE FROM biblioteca WHERE sha=? AND firma=?", (sha, firma))
                     self.db.commit()
                     return None
@@ -165,7 +203,7 @@ class CacheFotos:
                 self.db.commit()
                 return json.loads(f[0])
             except (sqlite3.Error, OSError, ValueError) as ex:
-                print(f"Caché de fotos: no se pudo reutilizar ({ex}); se procesa.", flush=True)
+                self._fallo("reutilizar", ex)
                 return None
 
     def guardar_final(self, sha: str | None, firma: str, archivo: Path, registro: dict) -> None:
@@ -176,12 +214,12 @@ class CacheFotos:
             try:
                 destino = self.ruta_final(sha, firma)
                 enlazar(archivo, destino)
-                self.db.execute("INSERT OR REPLACE INTO biblioteca VALUES (?, ?, ?, ?, ?)",
-                                (sha, firma, json.dumps(registro, ensure_ascii=False), destino.stat().st_size, time.time()))
+                self.db.execute("INSERT OR REPLACE INTO biblioteca VALUES (?, ?, ?, ?, ?, ?)",
+                                (sha, firma, json.dumps(registro, ensure_ascii=False), suma_de(archivo), destino.stat().st_size, time.time()))
                 self.db.commit()
                 self._podar()
             except (sqlite3.Error, OSError) as ex:
-                print(f"Caché de fotos: no se pudo guardar la foto final ({ex}).", flush=True)
+                self._fallo("guardar la foto final", ex)
 
     def conservar(self, shas: set[str]) -> int:
         """Se van de la biblioteca las fotos finales cuyo original ya no está en el catálogo ni en la papelera (una foto
@@ -197,7 +235,7 @@ class CacheFotos:
                 self.db.commit()
                 return len(sobran)
             except (sqlite3.Error, OSError) as ex:
-                print(f"Caché de fotos: no se pudo limpiar ({ex}).", flush=True)
+                self._fallo("limpiar", ex)
                 return 0
 
     # ── tamaño ──
