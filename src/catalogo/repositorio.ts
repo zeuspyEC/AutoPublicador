@@ -53,6 +53,7 @@ export type Evento =
   | { tipo: 'borrada'; placa: string }
   | { tipo: 'fotos'; placa: string; fotos: Foto[] }
   | { tipo: 'progreso'; placa: string; id: string; progreso: ProgresoFoto } // qué está haciendo el servidor con una foto
+  | { tipo: 'pausa'; motivo: string | null } // el servidor dejó de preparar fotos (calor, memoria, espacio…) o siguió (null)
   | { tipo: 'todo' } // hay que recargar todo (p. ej., al reconectar)
   | ({ tipo: 'cola' } & EstadoCola) // cambios por enviar, conflictos y rechazos del servidor
   | { tipo: 'aviso'; texto: string } // algo que la persona debe saber (p. ej., el servidor del negocio quedó desactualizado)
@@ -88,7 +89,8 @@ export function resumenMarketplace(fotos: Foto[]) {
   if (!con.length) return null
   const cuenta = (e: string) => con.filter((f) => f.procesada!.estado === e).length
   const visibles = con.reduce((n, f) => n + (f.procesada!.estado === 'lista' ? f.procesada!.personasVisibles : 0), 0)
-  return { listas: cuenta('lista'), pendientes: cuenta('pendiente') + (fotos.length - con.length), errores: cuenta('error'), visibles }
+  const porRevisar = con.filter((f) => f.procesada!.estado === 'lista' && f.procesada!.personasVisibles > 0).length
+  return { listas: cuenta('lista'), pendientes: cuenta('pendiente') + (fotos.length - con.length), errores: cuenta('error'), visibles, porRevisar }
 }
 
 /** Anota en la lista la etapa que el servidor empezó con una foto. Un aviso atrasado no pisa una foto que ya está lista. */
@@ -694,7 +696,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         ws.onmessage = async (m) => {
           if (m.data === 'pong') return
           const e = JSON.parse(String(m.data)) as { tipo: string; origen?: string } & Record<string, unknown>
-          if (e.tipo === 'hola') { espera = 1000; fijarEstado('conectado'); void revisarContrato().then(() => sincronizar()); return }
+          if (e.tipo === 'hola') { espera = 1000; fijarEstado('conectado'); alCambiar({ tipo: 'pausa', motivo: (e.pausa as string | null | undefined) ?? null }); void revisarContrato().then(() => sincronizar()); return }
           if (e.origen === cliente) return // cambio propio: ya está aplicado en pantalla
           const ev = e as unknown as Evento
           // La copia de lectura se mantiene al día con lo que cambian los otros teléfonos

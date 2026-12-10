@@ -54,5 +54,6 @@ describe('encuadre de las fotos: el vehículo entero y centrado', () => {
   it('el tamaño pedido al servidor sigue en múltiplos de 120', () => {
     expect(fotoAlTamano('https://x.dev/fotos/ABC1234/0123456789abcdef0123456789abcdef.jpg', 830)).toMatch(/\?lado=840$/)
     expect(fotoAlTamano('blob:https://x/1', 830)).toBe('blob:https://x/1')
+    expect(fotoAlTamano('https://x.dev/fotos/ABC1234/0123456789abcdef0123456789abcdef/marketplace.jpg?v=ab12', 350)).toMatch(/marketplace\.jpg\?v=ab12&lado=360$/)
   })
 })

@@ -831,7 +831,8 @@ class Cache(unittest.TestCase):
         self.assertTrue(n1 > 0 and n2 == 0, (n1, n2))
         self.assertEqual((self.d / "a.jpg").read_bytes(), (self.d / "b.jpg").read_bytes())
         self.assertEqual(r1["pasos"], r2["pasos"])
-        self.assertEqual(r2["reutilizado"]["deteccion"]["calculados"], 0)
+        self.assertEqual(r2["pasosReutilizados"], ["analisis", "encuadre", "personas"], "se sigue desde el último paso que vale")
+        self.assertNotIn("deteccion", r2["reutilizado"], "ni siquiera hizo falta mirar la caché de los modelos")
         # Cambió un ajuste que no toca la detección (tamaño final): se rehace la foto sin correr el detector
         r3, n3 = correr("c.jpg", {"ajustes": {"tamano": {"ladoMaximo": 400}}})
         self.assertEqual((n3, max(r3["ancho"], r3["alto"]) <= 400), (0, True))
@@ -841,6 +842,105 @@ class Cache(unittest.TestCase):
         det = Det(persona=(0.40, 0.40, 0.55, 0.70))
         self.assertGreater(correr("e.jpg")[1], 0, "con otro modelo no vale lo guardado")
         cache.cerrar()
+
+    def test_lo_guardado_que_se_dana_se_descarta_solo(self):
+        """Un dato dañado (mismo tamaño, otros bytes) nunca se usa: ni en la base ni en la foto final. Y si la base se rompe
+        con el servidor en marcha, se empieza otra sin reiniciar."""
+        c = self.cf.CacheFotos(self.d / "cache")
+        c.guardar("relleno", "k", b"bueno"); c.guardar("mascara", "m", b"intacto")
+        otra = sqlite3.connect(self.d / "cache" / "cache.sqlite")
+        otra.execute("UPDATE memo SET valor=CAST(substr(valor, 1, length(valor)-1) || x'00' AS BLOB) WHERE clave='k'"); otra.commit(); otra.close()
+        self.assertIsNone(c.leer("relleno", "k"))
+        self.assertEqual(c.leer("mascara", "m"), b"intacto")
+        c.guardar("relleno", "k", b"bueno")
+        self.assertEqual(c.leer("relleno", "k"), b"bueno", "lo recalculado reemplaza a lo dañado")
+        (self.d / "f.jpg").write_bytes(b"final")
+        c.guardar_final("s", "f", self.d / "f.jpg", {})
+        c.ruta_final("s", "f").unlink(); c.ruta_final("s", "f").write_bytes(b"fimal")
+        self.assertIsNone(c.usar_final("s", "f", self.d / "g.jpg"))
+        self.assertFalse((self.d / "g.jpg").exists())
+        c._fallo("leer", sqlite3.DatabaseError("database disk image is malformed"))
+        self.assertIsNone(c.leer("mascara", "m"))
+        c.guardar("mascara", "m", b"2")
+        self.assertEqual(c.leer("mascara", "m"), b"2")
+        c.cerrar()
+
+    def test_cada_etapa_invalida_solo_lo_suyo(self):
+        """Versiones independientes: una regla nueva vuelve a decidir sin correr modelos; una operación nueva corre solo ese
+        modelo; un paso nuevo (p. ej. marcas de agua) no repite ni altera a los anteriores."""
+        from unittest import mock
+        pr = self.pr
+        corridas = []
+
+        class Det(DetectorDePrueba):
+            def detectar_escena(self, img, *a, **k):
+                corridas.append(1)
+                return super().detectar_escena(img, *a, **k)
+        ctx = pr.Contexto(None, None, cache=self.cf.CacheFotos(self.d / "cache"))
+        ctx.ruta_detector, ctx._detector, ctx.residentes = Path("d"), Det(persona=(0.40, 0.40, 0.55, 0.70)), True
+        (self.d / "o.jpg").write_bytes(foto_de_prueba(1200, 1600))
+
+        def correr(pasos=None):
+            corridas.clear()
+            pasos = pasos or pr.pasos_activos({})
+            r = pr.procesar(self.d / "o.jpg", self.d / "s.jpg", pasos, ctx)
+            return pr.firma(pasos, ctx), r, len(corridas), (self.d / "s.jpg").read_bytes()
+        firma, r, n, foto = correr()
+        self.assertGreater(n, 0)
+        self.assertEqual([p for p in r["pasos"] if p["paso"] == "personas"][0]["etapas"]["deteccion"]["v"], 1)
+        for regla in pr.REGLAS:
+            with mock.patch.dict(pr.REGLAS, {regla: 99}):
+                f2, r2, n2, foto2 = correr()
+            self.assertNotEqual(f2, firma, f"{regla}: las fotos se vuelven a decidir")
+            self.assertEqual((n2, r2["pasosReutilizados"], foto2), (0, ["analisis", "encuadre"], foto), regla)
+        for op, modelos in (("deteccion", True), ("mascara", False), ("relleno", False)):
+            with mock.patch.dict(pr.OPERACIONES, {op: 99}):
+                f2, _, n2, foto2 = correr()
+            self.assertEqual((f2 != firma, n2 > 0, foto2), (True, modelos, foto), op)
+
+        class Nuevo:  # un paso independiente, como el futuro de marcas de agua
+            nombre, version, descripcion = "marcas", 1, ""
+
+            def aplicar(self, t, ctx):
+                t.registro.append({"paso": "marcas"})
+        pasos = pr.pasos_activos({})
+        f2, r2, n2, foto2 = correr([*pasos[:-1], Nuevo(), pasos[-1]])
+        self.assertEqual((f2 != firma, n2, r2["pasosReutilizados"], foto2), (True, 0, ["analisis", "encuadre", "personas"], foto))
+        ctx.cache.cerrar()
+
+    def test_retomar_un_paso_devuelve_la_foto_editada_exacta(self):
+        import numpy as np
+        from PIL import Image
+        pr = self.pr
+        ctx = pr.Contexto(None, None, cache=self.cf.CacheFotos(self.d / "cache"))
+        azar = np.random.default_rng(1).integers(0, 255, (90, 120, 3), np.uint8)
+        original = Image.fromarray(azar)
+        editada = azar.copy(); editada[20:40, 30:70] = 7
+        t = pr.Trabajo(imagen=Image.fromarray(editada), vehiculo=(1.5, 2.0, 3.0, 4.0), personas=[((1.0, 2.0, 3.0, 4.0), 0.5)], registro=[{"paso": "x"}])
+        pr.guardar_estado("k", t, original, ctx)
+        o = pr.Trabajo(imagen=original)
+        self.assertTrue(pr.retomar_estado("k", o, ctx))
+        self.assertTrue(np.array_equal(np.asarray(o.imagen), editada))
+        self.assertTrue(np.array_equal(np.asarray(original), azar), "la original en memoria no se toca")
+        self.assertEqual((o.vehiculo, o.personas, o.registro), (t.vehiculo, t.personas, t.registro))
+        ctx.cache.cerrar()
+
+    def test_si_falta_uno_de_los_modelos_no_se_usa_un_metodo_peor(self):
+        pr, d = self.pr, self.d
+        (d / "sam").mkdir()
+        rutas = [d / "lama.onnx", d / "sam" / "encoder.onnx", d / "sam" / "decoder.onnx", d / "dfine.onnx"]
+        hacer = lambda: pr.Contexto(None, rutas[0], ruta_segmentador=d / "sam", ruta_personas=rutas[3], juntos=True)
+        self.assertEqual((hacer().hay_relleno, hacer().hay_segmentador), (False, False), "sin ninguno: simplemente no están instalados")
+        for r in rutas:
+            r.write_bytes(b"x")
+        completo = pr.firma(pr.pasos_activos({}), hacer())
+        rutas[1].unlink()
+        ctx = hacer()
+        self.assertEqual(pr.firma(pr.pasos_activos({}), ctx), completo, "las fotos ya hechas siguen valiendo")
+        with self.assertRaises(pr.enc.ErrorModelo):
+            ctx.segmentador()
+        with self.assertRaises(pr.enc.ErrorModelo):  # incompleto: no pasa la comprobación
+            ctx.relleno()
 
     def test_lo_caro_queda_en_disco_aunque_se_corte_la_luz(self):
         c = self.cf.CacheFotos(self.d / "cache")
@@ -1198,6 +1298,57 @@ class Automatizacion(AioHTTPTestCase):
         sigue.set()
         self.assertEqual(alm.procesado_de("ABC1234", h["id"]), {})
         self.assertFalse(alm.ruta_procesada("ABC1234", h["id"]).exists())
+
+    async def test_un_modelo_danado_no_frena_a_las_demas_y_un_final_danado_se_rehace(self):
+        import asyncio
+        import procesado as pr
+        alm = self.app[s.CLAVE_APP]
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-06"}, headers=self.h())
+        otra = alm.agregar_foto("ABC1234", foto_de_prueba(1000, 750), 1000, 750)
+        con_persona = alm.agregar_foto("ABC1234", foto_de_prueba(), 1200, 900)  # la más nueva: va primero en la cola
+        real, roto = pr.procesar, [True]
+
+        def procesar(origen, *a, **k):
+            if roto[0] and Path(origen).stem == con_persona["id"]:
+                raise pr.enc.ErrorModelo("relleno: no es el modelo esperado")
+            return real(origen, *a, **k)
+        pr.procesar = procesar
+        ws = await self.client.ws_connect("/ws")
+        await ws.send_json({"tipo": "clave", "clave": self.clave})
+        self.assertIsNone((await ws.receive_json(timeout=5))["pausa"], "al conectarse, la app ya sabe si está en pausa")
+        try:
+            self.app[s.CLAVE_AVISO_PROCESADO].set()
+            estado = lambda: {f["id"]: f["procesada"]["estado"] for f in alm.fotos("ABC1234")}
+            for _ in range(100):
+                if estado()[otra["id"]] == "lista":
+                    break
+                await asyncio.sleep(0.05)
+            self.assertEqual(estado(), {otra["id"]: "lista", con_persona["id"]: "pendiente"})
+            avisos = []
+            while "pausa" not in avisos:
+                avisos.append((await ws.receive_json(timeout=5))["tipo"])
+            e = await (await self.client.get("/catalogo/automatizacion", headers=self.h())).json()
+            self.assertEqual(e["pausa"], s.MODELO_DANADO)
+            roto[0] = False  # se reparó: sigue sola al cumplirse la espera, sin reiniciar
+            alm.esperan_modelo[con_persona["id"]] = (0, 1)
+            self.app[s.CLAVE_AVISO_PROCESADO].set()
+            await self.esperar_listas("ABC1234")
+            for _ in range(100):
+                if alm.pausa_procesado is None:
+                    break
+                await asyncio.sleep(0.05)
+            self.assertIsNone(alm.pausa_procesado)
+        finally:
+            pr.procesar = real
+            await ws.close()
+        final = alm.ruta_procesada("ABC1234", otra["id"])
+        self.assertEqual(s.finales_danadas(alm.sumas_procesadas()), [])
+        b = final.read_bytes(); final.unlink(); final.write_bytes(b[:-1] + b"x")  # mismo tamaño, otro contenido
+        self.assertEqual(s.finales_danadas(alm.sumas_procesadas()), [(otra["id"], "ABC1234")])
+        url = next(f for f in alm.fotos("ABC1234") if f["id"] == con_persona["id"])["procesada"]["url"]
+        r = await self.client.get(url + "&lado=120")
+        self.assertEqual(r.status, 200)
+        self.assertLess(len(await r.read()), alm.ruta_procesada("ABC1234", con_persona["id"]).stat().st_size)
 
     async def test_memoria_del_telefono(self):
         """Sin trabajo se sueltan todos los modelos; con poca memoria no se empieza una foto; en la PC no cambia nada."""

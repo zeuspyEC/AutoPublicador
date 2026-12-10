@@ -61,6 +61,7 @@ export function Catalogo() {
   const [orden, setOrden] = useState<Orden>('precio')
   const [para, setPara] = useState('')
   const [aviso, setAviso] = useState('')
+  const [pausa, setPausa] = useState<string | null>(null) // por qué el servidor dejó de preparar fotos por ahora
   useEffect(() => { const f = () => setAviso('Este teléfono no tiene espacio para guardar más: lo último no quedó guardado aquí. Libera espacio (fotos, apps) o exporta el historial en Ajustes'); addEventListener(SIN_ESPACIO, f); return () => removeEventListener(SIN_ESPACIO, f) }, [])
   const listaRef = useRef(lista)
   useEffect(() => { listaRef.current = lista }, [lista])
@@ -81,6 +82,7 @@ export function Catalogo() {
       else if (e.tipo === 'borrada') { setLista((l) => l.filter((u) => u.placa !== e.placa)); setFotos((f) => { const n = { ...f }; delete n[e.placa]; return n }) }
       else if (e.tipo === 'fotos') setFotos((f) => ({ ...f, [e.placa]: e.fotos }))
       else if (e.tipo === 'progreso') setFotos((f) => (f[e.placa] ? { ...f, [e.placa]: conProgreso(f[e.placa], e.id, e.progreso) } : f))
+      else if (e.tipo === 'pausa') setPausa(e.motivo)
       else if (e.tipo === 'cola') { setCola(e); if (e.rechazos.length) setAviso(`El servidor no aceptó: ${e.rechazos.join(' · ')}`) }
       else if (e.tipo === 'aviso') setAviso(e.texto)
     }, setConexion)
@@ -173,7 +175,7 @@ export function Catalogo() {
       {aviso && <p className="aviso" role="status">{aviso} <button type="button" className="enlace" onClick={() => setAviso('')}>Cerrar</button></p>}
 
       {!cargado ? <p className="ayuda cargando-catalogo">Cargando el catálogo…</p> : lista.length > 0 && (
-        <Inventario total={lista.length} todas={completas} visibles={visibles} fotos={fotos} repo={repo} porSubir={cola.placas} seleccion={seleccion} setSeleccion={setSeleccion} filtro={filtro}
+        <Inventario pausa={pausa} total={lista.length} todas={completas} visibles={visibles} fotos={fotos} repo={repo} porSubir={cola.placas} seleccion={seleccion} setSeleccion={setSeleccion} filtro={filtro}
           setFiltro={setFiltro} orden={orden} setOrden={setOrden} cambiar={cambiar} quitar={quitar} setFotos={setFotos} setAviso={setAviso} />
       )}
 
@@ -442,8 +444,8 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
   )
 }
 
-function Inventario({ total, todas, visibles, fotos, repo, porSubir, seleccion, setSeleccion, filtro, setFiltro, orden, setOrden, cambiar, quitar, setFotos, setAviso }: {
-  total: number; todas: Unidad[]; visibles: Unidad[]; fotos: Record<string, Foto[]>; repo: Repositorio; porSubir: string[]; seleccion: string[]; setSeleccion: (f: (s: string[]) => string[]) => void
+function Inventario({ pausa, total, todas, visibles, fotos, repo, porSubir, seleccion, setSeleccion, filtro, setFiltro, orden, setOrden, cambiar, quitar, setFotos, setAviso }: {
+  pausa: string | null; total: number; todas: Unidad[]; visibles: Unidad[]; fotos: Record<string, Foto[]>; repo: Repositorio; porSubir: string[]; seleccion: string[]; setSeleccion: (f: (s: string[]) => string[]) => void
   filtro: Filtro; setFiltro: (f: Filtro) => void; orden: Orden; setOrden: (o: Orden) => void; cambiar: (placa: string, c: Partial<Unidad>, inmediato?: boolean) => void
   quitar: (placa: string) => void; setFotos: (f: (x: Record<string, Foto[]>) => Record<string, Foto[]>) => void; setAviso: (s: string) => void
 }) {
@@ -510,7 +512,7 @@ function Inventario({ total, todas, visibles, fotos, repo, porSubir, seleccion, 
           <ItemInventario key={u.placa} u={u} fotos={fotos[u.placa] ?? []} porSubir={porSubir.includes(u.placa)} elegido={seleccion.includes(u.placa)} abierta={abierta === u.placa}
             alElegir={(v) => setSeleccion((s) => (v ? [...s, u.placa] : s.filter((x) => x !== u.placa)))}
             alAbrir={() => setAbierta(abierta === u.placa ? '' : u.placa)} cambiar={(c, i) => cambiar(u.placa, c, i)} quitar={() => quitar(u.placa)}
-            repo={repo} alFotos={(l) => setFotos((x) => ({ ...x, [u.placa]: l }))} setAviso={setAviso} />
+            repo={repo} alFotos={(l) => setFotos((x) => ({ ...x, [u.placa]: l }))} setAviso={setAviso} pausa={pausa} />
         ))}
       </ul>
       {!visibles.length && <p className="ayuda">Ningún vehículo cumple el filtro.</p>}
@@ -518,13 +520,16 @@ function Inventario({ total, todas, visibles, fotos, repo, porSubir, seleccion, 
   )
 }
 
-function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbrir, cambiar, quitar, repo, alFotos, setAviso }: {
+function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbrir, cambiar, quitar, repo, alFotos, setAviso, pausa }: {
+  pausa: string | null
   u: Unidad; fotos: Foto[]; porSubir: boolean; elegido: boolean; abierta: boolean; alElegir: (v: boolean) => void; alAbrir: () => void; cambiar: (c: Partial<Unidad>, inmediato?: boolean) => void
   quitar: () => void; repo: Repositorio; alFotos: (l: Foto[]) => void; setAviso: (s: string) => void
 }) {
   const c = cuentasDe(u)
   const alertas = alertasDe(u)
   const faltan = faltantesDe(u)
+  const mk = resumenMarketplace(fotos)
+  const preparando = mk && mk.pendientes > 0 && fotos.some((f) => f.procesada) ? `${mk.listas + mk.errores}/${fotos.length}` : ''
   const [reintentando, setReintentando] = useState(false)
   const reintentar = async () => {
     setReintentando(true)
@@ -543,6 +548,7 @@ function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbri
               <span className="chapa">{u.placa}</span>
               {c.consultado && <span className={`item-deuda${c.pendientes > 0 ? ' con' : ''}`}>{c.pendientes > 0 ? `${u.deudas === 'incluidas' ? 'Incluye' : '+'} ${dinero(c.pendientes)}` : 'Sin deudas'}</span>}
               {fotos.length > 0 && <span className="item-chip">{fotos.length} {fotos.length === 1 ? 'foto' : 'fotos'}</span>}
+              {preparando && <span className="item-chip preparando" title={pausa ?? 'El servidor está mejorando sus fotos'}>{!pausa && <span className="giro" aria-hidden="true" />}{pausa ? 'Fotos en pausa' : 'Mejorando fotos'} {preparando}</span>}
               {porSubir && <span className="item-por-subir" title="Cambios guardados en este teléfono que aún no llegan al servidor"><Ico i={CloudUpload} /> Por subir</span>}
               {u.estado !== 'disponible' && <span className={`item-estado ${u.estado}`}>{u.estado === 'vendido' ? 'Vendido' : 'Reservado'}</span>}
               {alertas.length > 0 && <span className="item-alerta" title={alertas.join('\n')}><Ico i={TriangleAlert} /> {alertas.length}</span>}
@@ -558,7 +564,7 @@ function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbri
       {u.error && <p className="aviso error item-aviso">{u.error} <button type="button" className="boton secundario" disabled={reintentando} onClick={() => void reintentar()}>{reintentando ? 'Consultando…' : 'Reintentar'}</button></p>}
       {abierta && (
         <EditorUnidad u={u} cambiar={cambiar} quitar={quitar} reintentar={reintentar} reintentando={reintentando} alertas={alertas}>
-          <GestorFotos placa={u.placa} fotos={fotos} repo={repo} alFotos={alFotos} setAviso={setAviso} />
+          <GestorFotos placa={u.placa} fotos={fotos} pausa={pausa} repo={repo} alFotos={alFotos} setAviso={setAviso} />
         </EditorUnidad>
       )}
     </li>
@@ -678,13 +684,13 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
 }
 
 /** Fotos del vehículo: la primera es la principal (portada de su ficha); las demás van a su hoja de fotos. */
-function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string; fotos: Foto[]; repo: Repositorio; alFotos: (l: Foto[]) => void; setAviso: (s: string) => void }) {
+function GestorFotos({ placa, fotos, repo, alFotos, setAviso, pausa }: { placa: string; fotos: Foto[]; pausa: string | null; repo: Repositorio; alFotos: (l: Foto[]) => void; setAviso: (s: string) => void }) {
   const [subiendo, setSubiendo] = useState('')
   const fuera = useFotosFuera()
   const fueraAqui = fotos.filter((f) => fuera[placa]?.includes(f.id)).length
   const [bajando, setBajando] = useState(false)
   const mk = resumenMarketplace(fotos)
-  const porRevisar = fotos.filter((f) => f.procesada?.estado === 'lista' && f.procesada.personasVisibles > 0).length
+  const [originales, setOriginales] = useState(false)
   const ahora = fotos.map((f) => (f.procesada?.estado === 'pendiente' ? f.procesada.progreso : undefined)).find(Boolean)
   async function bajarZip() {
     if (!repo.zipMarketplace) return
@@ -728,20 +734,28 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
       )}
       {mk && (
         <div className="marketplace-fotos">
-          <p className="ayuda">Para Marketplace: <strong>{mk.listas} de {fotos.length} listas</strong>{porRevisar ? ` (${porRevisar} para revisar)` : ''}
-            {mk.pendientes ? ` · ${mk.pendientes} preparándose (el servidor las encuadra solo)` : ''}{mk.errores ? ` · ${mk.errores} no se pudieron preparar` : ''}
-            {mk.visibles ? ` · ${mk.visibles} ${mk.visibles === 1 ? 'persona' : 'personas'} sin borrar por seguridad: mira abajo dónde y por qué` : ''}.</p>
+          <p className="ayuda">Para Marketplace: <strong>{mk.listas} de {fotos.length} listas</strong>.
+            {mk.pendientes ? ' El servidor mejora las demás solo; puedes cerrar la app o publicar mientras tanto.' : ''}
+            {mk.visibles ? ` ${mk.visibles} ${mk.visibles === 1 ? 'persona' : 'personas'} sin borrar por seguridad: mira abajo dónde y por qué.` : ''}</p>
+          <ul className="conteo-fotos">
+            <li className="listas">{mk.listas - mk.porRevisar} {mk.listas - mk.porRevisar === 1 ? 'mejorada' : 'mejoradas'}</li>
+            {mk.porRevisar > 0 && <li className="revisar">{mk.porRevisar} por revisar</li>}
+            {mk.pendientes > 0 && <li>{mk.pendientes} {mk.pendientes === 1 ? 'pendiente' : 'pendientes'}</li>}
+            {mk.errores > 0 && <li className="con-error">{mk.errores} sin preparar</li>}
+          </ul>
           {mk.pendientes > 0 && <progress className="barra-fotos" max={fotos.length} value={mk.listas + mk.errores} aria-label={`${mk.listas + mk.errores} de ${fotos.length} fotos terminadas`} />}
-          {ahora && <p className="progreso-fotos" role="status"><span className="giro" aria-hidden="true" />{textoProgreso(ahora)}</p>}
+          {mk.pendientes > 0 && (pausa ? <p className="progreso-fotos en-pausa" role="status">En pausa. {pausa}.</p>
+            : ahora && <p className="progreso-fotos" role="status"><span className="giro" aria-hidden="true" />{textoProgreso(ahora)}</p>)}
           <button type="button" className="boton secundario" disabled={bajando || !mk.listas || !repo.zipMarketplace} onClick={() => void bajarZip()}>
             <Ico i={Download} /> {bajando ? 'Preparando el ZIP…' : `Descargar para Marketplace (${mk.listas})`}</button>
+          {mk.listas > 0 && <button type="button" className="boton secundario" aria-pressed={originales} onClick={() => setOriginales((x) => !x)}>{originales ? 'Ver mejoradas' : 'Ver originales'}</button>}
         </div>
       )}
       {fotos.length === 0 ? <p className="ayuda">Elige varias a la vez. La primera es la principal de la ficha; las demás forman la hoja de fotos del PDF.</p> : (
         <ol className="miniaturas">
           {fotos.map((f, i) => (
             <li key={f.id} className={`${i === 0 ? 'principal' : ''}${fuera[placa]?.includes(f.id) ? ' fuera-de-mi-pdf' : ''}`}>
-              <FotoServidor src={f.url} alt={`Foto ${i + 1}`} lado={MINIATURA} perezosa encuadre={f.encuadre} ancho={f.ancho} alto={f.alto} />
+              <Miniatura f={f} alt={`Foto ${i + 1}`} original={originales} />
               {i === 0 && <span className="marca-principal"><Ico i={Star} /> Principal</span>}
               {(f.estado === 'pendiente' || f.estado === 'subiendo') && <span className={`estado-foto ${f.estado}`}>{f.estado === 'subiendo' ? 'Subiendo…' : 'Por subir'}</span>}
               {f.procesada && <MarcaMarketplace p={f.procesada} />}
@@ -761,6 +775,15 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
       <PorRevisar fotos={fotos} />
     </section>
   )
+}
+
+/** La versión mejorada en cuanto está lista (cambia sola); mientras tanto, o si no llega, la original. */
+function Miniatura({ f, alt, original }: { f: Foto; alt: string; original: boolean }) {
+  const mejorada = f.procesada?.estado === 'lista' ? f.procesada.url : ''
+  const [fallo, setFallo] = useState('')
+  return mejorada && !original && fallo !== mejorada
+    ? <span className="foto-mejorada" key={mejorada}><FotoServidor src={mejorada} alt={`${alt} (mejorada)`} lado={MINIATURA} perezosa alFallar={() => setFallo(mejorada)} /></span>
+    : <FotoServidor key={f.url} src={f.url} alt={alt} lado={MINIATURA} perezosa encuadre={f.encuadre} ancho={f.ancho} alto={f.alto} />
 }
 
 const textoProgreso = (p: ProgresoFoto) => `${p.texto}${p.pasada ? ` (búsqueda ${p.pasada})` : ''}…`

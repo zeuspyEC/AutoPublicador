@@ -22,12 +22,12 @@ export function soltarFoto(id: string) {
 
 /**
  * Pide al servidor la foto con el lado corto en `lado` px (múltiplos de 120, como los guarda el servidor). Solo para fotos
- * del servidor del negocio («…/fotos/PLACA/id.jpg»); las del teléfono (blob:) y las demás van igual. Un servidor que aún no
+ * del servidor del negocio («…/fotos/PLACA/id.jpg» y la mejorada, «…/id/marketplace.jpg?v=…»); las del teléfono (blob:) y las demás van igual. Un servidor que aún no
  * conoce «?lado» entrega la original: nada se rompe.
  */
 export function fotoAlTamano(url: string, lado: number): string {
-  if (!(lado > 0) || !/^https?:\/\/[^?#]+\/fotos\/[A-Z0-9]{4,10}\/[0-9a-f]{32}\.jpg$/i.test(url)) return url
-  return `${url}?lado=${Math.ceil(lado / 120) * 120}`
+  if (!(lado > 0) || !/^https?:\/\/[^?#]+\/fotos\/[A-Z0-9]{4,10}\/[0-9a-f]{32}(\.jpg|\/marketplace\.jpg\?v=[\w:.-]*)$/i.test(url)) return url
+  return `${url}${url.includes('?') ? '&' : '?'}lado=${Math.ceil(lado / 120) * 120}`
 }
 
 /** Dónde está el vehículo de la foto (fracciones de la foto). Lo calcula SOLO el servidor (servidor-local/encuadre.py) al
