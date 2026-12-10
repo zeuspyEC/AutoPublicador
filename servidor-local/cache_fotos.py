@@ -20,7 +20,8 @@ Tres niveles, todos por CONTENIDO (no por nombre de archivo, placa ni vehículo)
 Todo vive en <servidor>/cache-procesado/, FUERA de datos/ (como fotos-procesadas/): no entra en respaldos y, si se
 borra, se vuelve a calcular. Cada resultado lleva su suma de comprobación: uno dañado se descarta y se calcula de nuevo
 (nunca llega a una foto). Tiene un límite de tamaño: cuando se pasa, se descarta lo que hace más tiempo no se usa.
-La caché nunca detiene el trabajo: si su base se daña o el disco se llena, se calcula como si no existiera.
+La caché nunca detiene el trabajo ni se borra por un fallo pasajero: solo se empieza otra base si la que hay está DAÑADA (o es
+de otra forma). Ocupada, sin permiso o sin espacio: se trabaja en memoria y se vuelve a intentar abrirla cada minuto.
 """
 from __future__ import annotations
 
@@ -53,27 +54,63 @@ def huella(*partes) -> str:
 SUMA = 16  # bytes de SHA-256 delante de cada resultado guardado
 
 
+class OtraForma(sqlite3.DatabaseError):
+    """La base es de otra versión de este archivo (ESQUEMA)."""
+
+
+def danada(ex: Exception) -> bool:
+    """¿La base está dañada de verdad? «Ocupada», «sin permiso», «no se puede abrir» y «disco lleno» también llegan como
+    sqlite3.DatabaseError, pero lo guardado está bien: borrarlo tiraría horas de trabajo del teléfono."""
+    codigo = getattr(ex, "sqlite_errorcode", None)
+    if codigo is not None:
+        return codigo & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+    return isinstance(ex, sqlite3.DatabaseError) and any(t in str(ex) for t in ("malformed", "not a database", "corrupt"))
+
+
+REINTENTO_S = 60  # cada cuánto se vuelve a intentar abrir una base que no se pudo usar
+ESPERA_S = 1  # cuánto se espera a una base ocupada: con el cerrojo tomado, también esperaría la consulta de estado de la app
+LIMITE_RAM = 64 * 1024 * 1024
 CARAS = {"mascara", "relleno"}  # etapas que se escriben al disco apenas terminan (las demás, una vez por foto)
 
 
 class CacheFotos:
     def __init__(self, carpeta: Path | None, limite_bytes: int | None = None):
-        """carpeta None: solo en memoria mientras dure el proceso (pruebas), con un límite de 64 MB."""
+        """carpeta None: solo en memoria mientras dure el proceso (pruebas), con un límite de LIMITE_RAM."""
         self.carpeta = carpeta
-        self.limite = limite_bytes if limite_bytes is not None else LIMITE_BYTES if carpeta is not None else 64 * 1024 * 1024
+        self.limite = limite_bytes if limite_bytes is not None else LIMITE_BYTES if carpeta is not None else LIMITE_RAM
         self._cerrojo = threading.RLock()
         self._ram: dict[str, bytes] = {}
         self._ram_bytes = 0
         self.cuentas: dict[str, list[int]] = {}  # etapa → [reutilizados, calculados] desde el último reiniciar_cuentas()
         self.db = None
+        self._cerrada = False
+        self._reintentar = 0.0  # reloj monótono: antes de esto no se vuelve a intentar abrir la base
         if carpeta is not None:
             (carpeta / "biblioteca").mkdir(parents=True, exist_ok=True)
             for f in (carpeta / "biblioteca").glob("*.parcial"):  # de un corte a mitad de una copia
                 f.unlink(missing_ok=True)
+            self._disponible()
+
+    def _disponible(self) -> bool:
+        """Con el cerrojo tomado (o al crearla): ¿se puede usar la base? Si no está abierta, la abre, como mucho cada REINTENTO_S."""
+        if self.db is None and self.carpeta is not None and not self._cerrada and time.monotonic() >= self._reintentar:
             try:
-                self._abrir()
-            except sqlite3.DatabaseError as ex:  # base dañada (apagón) o de otra forma: es regenerable
-                self._empezar_otra(ex)
+                try:
+                    self._abrir()
+                except sqlite3.DatabaseError as ex:
+                    if not (isinstance(ex, OtraForma) or danada(ex)):
+                        raise
+                    self._empezar_otra(ex)  # dañada (apagón) o de otra forma: es regenerable
+                self._ram.clear()
+                self._ram_bytes = 0
+            except (sqlite3.Error, OSError) as ex:
+                self._sin_base(ex)
+        return self.db is not None
+
+    def _sin_base(self, motivo) -> None:
+        print(f"Caché de fotos: no se puede usar por ahora ({motivo}); no se borra nada, se sigue en memoria y se reintenta.", flush=True)
+        self._cerrar()
+        self._reintentar = time.monotonic() + REINTENTO_S
 
     def _empezar_otra(self, motivo) -> None:
         print(f"Caché de fotos: se empieza otra base ({motivo}).", flush=True)
@@ -83,23 +120,24 @@ class CacheFotos:
         self._abrir()
 
     def _fallo(self, que: str, ex: Exception) -> None:
-        """Un error de la base nunca detiene el trabajo. Ocupada o sin espacio: se sigue sin ella esta vez. Dañada en
-        marcha: se empieza otra; si no, fallaría en cada foto hasta que alguien reiniciara el servidor."""
+        """Un error de la base nunca detiene el trabajo. Sin espacio: se sigue sin ella esta vez. Ocupada: se deja un rato (cada
+        intento esperaría ESPERA_S). Dañada en marcha: se empieza otra; si no, fallaría en cada foto hasta reiniciar el servidor."""
         print(f"Caché de fotos: no se pudo {que} ({ex}); se calcula.", flush=True)
-        if isinstance(ex, sqlite3.DatabaseError) and any(t in str(ex) for t in ("malformed", "not a database", "corrupt")):
+        if danada(ex):
             try:
                 self._empezar_otra(ex)
             except (sqlite3.Error, OSError) as otra:
-                print(f"Caché de fotos: no se pudo empezar otra base ({otra}); se sigue sin caché.", flush=True)
-                self.db = None
+                self._sin_base(otra)
+        elif (getattr(ex, "sqlite_errorcode", None) or 0) & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            self._sin_base(ex)
 
     def _abrir(self) -> None:
-        self.db = sqlite3.connect(self.carpeta / "cache.sqlite", check_same_thread=False)  # type: ignore[operator]
+        self.db = sqlite3.connect(self.carpeta / "cache.sqlite", timeout=ESPERA_S, check_same_thread=False)  # type: ignore[operator]
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         forma = self.db.execute("PRAGMA user_version").fetchone()[0]
         if forma not in (0, ESQUEMA):
-            raise sqlite3.DatabaseError(f"tiene la forma {forma}, no la {ESQUEMA}")
+            raise OtraForma(f"tiene la forma {forma}, no la {ESQUEMA}")
         self.db.execute(f"PRAGMA user_version={ESQUEMA}")
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS memo (clave TEXT PRIMARY KEY, etapa TEXT NOT NULL, valor BLOB NOT NULL, bytes INTEGER NOT NULL, usado REAL NOT NULL);
@@ -108,6 +146,11 @@ class CacheFotos:
                                                bytes INTEGER NOT NULL, usado REAL NOT NULL, PRIMARY KEY (sha, firma));
         """)
         self.db.commit()
+        # Fotos guardadas sin su fila (base nueva, corte entre las dos escrituras): nadie las usaría ni contarían en el límite
+        vigentes = {self.ruta_final(a, b).name for a, b in self.db.execute("SELECT sha, firma FROM biblioteca")}
+        for f in (self.carpeta / "biblioteca").glob("*.jpg"):  # type: ignore[operator]
+            if f.name not in vigentes:
+                f.unlink(missing_ok=True)
 
     def _cerrar(self) -> None:
         if self.db is not None:
@@ -116,7 +159,9 @@ class CacheFotos:
 
     def cerrar(self) -> None:
         with self._cerrojo:
+            self._cerrada = True
             self._cerrar()
+            self._ram.clear()
 
     # ── memo de operaciones ──
     def reiniciar_cuentas(self) -> dict:
@@ -131,9 +176,9 @@ class CacheFotos:
     def leer(self, etapa: str, clave: str) -> bytes | None:
         with self._cerrojo:
             v = None
-            if self.carpeta is None:
+            if not self._disponible():
                 v = self._ram.get(clave)
-            elif self.db is not None:
+            else:
                 try:
                     f = self.db.execute("SELECT valor FROM memo WHERE clave=?", (clave,)).fetchone()
                     if f and hashlib.sha256(f[0][SUMA:]).digest()[:SUMA] != f[0][:SUMA]:
@@ -150,12 +195,14 @@ class CacheFotos:
     def guardar(self, etapa: str, clave: str, valor: bytes) -> None:
         with self._cerrojo:
             self.contar(etapa, False)
-            if self.carpeta is None:
+            if not self._disponible():
+                if self._cerrada:
+                    return
                 self._ram_bytes += len(valor) - len(self._ram.pop(clave, b""))
                 self._ram[clave] = valor
-                while self._ram_bytes > self.limite and self._ram:
+                while self._ram_bytes > min(self.limite, LIMITE_RAM) and self._ram:
                     self._ram_bytes -= len(self._ram.pop(next(iter(self._ram))))
-            elif self.db is not None:
+            else:
                 valor = hashlib.sha256(valor).digest()[:SUMA] + valor
                 try:
                     self.db.execute("INSERT OR REPLACE INTO memo VALUES (?, ?, ?, ?, ?)", (clave, etapa, valor, len(valor), time.time()))
@@ -182,9 +229,9 @@ class CacheFotos:
 
     def usar_final(self, sha: str | None, firma: str, destino: Path) -> dict | None:
         """Si esa foto ya se hizo con esa cadena, la deja en «destino» y devuelve lo que hizo la cadena; si no, None."""
-        if self.db is None or not sha:
-            return None
         with self._cerrojo:
+            if not sha or not self._disponible():
+                return None
             try:
                 f = self.db.execute("SELECT registro, suma FROM biblioteca WHERE sha=? AND firma=?", (sha, firma)).fetchone()
                 if not f:
@@ -205,9 +252,9 @@ class CacheFotos:
 
     def guardar_final(self, sha: str | None, firma: str, archivo: Path, registro: dict) -> None:
         """Guarda la foto final (un enlace al mismo archivo, si el disco lo permite) y lo que hizo la cadena."""
-        if self.db is None or not sha:
-            return
         with self._cerrojo:
+            if not sha or not self._disponible():
+                return
             try:
                 destino = self.ruta_final(sha, firma)
                 enlazar(archivo, destino)
@@ -221,9 +268,9 @@ class CacheFotos:
     def conservar(self, shas: set[str]) -> int:
         """Se van de la biblioteca las fotos finales cuyo original ya no está en el catálogo ni en la papelera (una foto
         quitada para siempre no queda guardada aquí). Devuelve cuántas se fueron."""
-        if self.db is None:
-            return 0
         with self._cerrojo:
+            if not self._disponible():
+                return 0
             try:
                 sobran = [(a, b) for a, b in self.db.execute("SELECT sha, firma FROM biblioteca").fetchall() if a not in shas]
                 for a, b in sobran:
@@ -238,10 +285,13 @@ class CacheFotos:
     # ── tamaño ──
     def tamano(self) -> dict:
         with self._cerrojo:
-            if self.db is None:
-                return {"operaciones": len(self._ram), "bytesOperaciones": self._ram_bytes, "fotos": 0, "bytesFotos": 0}
-            m = self.db.execute("SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM memo").fetchone()
-            b = self.db.execute("SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM biblioteca").fetchone()
+            m, b = (len(self._ram), self._ram_bytes), (0, 0)
+            if self.db is not None:
+                try:
+                    m = self.db.execute("SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM memo").fetchone()
+                    b = self.db.execute("SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM biblioteca").fetchone()
+                except sqlite3.Error as ex:
+                    self._fallo("medir", ex)
         return {"operaciones": m[0], "bytesOperaciones": m[1], "fotos": b[0], "bytesFotos": b[1]}
 
     def _podar(self) -> None:

@@ -21,6 +21,19 @@ const servidorPy = leer('servidor-local/servidor.py')
 const workerIndex = leer('servidor/src/index.js')
 const conjunto = (l: string[]) => [...new Set(l)].sort()
 
+describe('flujos de GitHub', () => {
+  // «pip install --only-binary=:all: -r …» sin comillas no es YAML: GitHub rechaza el archivo entero y no corre NADA (RC-12)
+  it('ningún valor sin comillas lleva «: » (el flujo dejaría de existir para GitHub)', () => {
+    const flujos = readdirSync(join(RAIZ, '.github/workflows')).filter((n) => /\.ya?ml$/.test(n))
+    expect(flujos.length).toBeGreaterThan(0)
+    const malas = flujos.flatMap((n) => leer(`.github/workflows/${n}`).split(/\r?\n/).flatMap((l, i) => {
+      const valor = l.match(/^\s*(?:- )?[\w-]+: +([^'"|>&*#{[\s].*)$/)?.[1].replace(/\s#.*$/, '')
+      return valor && /:(\s|$)/.test(valor) ? [`${n}:${i + 1} ${l.trim()}`] : []
+    }))
+    expect(malas, 'Pon el valor entre comillas').toEqual([])
+  })
+})
+
 describe('contrato único (src/contrato.json)', () => {
   it('las cabeceras que manda la app las acepta el servidor del teléfono (CORS)', () => {
     const usadas = conjunto(codigoApp.flatMap((r) => [...leer(r).matchAll(/['"](X-[A-Za-z0-9-]+)['"]\s*:/g)].map((m) => m[1])))

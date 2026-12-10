@@ -30,7 +30,7 @@ jobs:
           cache: pip
           cache-dependency-path: servidor-local/requisitos*.txt
       - name: Dependencias (las mismas versiones que el teléfono; si una no está, aquí se detiene)
-        run: pip install --only-binary=:all: -r servidor-local/requisitos.txt -r servidor-local/requisitos-fotos.txt
+        run: 'pip install --only-binary=:all: -r servidor-local/requisitos.txt -r servidor-local/requisitos-fotos.txt' # con comillas: «: » sin ellas no es YAML y GitHub rechaza el flujo entero
       - name: Servidor del teléfono (todas; ninguna obligatoria se puede saltar)
         working-directory: servidor-local
         run: python pruebas.py
@@ -52,8 +52,12 @@ jobs:
       - name: Pruebas de la app y del contrato único (app ↔ servidor del teléfono ↔ puerta de Cloudflare)
         run: npm test
       - name: Pruebas contra Wikipedia real
+        id: wikipedia
         run: npm run test:integracion
         continue-on-error: true # si Wikipedia no responde en ese momento, no bloquea la publicación
+      - name: Avisar si Wikipedia no pasó (no bloquea, pero tampoco se calla; docs/AUDITORIA-Y-PLAN.md §9.6)
+        if: steps.wikipedia.outcome == 'failure'
+        run: echo "::warning title=Wikipedia real::Las pruebas contra Wikipedia no pasaron en esta ejecución. No bloquean la publicación; desde la PC se corren con «npm run test:integracion»."
       - run: npm run build
       - name: App compilada en un zip (el servidor del teléfono la descarga y la sirve en la red Wi-Fi)
         run: |

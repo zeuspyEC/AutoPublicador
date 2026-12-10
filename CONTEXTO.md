@@ -84,7 +84,8 @@ con ajuste manual por foto. Lo que se aprendió por el camino está en §6 («C�
 **Pendientes y propuestas que el dueño aún no confirmó**
 
 - **Publicar lo del 2026-12-10** (bitácora) e **instalar los modelos de borrado en el S7** (380 MB + ~400 MB de versiones
-  optimizadas). Los números ya están; no publicar ni instalar sin su visto bueno.
+  optimizadas). Son dos decisiones aparte: instalar los modelos conviene dejarlo para después de FOT-31, FOT-25, FOT-29 y FOT-30. Orden y
+  criterios en [docs/AUDITORIA-Y-PLAN.md §12](docs/AUDITORIA-Y-PLAN.md). No publicar ni instalar sin su visto bueno.
 - **Marca de agua del teléfono** («Galaxy S23 Ultra»): experimento hecho, sin integrar. 29 de 317 fotos la tienen, siempre en
   los mismos píxeles con la foto a 1600 px; se reconoce por su forma sin modelos (29 de 29, 0 falsas; 0,74 contra 0,12);
   tras el encuadre solo queda en 12. LaMa la borra limpio en las 8 fotos miradas; copiar textura vecina falla sobre bordes
@@ -334,7 +335,7 @@ plantillas, convierte `{{ubl|…}}`, `{{convert|…}}`/`{{convertir|…}}` y `&n
 
 ## 8. Pruebas
 
-- `npm run verificar` — lo que corre antes de cada subida: tipos, pruebas de la app (490 en la v0.38) y del servidor (186), servidor del
+- `npm run verificar` — lo que corre antes de cada subida: tipos, pruebas de la app (491 en la v0.38) y del servidor (191), servidor del
   teléfono, panel, respaldos, comandos del teléfono y restaurar/importar con datos de prueba.
 - `npm test` — pruebas unitarias (analizador con los casos de las publicaciones reales, teléfono, plantillas, fichas
   de Wikipedia, catálogo, PDF, pendientes, sincronización…).
@@ -436,6 +437,7 @@ vale para los demás proyectos (índice general: `Documentos\ProyectoGeneral\PRO
 
 | Fecha | Cambio |
 |---|---|
+| 2026-12-10 | **Incluido en la v0.38.0 en validación (sin publicar)** — **Auditoría integral** (pedido del dueño): estado real, hallazgos y plan en [docs/AUDITORIA-Y-PLAN.md §12](docs/AUDITORIA-Y-PLAN.md). **Corregido:** (1) el flujo de GitHub de la 0.38 no era YAML válido y habría sido rechazado entero (RC-12; `desplegar.yml`); una prueba en `contrato.test.ts` falla si vuelve; (2) la caché de fotos se borraba ante cualquier error de SQLite, también «ocupada» o «sin espacio» (RC-10; `cache_fotos.py`): ahora solo si está dañada, y si no, sigue en memoria y reintenta cada minuto; (3) al empezar otra base quedaban fotos sin control (RC-11); (4) el paso de Wikipedia avisa cuando falla. **Pruebas en la PC:** `npm run verificar` completo, 491 de la app y 191 del servidor, 0 omitidas; las nuevas fallan con el código anterior. **No probado:** S7 ni GitHub. Las 11 fotos que faltan de FOT-31 no se corrieron por falta de memoria en la PC. `ServidorMovil` puesto al día (describía la v0.24.1 y la v0.33). Producción no se tocó: solo se leyó su estado. |
 | 2026-12-10 | (documentación, **sin cambio de código**) — **Norma «diagnosticar antes de modificar»** (§9) e **historial de causas raíz** con su caso de referencia ([docs/AUDITORIA-Y-PLAN.md §11](docs/AUDITORIA-Y-PLAN.md)); `CLAUDE.md` para que cualquier sesión nueva empiece por ahí. **Caso:** una persona bien borrada volvía a aparecer porque la validación creyó perdido un auto intacto que solo había cambiado de etiqueta (parecido 0,471, mínimo 0,5). Bastó corregir una línea de la comparación en una copia aislada: 28 fotos, 3 cambian y en las 3 se borra a la persona que quedaba; la validación sigue avisando de pérdidas reales. Sustituye a un mecanismo adicional que ya se había escrito. Falta probarla en el catálogo; no está integrada. |
 | 2026-12-10 | (investigación, **sin cambio de código ni de versión**) — **Borrado de personas: v0.37, v5F, v6b y la actual comparadas en 20 fotos difíciles**, más cinco correcciones probadas por separado. Detalle en [docs/AUDITORIA-Y-PLAN.md §10](docs/AUDITORIA-Y-PLAN.md). **Ninguna versión cumple la regla «si no queda limpio, se conserva la original»:** la actual editó 13 fotos y, mirándolas ampliadas, 6 quedaron limpias y 7 con defecto. Fallo grave encontrado: v5F, v6b y la actual borran un auto estacionado detrás de una persona sin que la comprobación lo note. La corrección que más personas borraba se descartó porque eliminó la antena de un vehículo. Queda una candidata en espera (`silueta2`). No se integró nada, no se publicó y no se tocó el S7. |
 | 2026-12-10 | (documentación, sin cambio de código) — **Comparación con OpenSRE** (pedido del dueño): informe, tres categorías y plan en [docs/AUDITORIA-Y-PLAN.md §9](docs/AUDITORIA-Y-PLAN.md). No se trae código ni dependencias. Encontró dos fallos propios que hay que corregir ANTES de publicar la v0.38: GitHub se salta 40 de 171 pruebas (las de fotos) y sale en verde (`PRU-10`), y la tarea de las fotos puede morir sin avisar si falla su arranque (`OBS-07`). Medido en el S7: en una foto normal el 73 % es D-FINE; con borrado, LaMa 39 %. Etapa de 5 vehículos de la validación terminada: 48/48 fotos en 23,5 min, 11 por revisar, producción 13 ms de mediana y 0 caídas. |
