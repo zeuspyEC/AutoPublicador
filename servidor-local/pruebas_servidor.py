@@ -1011,6 +1011,89 @@ class Cache(unittest.TestCase):
         self.assertEqual(c.leer("deteccion", "k"), b"1")
         c.cerrar()
 
+    def _con_algo_guardado(self) -> Path:
+        c = self.cf.CacheFotos(self.d / "cache")
+        (self.d / "f.jpg").write_bytes(b"final")
+        c.guardar("relleno", "k", b"caro"); c.guardar_final("s", "f", self.d / "f.jpg", {"n": 1})
+        c.cerrar()
+        return self.d / "cache" / "cache.sqlite"
+
+    def test_ocupada_no_es_danada(self):
+        """RC-10: con la base bloqueada por otra conexión se borraba entera. Ahora no se toca, se trabaja en memoria y, cuando
+        se desocupa, se vuelve a usar con todo lo que tenía."""
+        from unittest import mock
+        base = self._con_algo_guardado()
+        otra = sqlite3.connect(base)
+        otra.execute("PRAGMA locking_mode=EXCLUSIVE"); otra.execute("BEGIN EXCLUSIVE")
+        abrir = sqlite3.connect
+        try:
+            with mock.patch.object(self.cf.sqlite3, "connect", lambda *a, **k: abrir(*a, **{**k, "timeout": 0.1})), \
+                 mock.patch.object(self.cf.CacheFotos, "_empezar_otra", side_effect=AssertionError("no se puede borrar una base ocupada")):
+                c = self.cf.CacheFotos(self.d / "cache")
+                self.assertIsNone(c.db)
+                self.assertIsNone(c.leer("relleno", "k"), "por ahora se calcula")
+                c.guardar("relleno", "nuevo", b"1")
+                self.assertEqual(c.leer("relleno", "nuevo"), b"1", "lo de esta foto no se repite: queda en memoria")
+                self.assertIsNone(c.usar_final("s", "f", self.d / "g.jpg"))
+                self.assertEqual(c.tamano()["operaciones"], 1)
+        finally:
+            otra.rollback(); otra.close()
+        self.assertIsNone(c.leer("relleno", "k"), "no insiste en cada operación")
+        c._reintentar = 0  # pasó el minuto
+        self.assertEqual(c.leer("relleno", "k"), b"caro")
+        self.assertEqual(c.usar_final("s", "f", self.d / "g.jpg"), {"n": 1})
+        c.cerrar()
+        self.assertIsNone(c.leer("relleno", "k"), "cerrada no se vuelve a abrir sola")
+
+    def test_se_ocupa_en_marcha(self):
+        self._con_algo_guardado()
+        c = self.cf.CacheFotos(self.d / "cache")
+        c.db.execute("PRAGMA busy_timeout=100")
+        otra = sqlite3.connect(self.d / "cache" / "cache.sqlite")
+        otra.execute("BEGIN IMMEDIATE")
+        c.guardar("mascara", "m", b"2")  # no falla
+        otra.rollback(); otra.close()
+        c._reintentar = 0
+        self.assertEqual(c.leer("relleno", "k"), b"caro")
+        c.cerrar()
+
+    def test_solo_lo_danado_se_borra(self):
+        def error(texto, codigo=None):
+            ex = sqlite3.OperationalError(texto)
+            if codigo is not None:
+                ex.sqlite_errorcode = codigo
+            return ex
+        for texto, codigo, esperado in (("database is locked", sqlite3.SQLITE_BUSY, False), ("readonly", sqlite3.SQLITE_READONLY, False),
+                                        ("unable to open database file", sqlite3.SQLITE_CANTOPEN, False), ("database or disk is full", sqlite3.SQLITE_FULL, False),
+                                        ("disk I/O error", sqlite3.SQLITE_IOERR, False), ("not a database", sqlite3.SQLITE_NOTADB, True),
+                                        ("malformed", sqlite3.SQLITE_CORRUPT, True), ("corrupt", sqlite3.SQLITE_CORRUPT | (1 << 8), True)):
+            self.assertEqual(self.cf.danada(error(texto, codigo)), esperado, texto)
+        self.assertFalse(self.cf.danada(PermissionError("acceso denegado")))
+
+    def test_si_no_se_puede_abrir_no_se_borra(self):
+        base = self._con_algo_guardado()
+        base.rename(base.with_suffix(".aparte")); base.mkdir()  # SQLite responde «unable to open database file»
+        c = self.cf.CacheFotos(self.d / "cache")
+        self.assertIsNone(c.db)
+        self.assertTrue(base.is_dir())
+        base.rmdir(); base.with_suffix(".aparte").rename(base)
+        c._reintentar = 0
+        self.assertEqual(c.leer("relleno", "k"), b"caro")
+        c.cerrar()
+
+    def test_base_nueva_no_deja_fotos_que_nadie_controla(self):
+        """Al empezar otra base, los JPEG de la anterior quedaban para siempre: sin fila no cuentan en el límite ni se van con
+        la foto quitada del catálogo."""
+        base = self._con_algo_guardado()
+        otra = sqlite3.connect(base); otra.execute("PRAGMA user_version=1"); otra.close()
+        c = self.cf.CacheFotos(self.d / "cache")  # de otra forma: empieza otra
+        self.assertEqual(list((self.d / "cache" / "biblioteca").glob("*.jpg")), [])
+        self.assertEqual((self.d / "f.jpg").read_bytes(), b"final", "la foto del vehículo no se toca")
+        c.guardar_final("s2", "f", self.d / "f.jpg", {}); c.cerrar()
+        c = self.cf.CacheFotos(self.d / "cache")
+        self.assertTrue(c.ruta_final("s2", "f").exists(), "las que sí tienen fila se quedan")
+        c.cerrar()
+
 
 class Entrada(unittest.TestCase):
     def test_placa_de_la_carpeta(self):

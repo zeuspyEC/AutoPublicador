@@ -374,7 +374,7 @@ oficial de [githubstatus.com](https://www.githubstatus.com/history).
 | 7-dic 19:29–20:09 | Actions y Pages | No: nuestra última ejecución fue 13,5 h antes |
 
 1. **Infraestructura de GitHub:** ningún fallo nuestro se explica por ella. Las 108 salieron bien al primer intento, esperaron máquina 3 s de mediana (máximo 6 s) y duraron 42 s de mediana (máximo 91 s).
-2. **Nuestra configuración:** aquí sí había problemas, escondidos tras el verde. Las pruebas de fotos se saltaban (1 desde la v0.29, 17 en la v0.37; habrían sido 40 en la v0.38) y Python era 3.12 en vez de 3.14. Además, el paso «Wikipedia real» **falló en las 108** (casi siempre 5 de 8) sin que se notara, porque está permitido que falle. Las mismas 8 pasan desde la PC, así que no es el código; lo probable es que Wikipedia limite a las máquinas de GitHub, pero no está comprobado. No se cambió: no bloquea y lo decide el dueño.
+2. **Nuestra configuración:** aquí sí había problemas, escondidos tras el verde. Las pruebas de fotos se saltaban (1 desde la v0.29, 17 en la v0.37; habrían sido 40 en la v0.38) y Python era 3.12 en vez de 3.14. Además, el paso «Wikipedia real» **falló en las 108** (casi siempre 5 de 8) sin que se notara, porque está permitido que falle. Las mismas 8 pasan desde la PC, así que no es el código; lo probable es que Wikipedia limite a las máquinas de GitHub, pero no está comprobado. Sigue sin bloquear (lo decide el dueño), pero desde el 2026-12-10 la ejecución muestra un aviso cuando falla; falta verlo en GitHub.
 3. **Código de AutoPublicador:** la tarea que moría callada, solo en la v0.38 sin publicar.
 
 ### 9.7 Cambios 1 y 2: qué se hizo
@@ -390,7 +390,7 @@ oficial de [githubstatus.com](https://www.githubstatus.com/history).
 
 **Comprobado:** en un entorno sin las librerías de fotos (como GitHub hasta hoy), `pruebas.py` sale con error 1 y nombra cada librería y
 cada prueba que falta; antes, lo mismo daba «OK».
-**Límites:** el flujo nuevo no ha corrido en GitHub porque nada se ha subido. Las pruebas con fotos reales del negocio no pueden ir a un
+**Límites:** el flujo nuevo no ha corrido en GitHub porque nada se ha subido (y tenía un error de sintaxis que lo habría impedido: RC-12). Las pruebas con fotos reales del negocio no pueden ir a un
 repositorio público: se corren en la PC y en el S7.
 
 ## 10. Borrado de personas: comparación de versiones en los casos difíciles (2026-12-10)
@@ -463,7 +463,9 @@ borrado se tomó por persona nueva. Lo que falta es lo contrario: la gorra de C1
 
 ### 10.6 Qué sigue, en orden
 
-0. FOT-31 (RC-01 y RC-02): la corrección ya probada, en las 317 fotos por tandas.
+0. FOT-31 (RC-01 y RC-02): **no hace falta repetir las 317.** El cambio solo actúa en dos sitios: la persona `juntoVehiculo` y la validación tras un
+   borrado. Según el registro de las 317, eso ocurre en 35 fotos; 24 ya están probadas (entre ellas las 12 con `juntoVehiculo`) y faltan 11. El
+   2026-12-10 no se pudieron correr: la PC tenía 1,3-1,5 GB libres y el banco exige 1,9. Se retoma con `tanda.py` y `pendientes-silueta3.txt`.
 1. FOT-25: proteger también los vehículos que vio una sola mirada. Se aplica la regla ya dada («tampoco elimines vehículos»); medir cuántos borrados buenos cuesta.
 2. FOT-29: si lo borrado toca una pieza fina pegada al vehículo, o queda un resto junto a la silueta, conservar la original y marcarla.
 3. FOT-30: control de calidad del relleno, solo si separa los buenos de los malos en estos casos.
@@ -508,9 +510,52 @@ ninguna comprobación. **Preguntar siempre qué etapa dio la primera salida inco
 | RC-07 | Un modelo dañado frenaba todas las fotos | La cola esperaba por todas, no por la que lo necesita | | Rama 0.38 | Espera solo la afectada; fallos reales en el S7 | Aplicada 0.38 (sin publicar) | |
 | RC-08 | Foto cortada que pasaba por buena con el disco lleno | Pillow escribía directo al archivo y la suma se calculaba sobre lo ya cortado | Fallo del disco | 0.37 | Componer en memoria y guardar entera o nada; medido en el S7 | Aplicada 0.38 (sin publicar) | Calcular la suma desde el archivo recién escrito |
 | RC-09 | GitHub en verde sin correr las pruebas de fotos | Se saltaban en silencio (17 en la v0.37; habrían sido 40 de 171 en la v0.38) por faltar una dependencia | Fallo de GitHub (§9.6) | Hasta 0.37 | Falla si falta una dependencia o se salta una obligatoria | Aplicada 0.38 (sin publicar) | Leer «verde» sin mirar las omitidas |
-| RC-10 | La caché se intenta borrar entera si su base está ocupada al abrirse | «Ocupada» se trata como «dañada» | Base dañada: estaba íntegra | Rama 0.38 | SRV-13 | Abierta | |
+| RC-10 | La caché se intentaba borrar entera si su base no se podía abrir | `CacheFotos` atrapaba `sqlite3.DatabaseError`, la familia de **todos** los errores de SQLite: ocupada, solo lectura, sin espacio o sin permiso contaban como «dañada». Windows impedía el borrado; Android y Linux no lo impiden | Base dañada: estaba íntegra | Rama 0.38 (la 0.37 no tiene caché) | Decide el código del error (`SQLITE_CORRUPT`, `SQLITE_NOTADB`). 5 pruebas con bloqueo real; 4 fallan con el código anterior | Aplicada 0.38 (sin publicar); falta el S7 | Atrapar la familia entera de errores y actuar como si fuera uno solo |
+| RC-11 | Fotos finales de la caché que nadie controla | Al empezar otra base se borraban sus filas y no los JPEG: no contaban en el límite de 600 MB ni se iban al quitar la foto del catálogo | | Rama 0.38 | Al abrir la base se quitan las que no tienen fila; la foto del vehículo no se toca. Con prueba | Aplicada 0.38 (sin publicar); falta el S7 | Borrar el índice sin lo que el índice controla |
+| RC-12 | El flujo de GitHub de la 0.38 no era YAML válido: GitHub lo habría rechazado entero, sin probar ni publicar | `--only-binary=:all: -r` sin comillas: «: » abre otra clave. Entró con el arreglo de RC-09 y no se notó porque nada se ha subido | | Rama 0.38 (el de producción es válido, comprobado) | Comillas, lectura con un analizador de YAML y una prueba en `contrato.test.ts` que falla si vuelve | Aplicada 0.38 (sin publicar); falta correrlo en GitHub | Dar por bueno un flujo que ningún programa ha leído |
 
 ### 11.3 Plantilla
 
 Problema · qué se esperaba · primera etapa con salida incorrecta · valor o evidencia que lo prueba · causas descartadas y por qué · versiones · solución mínima ·
 pruebas, incluidas las que deben seguir fallando · efectos secundarios · estado · qué no repetir.
+
+## 12. Auditoría integral (2026-12-10)
+
+Pedida por el dueño: estado real, contradicciones entre documentos y código, y plan por prioridad. Se contrastaron los documentos con el código, las
+pruebas, la evidencia guardada y producción (**solo lectura**, por la dirección pública). **Alcance:** a fondo, la caché, las tareas de fondo, el flujo de
+GitHub y la coherencia de versiones. La app, la sincronización y el PDF se cubrieron con sus pruebas automáticas, no con una revisión nueva del código.
+
+### 12.1 Estado comprobado
+
+| Pieza | Producción | Rama `v0.38-validacion` (sin subir) |
+|---|---|---|
+| App | 0.37.0 (`a7707db`) | 0.38.0 |
+| Servidor | 1.9.0, conectado | 1.10.0 |
+| Contrato | 6 | 6: compatible en los dos sentidos |
+| Flujo de GitHub | Válido, pero se salta las pruebas de fotos (RC-09) | No era válido (RC-12); corregido |
+
+### 12.2 Hallazgos
+
+| Hallazgo | Severidad | Estado |
+|---|---|---|
+| El flujo de GitHub de la 0.38 no era YAML válido (RC-12) | Alta: bloqueaba toda publicación | Corregido, con prueba |
+| La caché se borraba ante cualquier error de SQLite (RC-10) | Media: horas de trabajo del S7, ninguna original | Corregido, probado en la PC |
+| Fotos de la caché sin control al empezar otra base (RC-11) | Media: espacio del teléfono | Corregido, probado en la PC |
+| El paso de Wikipedia fallaba en las 108 ejecuciones sin aviso (§9.6) | Baja | Ahora avisa; falta verlo en GitHub |
+| `ServidorMovil` describía la v0.24.1 en su contexto y la v0.33 en su estado | Media: se decidía con datos viejos | Al día, en su repositorio, sin subir |
+| El resumen de MEJORAS contaba 182 y el encabezado 196; las filas son 200 | Baja | Corregido |
+
+### 12.3 Plan, por prioridad
+
+| # | Tarea | Depende de | Se acepta cuando |
+|---|---|---|---|
+| 1 | FOT-31: las 11 fotos que faltan | 1,9 GB de memoria libre en la PC | Miradas una por una, ninguna queda peor |
+| 2 | FOT-25: proteger vehículos que vio una sola mirada | 1 | El auto de C11 no desaparece; se sabe cuántos borrados buenos cuesta |
+| 3 | FOT-29 y FOT-30: restos, piezas finas y calidad del relleno | 2 | C2, C6, C7, C8 y C13 quedan limpias o conservan la original |
+| 4 | Flujo nuevo en una rama aparte de GitHub (PRU-10, RC-12) | Visto bueno para subir la rama | 0 pruebas obligatorias omitidas y nada publicado |
+| 5 | 0.38 en la instalación aparte del S7: tandas de 10 vehículos y completa, fallos reales, caché ocupada | Visto bueno para usar el teléfono | Mismas decisiones que la PC; producción sin caídas |
+| 6 | Reinicio real del teléfono y publicación de la 0.38 | 4, 5 y visto bueno | Los criterios del dueño, todos |
+| 7 | Carpeta compartida inteligente, historial visible (UI-15) y lo demás de MEJORAS | 6 | Cada uno, el suyo |
+
+La 0.38 puede publicarse sin 1, 2 y 3: los modelos que borran personas no están instalados en producción y esas fotos quedan en «Revisar».
+**Instalar esos modelos sí debe esperar a 1, 2 y 3:** hoy ninguna versión cumple la regla de conservar la original si el borrado no queda limpio (§10.2).

@@ -1,6 +1,6 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-196 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+200 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
 [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-10 (v0.38.0 en validación).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
@@ -116,7 +116,7 @@
 | SRV-10 | El arranque automático no se activó en el último encendido | Termux:Boot abierto una vez y sin restricción de batería | Teléfono | Acción del dueño | B | `revisar` | ○ |
 | SRV-11 | Nadie se entera si la dirección fija cae | Aviso externo | Wkr | — | B | Manual | ◇ F |
 | SRV-12 | El espacio se acaba sin aviso | Aviso con menos de 10 % libre | Pan | — | B | pruebas_admin | ◐ (falta proyección) |
-| SRV-13 | Si la base de la caché está ocupada al abrirse («database is locked»), se trata como dañada y se intenta borrar entera | Distinguir ocupada de dañada: seguir sin caché esa vez | Srv | FOT-26 | B | Visto en la PC al abrirla dos veces (Windows impidió el borrado); es regenerable y el servidor la abre una sola vez. Falta prueba | ○ |
+| SRV-13 | Con la base de la caché ocupada, sin permiso, sin espacio o imposible de abrir, se trataba como dañada y se intentaba borrar entera. Al empezar otra, las fotos guardadas quedaban sin control | Solo se borra si está dañada de verdad; si no, se trabaja en memoria y se reintenta cada minuto. Las fotos sin su fila se quitan | Srv | FOT-26 | B | 5 pruebas con bloqueo real entre dos conexiones; 4 fallan con el código anterior | ◐ hecho en la 0.38, probado en la PC; falta el S7 |
 
 ## SYN · Sin conexión y sincronización
 
@@ -235,7 +235,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 
 ---
 
-**Resumen (contado de las filas, 2026-12-06):** 182 mejoras · 145 hechas · 2 quitadas · 6 parciales · 6 pendientes de una acción concreta · 23 en plan (fases B a F).
+**Resumen (contado de las filas, 2026-12-10, con las de AUD):** 200 mejoras · 148 hechas · 3 quitadas o descartadas · 16 parciales · 8 pendientes de una acción concreta · 25 en plan.
 
 ## AUD · Auditoría de punta a punta (v0.23)
 

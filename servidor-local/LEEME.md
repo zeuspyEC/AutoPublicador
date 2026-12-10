@@ -4,7 +4,7 @@
 > (instalación en una línea: `curl -fsSL https://raw.githubusercontent.com/zeuspyEC/AutoPublicador/main/servidor-local/android/instalar.sh | bash`).
 
 El servidor es `servidor.py` (API, SQLite, fotos, tiempo real) con sus módulos: `admin.py` (panel), `respaldos.py` (puntos de
-restauración y copias), `datos.py` (bitácora e indicadores), `encuadre.py` (vehículo de cada foto), `procesado.py` (fotos para Marketplace), `entrada.py` (fotos desde una carpeta compartida) y `comun.py`. La lista
+restauración y copias), `datos.py` (bitácora e indicadores), `encuadre.py` (vehículo de cada foto), `procesado.py` (fotos para Marketplace), `entrada.py` (fotos desde una carpeta compartida), `cache_fotos.py` (no repetir lo ya calculado), `tareas.py` (vigila las tareas de fondo) y `comun.py`. La lista
 completa y al día de rutas está en `src/contrato.json` (una prueba la compara con el servidor y la puerta). Lo principal:
 
 | Qué | Ruta | Notas |
@@ -77,6 +77,8 @@ vehículos en el teléfono, **«Pasar N de este teléfono al servidor»** (no bo
 sus ajustes; la foto final, por el contenido de la original y la firma de la cadena. La misma foto en otro vehículo no se vuelve a
 procesar, y al cambiar una regla solo se repite lo que depende de ella. Lo caro (máscaras y rellenos) se escribe apenas termina: si
 el equipo se apaga, al volver sigue desde ahí. Cada valor lleva su suma: uno dañado se descarta y se calcula de nuevo.
+La base solo se empieza otra vez si está dañada. Si está ocupada, sin permiso o sin espacio, no se borra: se trabaja en memoria y se
+reintenta cada minuto (el registro dice «Caché de fotos: no se puede usar por ahora»).
 
 **Qué repite cada cambio** (versiones en `procesado.py`): `OPERACIONES` (detección, máscara, relleno) invalida solo los resultados
 de ese modelo; `REGLAS` (detección, protección, borrado, validación) rehace las fotos con lo ya calculado, sin volver a correr
