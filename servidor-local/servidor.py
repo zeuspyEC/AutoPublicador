@@ -1796,7 +1796,7 @@ def procesamiento(app: web.Application) -> dict:
                   "bloqueada": "Hay que reiniciar el servidor"}[tarea.estado]
     elif alm.pausa_procesado:
         estado, texto = "pausado", alm.pausa_procesado
-    elif alm.trabajando:
+    elif alm.trabajando and c["pendientes"]:
         estado, texto = "activo", faltan
     elif c["pendientes"]:
         estado, texto = "pendiente", f"{faltan}: esperan su turno"

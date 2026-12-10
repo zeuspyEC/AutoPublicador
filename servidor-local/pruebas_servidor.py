@@ -959,8 +959,7 @@ class Cache(unittest.TestCase):
         from unittest import mock
         c = self.cf.CacheFotos(self.d / "cache")
         (self.d / "f.jpg").write_bytes(b"final")
-        with mock.patch.object(os, "link", create=True):
-            del os.link
+        with mock.patch.object(os, "link", mock.Mock(side_effect=AttributeError("link")), create=True):  # en Android no existe
             c.guardar_final("s", "f", self.d / "f.jpg", {"n": 1})
             self.assertEqual(c.usar_final("s", "f", self.d / "otra.jpg"), {"n": 1})
         self.assertEqual((self.d / "otra.jpg").read_bytes(), b"final")
@@ -1387,7 +1386,7 @@ class LasCuatroTareas(AioHTTPTestCase):
         with mock.patch.dict(s.os.environ, {"AP_SALIDA_ANTERIOR": "137"}):
             t.encender()
             await self.hasta(lambda: alm.procesado_de("ABC1234", f["id"]).get("estado") == "lista" and t.estado == "activa")
-        self.assertEqual(estados[1:], ["recuperando", "activo"])
+        self.assertEqual(estados[1:], ["recuperando", "alDia"], "terminada la única foto ya no dice «activo · 0 por preparar»")
         self.assertIn("código 137", t.sucesos[0]["detalle"])
         self.assertTrue(pr)
 
