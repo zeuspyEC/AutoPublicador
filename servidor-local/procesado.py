@@ -1370,6 +1370,10 @@ def sesion_de(ruta: Path, sha: str, opciones):
     import onnxruntime as ort
     cpu = ["CPUExecutionProvider"]
     lista = ruta_optimizada(ruta, sha)
+    marca = lista.with_suffix(".sha256")  # la suma con que se guardó: un modelo dañado puede abrir igual y dar mal las máscaras
+    if lista.exists() and not (marca.exists() and modelo_esperado(lista, marca.read_text().strip())):
+        print(f"Modelo optimizado {lista.name}: sin comprobar o dañado; se vuelve a hacer.", flush=True)
+        lista.unlink(missing_ok=True)
     if lista.exists():
         normal = opciones.graph_optimization_level
         try:
@@ -1392,6 +1396,7 @@ def sesion_de(ruta: Path, sha: str, opciones):
         sesion = ort.InferenceSession(str(ruta), opciones, providers=cpu)
         with parcial.open("rb+") as f:
             os.fsync(f.fileno())
+        marca.write_text(cf.suma_de(parcial))  # antes de ponerle su nombre: si se corta aquí, la marca no coincide y se rehace
         parcial.replace(lista)
         return sesion
     except Exception as ex:

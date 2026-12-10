@@ -638,6 +638,11 @@ class PersonasConMascaras(unittest.TestCase):
             lista.write_bytes(b"opti")  # cortado por un apagón
             pr.sesion_de(d / "m.onnx", "abc", op())
             self.assertEqual((abiertos[-1], lista.read_bytes()), ("m.onnx", b"optimizado"))
+            pr.sesion_de(d / "m.onnx", "abc", op())
+            self.assertEqual(abiertos[-1], lista.name)
+            lista.with_suffix(".sha256").unlink()  # sin su marca no se confía en él, aunque abra
+            pr.sesion_de(d / "m.onnx", "abc", op())
+            self.assertEqual(abiertos[-1], "m.onnx")
             self.assertNotEqual(pr.ruta_optimizada(d / "m.onnx", "otro"), lista, "otro modelo, otro archivo")
             pr.sesion_de(d / "m.onnx", "otro", op())
             self.assertFalse(lista.exists(), "el del modelo anterior no queda ocupando espacio")
