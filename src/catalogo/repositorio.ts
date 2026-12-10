@@ -26,12 +26,25 @@ export type FotoProcesada =
 export interface ProgresoFoto { etapa: string; texto: string; pasada?: number }
 /** Por qué hay que mirar la foto: una entrada por persona que no se borró. caja: dónde está, en fracciones de la foto final. */
 export interface MotivoRevisar { motivo: string; texto: string; caja?: [number, number, number, number] | null }
+/** Cómo va DE VERDAD la preparación de fotos (v0.38). Que el servidor responda no dice nada de esto. */
+export interface Procesamiento {
+  estado: 'activo' | 'pausado' | 'pendiente' | 'recuperando' | 'fallido' | 'alDia' | 'apagado'
+  texto: string; causa?: string | null; pendientes?: number; errores?: number; ultimaLista?: string | null
+}
+const TITULOS: Record<Procesamiento['estado'], string> = { activo: 'Mejorando fotos', pausado: 'Fotos en pausa', pendiente: 'Fotos en espera',
+  recuperando: 'Recuperándose', fallido: 'Fotos detenidas', alDia: 'Fotos al día', apagado: 'Fotos sin preparar' }
+/** Si las fotos NO avanzan ahora mismo: título corto y por qué. null = avanzan. Sin conexión no se sabe, y se dice así.
+ *  «undefined»: el servidor es anterior a la v0.38 y no lo informa. */
+export function fotosDetenidas(p: Procesamiento | null | undefined): { titulo: string; texto: string; grave: boolean } | null {
+  if (p === null) return { titulo: 'Sin conexión', texto: 'Sin conexión con el servidor: se verá cómo van las fotos al reconectar', grave: false }
+  if (!p || p.estado === 'activo' || p.estado === 'alDia') return null
+  return { titulo: TITULOS[p.estado], texto: p.texto, grave: p.estado === 'fallido' }
+}
 /** Estado de la automatización (GET /catalogo/automatizacion). */
 export interface Automatizacion {
   cadena: { activa: boolean; firma: string | null; pasos: { nombre: string; descripcion?: string; version: number; aviso?: string | null }[] }
   fotos: { listas: number; pendientes: number; errores: number; personasVisibles: number; personasQuitadas: number }
-  /** Por qué el servidor dejó de preparar fotos por ahora (calor, sin espacio); null si no está en pausa (v0.38). */
-  pausa?: string | null
+  procesamiento?: Procesamiento
   /** Resultados guardados para no repetir trabajo, y cuánto tarda una foto la primera vez y cuando ya estaba hecha (v0.38). */
   cache?: { fotos: number; bytesFotos: number; operaciones: number; bytesOperaciones: number
     primeraVez: { fotos: number; msMediana: number | null }; reutilizadas: { fotos: number; msMediana: number | null } } | null
@@ -53,7 +66,7 @@ export type Evento =
   | { tipo: 'borrada'; placa: string }
   | { tipo: 'fotos'; placa: string; fotos: Foto[] }
   | { tipo: 'progreso'; placa: string; id: string; progreso: ProgresoFoto } // qué está haciendo el servidor con una foto
-  | { tipo: 'pausa'; motivo: string | null } // el servidor dejó de preparar fotos (calor, memoria, espacio…) o siguió (null)
+  | { tipo: 'procesamiento'; procesamiento: Procesamiento | null | undefined } // cómo va la preparación de fotos (null: sin conexión, no se sabe)
   | { tipo: 'todo' } // hay que recargar todo (p. ej., al reconectar)
   | ({ tipo: 'cola' } & EstadoCola) // cambios por enviar, conflictos y rechazos del servidor
   | { tipo: 'aviso'; texto: string } // algo que la persona debe saber (p. ej., el servidor del negocio quedó desactualizado)
@@ -696,7 +709,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         ws.onmessage = async (m) => {
           if (m.data === 'pong') return
           const e = JSON.parse(String(m.data)) as { tipo: string; origen?: string } & Record<string, unknown>
-          if (e.tipo === 'hola') { espera = 1000; fijarEstado('conectado'); alCambiar({ tipo: 'pausa', motivo: (e.pausa as string | null | undefined) ?? null }); void revisarContrato().then(() => sincronizar()); return }
+          if (e.tipo === 'hola') { espera = 1000; fijarEstado('conectado'); alCambiar({ tipo: 'procesamiento', procesamiento: e.procesamiento as Procesamiento | undefined }); void revisarContrato().then(() => sincronizar()); return }
           if (e.origen === cliente) return // cambio propio: ya está aplicado en pantalla
           const ev = e as unknown as Evento
           // La copia de lectura se mantiene al día con lo que cambian los otros teléfonos
@@ -711,6 +724,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         }
         ws.onclose = () => {
           if (cerrado) return
+          alCambiar({ tipo: 'procesamiento', procesamiento: null })
           // ¿Se cerró porque el servidor no acepta la clave (401, o 429 tras varios intentos)? Se dice claro y se espera
           // más entre intentos; si no, es la red: se reintenta cada vez más espaciado, hasta 15 s
           void fetch(base + '/catalogo/cambios?desde=2147483647', { headers: cabecerasServidor(c) }) // liviano: solo el estado

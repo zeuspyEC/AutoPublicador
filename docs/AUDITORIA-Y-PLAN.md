@@ -283,7 +283,8 @@ Estudio pedido por el dueño: qué vale la pena aprender de [OpenSRE](https://gi
 diagnóstico de servidores, Apache 2.0, commit `736ee9f`). Se leyó su código por las partes que tocan lo nuestro
 (observabilidad, errores, tareas, sincronización de archivos, diagnóstico, pruebas, GitHub, Ollama, telemetría, licencia),
 **no sus 4 568 archivos**. Está clonado fuera de este repositorio y no se instaló ni se ejecutó nada suyo.
-**Estado: propuesta. Nada de esto está hecho; decide el dueño.**
+**Estado: el dueño aprobó los cambios 1 y 2 (§9.4) el 2026-12-10, en la rama local de la v0.38 y sin publicar: ver §9.6 y §9.7.
+Lo demás sigue siendo propuesta.**
 
 **Conclusión:** no conviene traer código ni dependencias suyas. Lo valioso son cuatro hábitos (pruebas que no se pueden saltar
 en silencio, tareas que no mueren calladas, un diagnóstico que mira todo, un informe comparable), que con nuestro código se
@@ -359,3 +360,35 @@ repositorio es público: expondría fallos del negocio).
 
 - **Apache 2.0** permite usar, modificar y vender. Si se copiara código habría que conservar la licencia y sus avisos, e indicar los archivos cambiados; no da derecho a usar su marca. No trae archivo `NOTICE`. Como solo se toman ideas y nada se copia, no hay obligaciones; si algún día se copia algo, se anota aquí con su origen.
 - **Su telemetría viene encendida**: manda eventos a `app.opensre.com` (con un identificador de la instalación) y errores a Sentry. Se apaga con `OPENSRE_NO_TELEMETRY=1` o `DO_NOT_TRACK=1`. Es otra razón para no instalarlo junto a datos del negocio. El clon solo se leyó: no envió nada.
+
+### 9.6 ¿Fallaba GitHub o fallábamos nosotros? (2026-12-10)
+
+Se revisaron las **108 ejecuciones** del flujo (2026-11-23 → 2026-12-07 05:56 UTC), con sus trabajos, pasos y registros, y el historial
+oficial de [githubstatus.com](https://www.githubstatus.com/history).
+
+| Incidente oficial (UTC) | Qué afectó | ¿Coincide con alguna ejecución nuestra? |
+|---|---|---|
+| 25-nov 15:55–16:52 · 29-nov 03:22–03:48 | Actions | No (la más cercana, 2 h antes del día 29) |
+| 2-dic 16:26–20:51 | Webhooks y Actions: algunos avisos de push no se procesaron | No; tampoco hubo commits de `main` en esa ventana |
+| 4-dic 01:00–02:30 (real 00:25–01:37) | Actions: 11,85 % de ejecuciones demoradas | No |
+| 7-dic 19:29–20:09 | Actions y Pages | No: nuestra última ejecución fue 13,5 h antes |
+
+1. **Infraestructura de GitHub:** ningún fallo nuestro se explica por ella. Las 108 salieron bien al primer intento, esperaron máquina 3 s de mediana (máximo 6 s) y duraron 42 s de mediana (máximo 91 s).
+2. **Nuestra configuración:** aquí sí había problemas, escondidos tras el verde. Las pruebas de fotos se saltaban (1 desde la v0.29, 17 en la v0.37; habrían sido 40 en la v0.38) y Python era 3.12 en vez de 3.14. Además, el paso «Wikipedia real» **falló en las 108** (casi siempre 5 de 8) sin que se notara, porque está permitido que falle. Las mismas 8 pasan desde la PC, así que no es el código; lo probable es que Wikipedia limite a las máquinas de GitHub, pero no está comprobado. No se cambió: no bloquea y lo decide el dueño.
+3. **Código de AutoPublicador:** la tarea que moría callada, solo en la v0.38 sin publicar.
+
+### 9.7 Cambios 1 y 2: qué se hizo
+
+| Pedido | Cómo quedó | Dónde |
+|---|---|---|
+| Ninguna prueba importante saltada en silencio | Un solo programa descubre todas las pruebas y sale con error si falta una dependencia, si no es la versión declarada, si un archivo no aporta pruebas o si se salta una obligatoria. Lo usan igual GitHub y `npm run verificar` | `servidor-local/pruebas.py` |
+| Mismas versiones que el teléfono | Pillow 13.0.0, numpy 2.5.5, ONNX Runtime 1.32.0 y Python 3.14. Comprobado que existen para las máquinas de GitHub | `requisitos-fotos.txt`, `desplegar.yml` |
+| Mismos modelos | Una prueba compara las sumas que baja el comando del teléfono con las que exige el servidor | `pruebas_servidor.py` (`MismosModelos`) |
+| Una rama de prueba nunca publica | El trabajo que publica solo corre en `main`, y probar otra rama no cancela una publicación | `desplegar.yml` |
+| Ninguna tarea muere callada | Las cuatro tareas bajo un vigilante único: causa, aviso, reintento con espera y una sola ejecución a la vez | `servidor-local/tareas.py` |
+| Estado verdadero | `/salud` separa «el servidor responde» de cómo van las fotos; la app, el panel y `autopublicador estado`/`revisar` muestran lo mismo | `servidor.py` (`procesamiento`), `repositorio.ts` (`fotosDetenidas`) |
+
+**Comprobado:** en un entorno sin las librerías de fotos (como GitHub hasta hoy), `pruebas.py` sale con error 1 y nombra cada librería y
+cada prueba que falta; antes, lo mismo daba «OK».
+**Límites:** el flujo nuevo no ha corrido en GitHub porque nada se ha subido. Las pruebas con fotos reales del negocio no pueden ir a un
+repositorio público: se corren en la PC y en el S7.

@@ -1,6 +1,6 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-195 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+196 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
 [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-10 (v0.38.0 en validación).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
@@ -198,8 +198,8 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | OBS-04 | El historial no se ve en la app | Vista de historial | App | OBS-01 | B | E2E | ◇ E |
 | OBS-05 | Los registros no se pueden llevar | Exportar registros desde el panel | Pan | — | B | pruebas_admin | ◇ E |
 | OBS-06 | Fallas sin aviso | Notificaciones en el teléfono-servidor | Cmd | — | B | Teléfono | ✔ 0.20 |
-| OBS-07 | La tarea de las fotos puede terminar sin avisar (0.38, sin publicar) | Arranque protegido, aviso y reencendido | Srv | FOT-27 | B | Fallo provocado en las 4 tareas | ○ antes de publicar la 0.38 |
-| OBS-08 | `revisar` no mira las fotos | Pendientes, la más antigua, errores, pausa y tareas vivas | Srv, Cmd | OBS-07 | B | Srv + réplica en el S7 | ◇ decide el dueño |
+| OBS-07 | La tarea de las fotos puede terminar sin avisar (0.38, sin publicar) | Un vigilante único para las 4 tareas: causa, aviso, reintento con espera y una sola ejecución (`tareas.py`) | Srv | FOT-27 | B | Fallo provocado en las 4 tareas | ◐ hecho en la 0.38; falta el S7 |
+| OBS-08 | `revisar` no mira las fotos | Pendientes, la más antigua, errores, pausa y tareas vivas | Srv, Cmd | OBS-07 | B | Srv + réplica en el S7 | ◐ estado verdadero y tareas en `estado` y `revisar` (0.38); falta la edad de la más antigua |
 | OBS-09 | No se sabe cuánto tarda cada etapa ni se comparan versiones sin un programa aparte | Tiempo por etapa e informe único | Srv, Cmd | FOT-26 | M | 317 fotos: 0 diferencias | ◇ decide el dueño |
 
 ## PRU · Pruebas y calidad
@@ -215,8 +215,9 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | PRU-07 | El panel no tiene E2E en el repositorio | E2E del panel en `pruebas/e2e` | Pan | — | B | E2E | ◇ E |
 | PRU-08 | La restauración completa no se probó en el teléfono real | Ensayo en una carpeta aparte | Cmd, Res | — | M | Manual | ◇ F |
 | PRU-09 | Umbral de huella medido con 125 fotos | Volver a medir con más fotos | App | — | B | Medición | ◇ C |
-| PRU-10 | GitHub publica sin probar las fotos: 17 pruebas saltadas en la v0.37 y 40 en la v0.38 | Mismas versiones que el teléfono y fallo si se salta alguna ([§9](AUDITORIA-Y-PLAN.md)) | Pruebas | — | B | Rama aparte: 0 saltadas | ○ antes de publicar la 0.38 |
+| PRU-10 | GitHub publica sin probar las fotos: 17 pruebas saltadas en la v0.37 y 40 en la v0.38 | Mismas versiones que el teléfono y fallo si se salta alguna ([§9](AUDITORIA-Y-PLAN.md)) | Pruebas | — | B | Rama aparte: 0 saltadas | ◐ hecho y comprobado en la PC; falta correrlo en GitHub (rama aparte, con permiso del dueño) |
 | PRU-11 | No se comprueba lo ya publicado | GitHub baja `version.txt` y `app.zip` y los compara con el commit | Pruebas | — | B | Publicación real | ◇ |
+| PRU-12 | Tres pruebas de punta a punta fallaban desde diciembre sin que nadie lo viera (el gancho de `git push` corre solo las rápidas) | Esperaban un texto que el menú «Placas consultadas» cumplía al instante, un campo que pasó a estar tras «Para un cliente» y una dirección de foto que cambia. Además, un defecto real: contraste 4,38 en las marcas verdes | Pruebas, App | — | B | `npm run verificar -- --completa` | ◐ 0.38 |
 
 ## DOC · Documentación
 

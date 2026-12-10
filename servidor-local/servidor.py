@@ -32,7 +32,6 @@ import sqlite3
 import time
 import traceback
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -53,6 +52,7 @@ except ImportError:  # pragma: no cover - depende del teléfono
 MAX_PIXELES_FOTO = 40_000_000
 if Image is not None:
     Image.MAX_IMAGE_PIXELS = MAX_PIXELES_FOTO  # por encima, Pillow se niega a decodificar
+import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
@@ -463,7 +463,8 @@ class Almacen:
         ent.crear(self.db)  # registro de lo recibido de la carpeta compartida
         self.firma_procesado: str | None = None  # firma de la cadena de procesamiento en uso (None: no corre)
         self.pausa_procesado: str | None = None  # por qué la cadena está esperando (calor, espacio), o None
-        self.esperan_modelo: dict[str, tuple[float, int]] = {}  # foto que necesita un modelo dañado → (cuándo reintentar, veces)
+        self.esperan: dict[str, tuple[float, int, str]] = {}  # foto que espera un modelo, memoria o espacio → (cuándo reintentar, veces, motivo)
+        self.trabajando = False  # la cadena está recorriendo fotos ahora (no dormida ni esperando)
         self.progreso: dict[str, dict] = {}  # foto que se está preparando ahora → etapa real (procesado.ETAPAS); solo en memoria
         self._mantenimiento()
         self.db.commit()
@@ -771,8 +772,8 @@ class Almacen:
                 d = json.loads(texto) if texto else {}
             except ValueError:
                 d = {}
-            if self.esperan_modelo.get(ident, (0, 0))[0] > time.time():
-                continue  # su modelo no abre: se reintenta después, sin frenar a las demás
+            if self.esperan.get(ident, (0,))[0] > time.time():
+                continue  # le falta un modelo, memoria o espacio: se reintenta después, sin frenar a las demás
             if d.get("firma") != self.firma_procesado or (d.get("estado") == "error" and not agotada(d)) \
                     or (d.get("estado") == "lista" and not self.procesada_entera(placa, ident, d)):
                 if d.get("estado") == "error" and d.get("firma") == self.firma_procesado and time.time() - float(d.get("cuando") or 0) < 60 * int(d.get("intentos") or 1):
@@ -791,6 +792,25 @@ class Almacen:
                 (otra if d.get("reutilizada") else primera).append(d.get("msReutilizada") if d.get("reutilizada") else d.get("ms"))
         mediana = lambda v: sorted(x for x in v if x is not None)[len(v) // 2] if v and all(x is not None for x in v) else None
         return {"primeraVez": {"fotos": len(primera), "msMediana": mediana(primera)}, "reutilizadas": {"fotos": len(otra), "msMediana": mediana(otra)}}
+
+    def cuentas_procesado(self) -> dict:
+        """Cuántas fotos están listas, faltan o no se pudieron, y cuándo terminó la última (¿avanza?)."""
+        c = {"listas": 0, "pendientes": 0, "errores": 0, "personasVisibles": 0, "personasQuitadas": 0, "interrumpidas": 0, "ultimaLista": None}
+        if self.firma_procesado is None:
+            return c
+        for (texto,) in self.db.execute("SELECT procesado FROM fotos"):
+            d = json.loads(texto) if texto else {}
+            estado = d.get("estado") if d.get("firma") == self.firma_procesado else None
+            if estado == "lista":
+                c["listas"] += 1
+                c["ultimaLista"] = max(c["ultimaLista"] or "", d.get("momento") or "") or None
+                for per in (x for x in d.get("pasos") or [] if x.get("paso") == "personas"):
+                    c["personasVisibles"] += int(per.get("visibles") or 0)
+                    c["personasQuitadas"] += int(per.get("quitadas") or 0)
+            else:
+                c["errores" if estado == "error" and agotada(d) else "pendientes"] += 1
+                c["interrumpidas"] += estado == "error" and d.get("error") == INTERRUMPIDA
+        return c
 
     def guardar_procesado(self, placa: str, ident: str, valor: dict | None) -> bool:
         n = self.db.execute("UPDATE fotos SET procesado=? WHERE id=? AND placa=?",
@@ -1017,13 +1037,11 @@ CLAVE_CLIENTES = web.AppKey("clientes", set)
 CLAVE_PROTEGIDAS = web.AppKey("consultas_con_clave", bool)
 CLAVE_ENCUADRADOR = web.AppKey("encuadrador", object)  # función(ruta de la foto) → encuadre o None; None si no hay detector
 CLAVE_AVISO_ENCUADRE = web.AppKey("aviso_encuadre", asyncio.Event)  # despierta al analizador (foto nueva o «automático»)
-CLAVE_TAREA_ENCUADRE = web.AppKey("tarea_encuadre", object)
-CLAVE_TAREA_ACTUALIZAR = web.AppKey("tarea_actualizar", object)
+CLAVE_TAREAS = web.AppKey("tareas", dict)  # nombre → tareas.TareaDeFondo
+CLAVE_ANUNCIADO = web.AppKey("anunciado", dict)  # el último estado del procesamiento que se avisó a la app
 CLAVE_CADENA = web.AppKey("cadena", object)  # (pasos, contexto) de procesado.py, o None si la cadena no corre aquí
 CLAVE_AVISO_PROCESADO = web.AppKey("aviso_procesado", asyncio.Event)  # despierta a la cadena (foto nueva)
-CLAVE_TAREA_PROCESADO = web.AppKey("tarea_procesado", object)
 CLAVE_VIGILANTE = web.AppKey("vigilante", object)  # entrada.Vigilante de la carpeta compartida, o None
-CLAVE_TAREA_ENTRADA = web.AppKey("tarea_entrada", object)
 MAX_INTENTOS_PROCESADO = 3
 # Un corte (Android cerró el proceso, se apagó el teléfono) no es culpa de la foto y lo ya calculado queda en la caché: cada
 # intento llega más lejos. Se permiten más, con un tope por si fuera la foto la que tumba al servidor.
@@ -1243,7 +1261,9 @@ async def salud(request: web.Request):
     return json_r({"ok": True, "servicio": "AutoPublicador · servidor propio", "version": VERSION, "contrato": CONTRATO,
                    "capacidades": ["sri", "atm", "amt", "catalogo", "fotos", "tiempo-real"],
                    "fuentes": f.estado, "sriDirecto": time.time() >= f.sri_sin_acceso_hasta, "conectados": len(request.app[CLAVE_CLIENTES]),
-                   "consultasConClave": request.app[CLAVE_PROTEGIDAS], "red": f"http://{ip_local()}:{PUERTO}"})
+                   "consultasConClave": request.app[CLAVE_PROTEGIDAS], "red": f"http://{ip_local()}:{PUERTO}",
+                   # «ok» solo dice que el servidor atiende. Si las fotos avanzan o no, lo dice esto:
+                   "procesamiento": procesamiento(request.app), "tareas": {n: t.estado for n, t in request.app[CLAVE_TAREAS].items()}})
 
 
 async def consultar_sri_atm(app: web.Application, placa: str) -> dict:
@@ -1357,25 +1377,27 @@ async def actualizar_una(app: web.Application, placa: str) -> dict | None:
     return guardada
 
 
-async def actualizar_catalogo(app: web.Application):
+ESPERA_PLACAS_S = 300
+
+
+async def actualizar_catalogo(app: web.Application, tarea: "tareas.TareaDeFondo"):
     """Tarea de fondo: cada hora mira qué placas tienen la consulta de hace más de 24 h y las actualiza de una en una."""
-    await asyncio.sleep(300)  # primero que el servidor arranque y atienda
+    if tarea.encendidas == 1:
+        await asyncio.sleep(ESPERA_PLACAS_S)  # primero que el servidor arranque y atienda
     while True:
-        try:
-            ahora = datetime.now(timezone.utc)
-            for u in app[CLAVE_APP].unidades():
-                if not toca_actualizar(u, ahora):
-                    continue
-                try:
-                    r = await actualizar_una(app, u["placa"])
-                    print(f"Actualización diaria: {u['placa']} {'al día' if r else 'sin respuesta completa del SRI (se reintenta)'}", flush=True)
-                except Exception as ex:  # una placa que falla no frena las demás
-                    print(f"Actualización diaria: {u['placa']} falló: {ex}", flush=True)
-                await asyncio.sleep(PAUSA_ENTRE_PLACAS_S)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            traceback.print_exc()
+        ahora = datetime.now(timezone.utc)
+        for u in app[CLAVE_APP].unidades():
+            if not toca_actualizar(u, ahora):
+                continue
+            tarea.sigue()
+            try:
+                r = await actualizar_una(app, u["placa"])
+                print(f"Actualización diaria: {u['placa']} {'al día' if r else 'sin respuesta completa del SRI (se reintenta)'}", flush=True)
+            except Exception as ex:  # una placa que falla no frena las demás
+                print(f"Actualización diaria: {u['placa']} falló: {ex}", flush=True)
+            await asyncio.sleep(PAUSA_ENTRE_PLACAS_S)
+        await tarea.avanza()
+        tarea.sigue(3600 + tareas.SIN_SENALES_S)
         await asyncio.sleep(3600)
 
 
@@ -1677,55 +1699,48 @@ def encuadrador_del_telefono(carpeta: Path):
     return analizar
 
 
-async def encuadrar_pendientes(app: web.Application):
+async def encuadrar_pendientes(app: web.Application, tarea: "tareas.TareaDeFondo"):
     """Analiza en segundo plano, de una en una, las fotos que no tienen encuadre (o lo tienen de un criterio anterior).
     Un solo hilo y una pausa entre fotos: el servidor sigue atendiendo sin demora. Al terminar cada tanda avisa a los
     teléfonos conectados (las miniaturas y el PDF se reencuadran solos)."""
     analizar, aviso, alm = app[CLAVE_ENCUADRADOR], app[CLAVE_AVISO_ENCUADRE], app[CLAVE_APP]
-    ejecutor = ThreadPoolExecutor(1, thread_name_prefix="encuadre")
-    bucle = asyncio.get_running_loop()
-    fallos_seguidos = 0
-    try:
-        while True:
-          try:
-            pendientes = alm.fotos_por_encuadrar(20)
-            if not pendientes:
-                aviso.clear()
-                try:
-                    await asyncio.wait_for(aviso.wait(), 600)
-                except TimeoutError:
-                    pass
-                continue
-            tocadas: set[str] = set()
-            for ident, placa in pendientes:
-                ruta = alm.ruta_foto(placa, ident)
-                # Se marca ANTES: si analizarla tumba el proceso (foto dañada o enorme), al reiniciar no se vuelve a intentar en bucle
-                alm.guardar_encuadre(placa, ident, {"v": enc.VERSION_ENCUADRE, "ninguno": True, "error": True})
-                try:
-                    foco = await bucle.run_in_executor(ejecutor, analizar, ruta) if ruta.exists() else None
-                    valor = foco or {"v": enc.VERSION_ENCUADRE, "ninguno": True}
-                    fallos_seguidos = 0
-                except enc.ErrorModelo as ex:  # el MODELO no cargó (memoria, archivo): no es culpa de la foto, se reintenta después
+    while True:
+        pendientes = alm.fotos_por_encuadrar(20)
+        if not pendientes:
+            aviso.clear()
+            await tarea.avanza()
+            tarea.sigue(600 + tareas.SIN_SENALES_S)
+            try:
+                await asyncio.wait_for(aviso.wait(), 600)
+            except TimeoutError:
+                pass
+            continue
+        tocadas: set[str] = set()
+        for ident, placa in pendientes:
+            tarea.sigue()
+            ruta = alm.ruta_foto(placa, ident)
+            # Se marca ANTES: si analizarla tumba el proceso (foto dañada o enorme), al reiniciar no se vuelve a intentar en bucle
+            alm.guardar_encuadre(placa, ident, {"v": enc.VERSION_ENCUADRE, "ninguno": True, "error": True})
+            try:
+                foco = await tarea.en_hilo(analizar, ruta) if ruta.exists() else None
+                valor = foco or {"v": enc.VERSION_ENCUADRE, "ninguno": True}
+            except asyncio.CancelledError:
+                if not tarea.atascada:  # el servidor se apaga: no es culpa de la foto
                     alm.guardar_encuadre(placa, ident, None)
-                    fallos_seguidos += 1
-                    print(f"Encuadre: el modelo no está disponible ({ex}); se reintenta en {min(3600, 60 * fallos_seguidos)} s.", flush=True)
-                    await asyncio.sleep(min(3600, 60 * fallos_seguidos))
-                    break
-                except Exception as ex:  # esa foto no se puede analizar (dañada): queda marcada para no reintentar en bucle
-                    print(f"Encuadre: no se pudo analizar {placa}/{ident[:8]}: {ex}", flush=True)
-                    valor = {"v": enc.VERSION_ENCUADRE, "ninguno": True, "error": True}
-                if alm.guardar_encuadre(placa, ident, valor):
-                    tocadas.add(placa)
-                await asyncio.sleep(0.05)
-            for placa in tocadas:
-                await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
-          except asyncio.CancelledError:
-            raise
-          except Exception:  # base ocupada, disco lleno…: la tarea NO muere (antes se apagaba en silencio hasta reiniciar)
-            traceback.print_exc()
-            await asyncio.sleep(30)
-    finally:
-        ejecutor.shutdown(wait=False, cancel_futures=True)
+                raise
+            except Exception as ex:
+                if tareas.causa_de(ex) != "inesperado":  # modelo, memoria, espacio: no es culpa de la foto, se reintenta después
+                    alm.guardar_encuadre(placa, ident, None)
+                    raise
+                # esa foto no se puede analizar (dañada): queda marcada para no reintentar en bucle
+                print(f"Encuadre: no se pudo analizar {placa}/{ident[:8]}: {ex}", flush=True)
+                valor = {"v": enc.VERSION_ENCUADRE, "ninguno": True, "error": True}
+            if alm.guardar_encuadre(placa, ident, valor):
+                tocadas.add(placa)
+            await asyncio.sleep(0.05)
+        for placa in tocadas:
+            await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
+        await tarea.avanza()
 
 
 # ── Fotos para Marketplace (procesado.py): la cadena corre en segundo plano, de una foto a la vez ───────────────────────
@@ -1759,17 +1774,83 @@ def finales_danadas(sumas: list[tuple[str, str, Path, str]]) -> list[tuple[str, 
     return malas
 
 
-async def anunciar_pausa(app: web.Application, motivo: str | None):
-    """La cadena se puso a esperar (o siguió): la app lo muestra enseguida, sin volver a abrirla."""
-    alm = app[CLAVE_APP]
-    if alm.pausa_procesado == motivo:
-        return
-    print(f"Fotos para Marketplace: {'en pausa. ' + motivo if motivo else 'continúa'}.", flush=True)
-    alm.pausa_procesado = motivo
-    await difundir(app, {"tipo": "pausa", "motivo": motivo})
-
-
 MODELO_DANADO = "Un modelo que borra personas está dañado o incompleto: las fotos con personas esperan (se repara con «autopublicador relleno»)"
+SIN_RECURSO = {"memoria": "El servidor se quedó sin memoria con una foto: se reintenta sola en unos minutos",
+               "espacio": "El servidor no tiene espacio para guardar las fotos: siguen solas cuando se libere", "modelo": MODELO_DANADO}
+MAX_SIN_RECURSO = 5  # tantas veces sin memoria con la MISMA foto: se cuenta como un fallo de esa foto, y ya no espera
+
+
+def procesamiento(app: web.Application) -> dict:
+    """El estado VERDADERO de la preparación de fotos, en un solo lugar (lo usan /salud, la app, el panel y el comando).
+    Que el servidor responda no dice nada de esto. estado: "activo" · "pausado" (espera algo: calor, memoria, espacio,
+    modelo) · "pendiente" (hay fotos y todavía no les toca) · "recuperando" · "fallido" · "alDia" · "apagado"."""
+    alm, tarea = app[CLAVE_APP], app[CLAVE_TAREAS].get("fotos")
+    c = alm.cuentas_procesado()
+    faltan = f"{c['pendientes']} {'foto' if c['pendientes'] == 1 else 'fotos'} por preparar"
+    if tarea is None or tarea.estado == "apagada":
+        estado, texto = "apagado", "Este servidor no prepara fotos para Marketplace"
+    elif tarea.estado != "activa":
+        estado = "recuperando" if tarea.estado == "recuperando" else "fallido"
+        texto = f"La preparación de fotos {tareas.CAUSAS[tarea.causa]}. " if tarea.causa != "corte" else "El servidor se cerró a mitad de una foto. "
+        texto += {"recuperando": "Se está recuperando sola", "fallida": "Falla una y otra vez; se sigue intentando, pero hay que revisar el servidor",
+                  "bloqueada": "Hay que reiniciar el servidor"}[tarea.estado]
+    elif alm.pausa_procesado:
+        estado, texto = "pausado", alm.pausa_procesado
+    elif alm.trabajando:
+        estado, texto = "activo", faltan
+    elif c["pendientes"]:
+        estado, texto = "pendiente", f"{faltan}: esperan su turno"
+    else:
+        estado, texto = "alDia", "Todas las fotos están preparadas" if not c["errores"] else "No queda nada en espera"
+    if c["errores"]:
+        texto += f" · {c['errores']} no se {'pudo' if c['errores'] == 1 else 'pudieron'} preparar"
+    return {"estado": estado, "texto": texto, "causa": tarea.causa if tarea and estado in ("recuperando", "fallido") else None,
+            **{k: c[k] for k in ("pendientes", "errores", "ultimaLista")}}
+
+
+async def anunciar_estado(app: web.Application):
+    """Si el estado cambió, la app lo muestra enseguida, sin volver a abrirla."""
+    p = procesamiento(app)
+    clave, antes = (p["estado"], p["texto"] if p["estado"] != "activo" else ""), app[CLAVE_ANUNCIADO]
+    if antes.get("clave") == clave:
+        return
+    antes["clave"] = clave
+    print(f"Fotos para Marketplace: {p['estado']}. {p['texto']}.", flush=True)
+    await difundir(app, {"tipo": "procesamiento", "procesamiento": p})
+
+
+async def poner_pausa(app: web.Application, motivo: str | None):
+    app[CLAVE_APP].pausa_procesado = motivo
+    await anunciar_estado(app)
+
+
+MAX_REINICIOS_DIA = 3
+
+
+async def reiniciar_por_atasco(app: web.Application, tarea: "tareas.TareaDeFondo"):
+    """Un hilo que no suelta no se puede cortar: se reinicia el proceso (lo vuelve a encender el vigilante del comando). Solo
+    si ese vigilante existe (AP_VIGILADO) y como mucho 3 veces en 24 h: si vuelve a pasar, hace falta una persona."""
+    alm = app[CLAVE_APP]
+    f = alm.db.execute("SELECT valor FROM meta WHERE clave='reinicios_por_atasco'").fetchone()
+    recientes = [t for t in (json.loads(f[0]) if f else []) if time.time() - t < 86400]
+    if os.environ.get("AP_VIGILADO") != "1" or len(recientes) >= MAX_REINICIOS_DIA:
+        print(f"Tarea «{tarea.nombre}»: su hilo no suelta y no se puede reiniciar solo: hay que reiniciar el servidor.", flush=True)
+        return
+    alm.db.execute("INSERT OR REPLACE INTO meta VALUES ('reinicios_por_atasco', ?)", (json.dumps([*recientes, time.time()]),))
+    alm.db.commit()
+    print(f"Tarea «{tarea.nombre}»: su hilo no suelta: el servidor se reinicia ({len(recientes) + 1} de {MAX_REINICIOS_DIA} en 24 h).", flush=True)
+    os._exit(SALIDA_POR_ATASCO)
+
+
+SALIDA_POR_ATASCO = 75
+
+
+def motivo_del_corte() -> str:
+    """Por qué murió el proceso anterior, según el código con que salió (lo pasa el vigilante del comando)."""
+    codigo = os.environ.get("AP_SALIDA_ANTERIOR") or ""
+    return {"137": "Android o el sistema cerró el proceso (código 137, casi siempre por falta de memoria)",
+            str(SALIDA_POR_ATASCO): "se reinició porque una tarea no soltaba"}.get(codigo, f"el proceso terminó con el código {codigo}" if codigo
+                                                                                  else "apagón, reinicio o cierre forzado")
 
 
 async def difundir_progreso(app: web.Application, placa: str, ident: str, progreso: dict):
@@ -1777,58 +1858,75 @@ async def difundir_progreso(app: web.Application, placa: str, ident: str, progre
     await difundir(app, {"tipo": "progreso", "placa": placa, "id": ident, "progreso": progreso})
 
 
-async def procesar_fotos(app: web.Application):
+async def procesar_fotos(app: web.Application, tarea: "tareas.TareaDeFondo"):
     """Prepara la foto para Marketplace de cada foto que lo necesite (nueva, de otra firma, archivo perdido o fallida).
     Si el mismo archivo (sha256) ya se hizo con esta cadena —en otro vehículo, subido otra vez o devuelto de la papelera—
     se reutiliza el resultado guardado y no corre ningún modelo (cache_fotos.py).
     Un solo hilo y una pausa entre fotos: el servidor sigue atendiendo. Al reiniciar retoma sola lo pendiente (el estado
-    vive en la base). Avisa a los teléfonos para que vean el progreso."""
+    vive en la base). Avisa a los teléfonos para que vean el progreso. Lo que falle aquí lo recoge tareas.py: lo anota,
+    lo avisa y vuelve a empezar."""
     pasos, ctx = app[CLAVE_CADENA]
     alm, aviso = app[CLAVE_APP], app[CLAVE_AVISO_PROCESADO]
-    ejecutor = ThreadPoolExecutor(1, thread_name_prefix="procesado", initializer=proc.prioridad_baja)
     bucle = asyncio.get_running_loop()
-    await bucle.run_in_executor(ejecutor, alm.limpiar_parciales)
+    ctx.detener.clear()
+    alm.trabajando = False
+    alm.progreso.clear()
+    if tarea.encendidas == 1 and alm.cuentas_procesado()["interrumpidas"]:
+        await tarea.viene_de_un_corte(motivo_del_corte())
+    await tarea.en_hilo(alm.limpiar_parciales)
     # Al arrancar (p. ej. tras un apagón) se comprueba que cada foto lista siga siendo la que se guardó; si no, se rehace
-    for ident, placa in await bucle.run_in_executor(ejecutor, finales_danadas, alm.sumas_procesadas()):
+    for ident, placa in await tarea.en_hilo(finales_danadas, alm.sumas_procesadas()):
         print(f"Fotos para Marketplace: {placa}/{ident[:8]} estaba dañada o faltaba; se prepara de nuevo.", flush=True)
         alm.guardar_procesado(placa, ident, None)
 
     def avisar_etapa(placa: str, ident: str):
         """Lo llama la cadena desde su hilo al EMPEZAR cada operación: el progreso que ve la app es el real."""
         def aviso_de(progreso: dict):
+            tarea.sigue()
+
             def en_el_bucle():
                 if ident in alm.progreso:  # todavía se está haciendo
                     alm.progreso[ident] = progreso
-                    tarea = bucle.create_task(difundir_progreso(app, placa, ident, progreso))
-                    avisos.add(tarea)
-                    tarea.add_done_callback(avisos.discard)
+                    envio = bucle.create_task(difundir_progreso(app, placa, ident, progreso))
+                    avisos.add(envio)
+                    envio.add_done_callback(avisos.discard)
             bucle.call_soon_threadsafe(en_el_bucle)
         return aviso_de
     avisos: set = set()  # referencias: asyncio no retiene las tareas sueltas
     try:
         while True:
-          try:
+            tarea.sigue()
             pendientes = alm.fotos_por_procesar(10)
             if not pendientes:
+                alm.trabajando = False
                 aviso.clear()
-                await anunciar_pausa(app, MODELO_DANADO if alm.esperan_modelo else None)
-                await bucle.run_in_executor(ejecutor, ctx.cache.conservar, alm.shas_vigentes())
-                await bucle.run_in_executor(ejecutor, ctx.liberar_todo)
+                await tarea.en_hilo(ctx.cache.conservar, alm.shas_vigentes())
+                await tarea.en_hilo(ctx.liberar_todo)
+                faltan = alm.cuentas_procesado()["pendientes"]  # esperan su próximo intento
+                if not faltan or alm.esperan:  # esperar un recurso es funcionar bien; esperar el próximo intento, todavía no
+                    await tarea.avanza()
+                await poner_pausa(app, next((m for *_, m in alm.esperan.values()), None))
+                dormir = 60 if faltan else 300
+                tarea.sigue(dormir + tareas.SIN_SENALES_S)
                 try:
-                    await asyncio.wait_for(aviso.wait(), 60 if alm.esperan_modelo else 300)
+                    await asyncio.wait_for(aviso.wait(), dormir)
                 except TimeoutError:
                     pass
                 continue
             for ident, placa in pendientes:
-                while motivo := await bucle.run_in_executor(ejecutor, proc.freno, alm.carpeta, alm.pausa_procesado is not None, ctx.memoria_minima()):
+                tarea.sigue()
+                while motivo := await tarea.en_hilo(proc.freno, alm.carpeta, alm.pausa_procesado is not None, ctx.memoria_minima()):
                     if alm.pausa_procesado is None:
-                        await bucle.run_in_executor(ejecutor, ctx.liberar_todo)  # que la espera no ocupe memoria
-                    await anunciar_pausa(app, motivo)
+                        await tarea.en_hilo(ctx.liberar_todo)  # que la espera no ocupe memoria
+                    await tarea.avanza()
+                    await poner_pausa(app, motivo)
+                    tarea.sigue()
                     await asyncio.sleep(30)
-                await anunciar_pausa(app, MODELO_DANADO if alm.esperan_modelo else None)
+                alm.trabajando = True
+                await poner_pausa(app, None)
                 antes = alm.procesado_de(placa, ident)
                 sha, inicio = alm.sha_de(placa, ident), time.monotonic()
-                hecho = await bucle.run_in_executor(ejecutor, ctx.cache.usar_final, sha, alm.firma_procesado, alm.ruta_procesada(placa, ident))
+                hecho = await tarea.en_hilo(ctx.cache.usar_final, sha, alm.firma_procesado, alm.ruta_procesada(placa, ident))
                 if hecho:
                     valor = {"firma": alm.firma_procesado, "estado": "lista", **hecho, "reutilizada": True,
                              "msReutilizada": round((time.monotonic() - inicio) * 1000), "momento": ahora_iso()}
@@ -1836,6 +1934,7 @@ async def procesar_fotos(app: web.Application):
                         await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
                     else:
                         alm.ruta_procesada(placa, ident).unlink(missing_ok=True)
+                    await tarea.avanza()
                     continue
                 previos = int(antes.get("intentos") or 0) if antes.get("firma") == alm.firma_procesado and antes.get("estado") == "error" else 0
                 cortada = antes.get("error") == INTERRUMPIDA
@@ -1849,26 +1948,30 @@ async def procesar_fotos(app: web.Application):
                         raise FileNotFoundError("falta el archivo original")
                     firma = alm.firma_procesado
                     alm.progreso[ident] = {"etapa": "abriendo", "texto": proc.ETAPAS["abriendo"]}
-                    r = await bucle.run_in_executor(ejecutor, proc.procesar, origen, destino, pasos, ctx, avisar_etapa(placa, ident))
+                    r = await tarea.en_hilo(proc.procesar, origen, destino, pasos, ctx, avisar_etapa(placa, ident))
                     if sha and r["original"] != sha:  # nunca debería pasar: se dice, y ese resultado no se comparte
                         print(f"ATENCIÓN: la original {placa}/{ident[:8]} no es la que se recibió (su SHA-256 cambió).", flush=True)
                     else:
-                        await bucle.run_in_executor(ejecutor, ctx.cache.guardar_final, sha, firma, destino, r)
+                        await tarea.en_hilo(ctx.cache.guardar_final, sha, firma, destino, r)
                     valor = {"firma": firma, "estado": "lista", **r, "momento": ahora_iso()}
-                    alm.esperan_modelo.pop(ident, None)
-                except (asyncio.CancelledError, proc.Interrumpido):  # el servidor se apaga: no cuenta como un intento fallido
-                    alm.guardar_procesado(placa, ident, antes or None)
+                    alm.esperan.pop(ident, None)
+                except (asyncio.CancelledError, proc.Interrumpido):
+                    if tarea.atascada:  # esta foto dejó el hilo sin responder: cuenta como un fallo suyo (a la tercera se deja)
+                        alm.guardar_procesado(placa, ident, {"firma": alm.firma_procesado, "estado": "error", "error": "se quedó sin responder",
+                                                             "intentos": intentos, "cuando": time.time()})
+                    else:  # el servidor se apaga: no cuenta como un intento fallido
+                        alm.guardar_procesado(placa, ident, antes or None)
                     raise asyncio.CancelledError from None
-                except enc.ErrorModelo as ex:  # el modelo no cargó: no es culpa de la foto
-                    alm.guardar_procesado(placa, ident, antes or None)
-                    veces = alm.esperan_modelo.get(ident, (0, 0))[1] + 1
-                    alm.esperan_modelo[ident] = (time.time() + min(3600, 60 * veces), veces)
-                    print(f"Fotos para Marketplace: {placa}/{ident[:8]} espera un modelo ({ex}); se reintenta en {min(60, veces)} min.", flush=True)
-                    await bucle.run_in_executor(ejecutor, ctx.liberar_todo)
-                    await anunciar_pausa(app, MODELO_DANADO)
-                    await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
-                    continue
                 except Exception as ex:
+                    causa, veces = tareas.causa_de(ex), alm.esperan.get(ident, (0, 0, ""))[1] + 1
+                    if causa in SIN_RECURSO and (causa != "memoria" or veces < MAX_SIN_RECURSO):  # no es culpa de la foto: espera y no gasta intentos
+                        alm.guardar_procesado(placa, ident, antes or None)
+                        alm.esperan[ident] = (time.time() + min(3600, 60 * veces), veces, SIN_RECURSO[causa])
+                        print(f"Fotos para Marketplace: {placa}/{ident[:8]} espera ({causa}: {ex}); se reintenta en {min(60, veces)} min.", flush=True)
+                        await tarea.en_hilo(ctx.liberar_todo)
+                        await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
+                        continue
+                    alm.esperan.pop(ident, None)
                     print(f"Fotos para Marketplace: no se pudo {placa}/{ident[:8]} (intento {intentos}): {ex}", flush=True)
                     valor = {"firma": alm.firma_procesado, "estado": "error", "error": str(ex)[:200], "intentos": intentos, "cuando": time.time()}
                 finally:
@@ -1877,15 +1980,10 @@ async def procesar_fotos(app: web.Application):
                     await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
                 else:
                     destino.unlink(missing_ok=True)  # la foto se quitó mientras se procesaba
+                await tarea.avanza()
                 await asyncio.sleep(0.2)
-          except asyncio.CancelledError:
-            raise
-          except Exception:  # base ocupada, disco lleno…: la tarea no muere
-            traceback.print_exc()
-            await asyncio.sleep(30)
     finally:
-        ctx.detener.set()  # la operación en curso termina y ahí se corta: el apagado no espera a toda la foto
-        ejecutor.shutdown(wait=False, cancel_futures=True)
+        alm.trabajando = False
 
 
 async def ver_foto_marketplace(request: web.Request):
@@ -1941,18 +2039,10 @@ async def ver_automatizacion(request: web.Request):
     """Estado de la automatización para la app: la cadena (pasos y avisos), cuántas fotos están listas y la recepción."""
     app, alm = request.app, request.app[CLAVE_APP]
     cadena = app[CLAVE_CADENA]
-    cuentas = {"listas": 0, "pendientes": 0, "errores": 0, "personasVisibles": 0, "personasQuitadas": 0}
-    if cadena:
-        for (placa,) in alm.db.execute("SELECT DISTINCT placa FROM fotos").fetchall():
-            for f in alm.fotos(placa):
-                p = f.get("procesada") or {}
-                cuentas[{"lista": "listas", "error": "errores"}.get(p.get("estado"), "pendientes")] += 1
-                cuentas["personasVisibles"] += p.get("personasVisibles") or 0
-                cuentas["personasQuitadas"] += p.get("personasQuitadas") or 0
     return json_r({"cadena": {"activa": bool(cadena), "firma": alm.firma_procesado, "pasos": proc.describir(*cadena) if cadena else []},
-                   "pausa": alm.pausa_procesado,
+                   "procesamiento": procesamiento(app), "tareas": {n: t.resumen() for n, t in app[CLAVE_TAREAS].items()},
                    "cache": {**cadena[1].cache.tamano(), **alm.tiempos_procesado()} if cadena else None,
-                   "fotos": cuentas, "entrada": ent.resumen(alm.db, app[CLAVE_VIGILANTE])})
+                   "fotos": alm.cuentas_procesado(), "entrada": ent.resumen(alm.db, app[CLAVE_VIGILANTE])})
 
 
 # ── Recepción desde la carpeta compartida (entrada.py) ────────────────────────────────────────────────────────────
@@ -1989,7 +2079,8 @@ async def recibir_archivo(app: web.Application, a: "ent.Archivo") -> str:
     if a.tamano > MAX_BYTES_ENTRADA:
         ent.anotar(alm.db, a, "no-valida", placa, detalle="más de 25 MB")
         return "no-valida"
-    original = await asyncio.get_running_loop().run_in_executor(None, a.ruta.read_bytes)
+    tarea = app[CLAVE_TAREAS].get("carpeta")
+    original = await asyncio.get_running_loop().run_in_executor(tarea.hilo if tarea else None, a.ruta.read_bytes)
     sha = hashlib.sha256(original).hexdigest()
     if ya := ent.ya_recibida(alm.db, placa, sha):
         ent.anotar(alm.db, a, "repetida", placa, sha, ya)
@@ -2036,26 +2127,26 @@ async def recibir_archivo(app: web.Application, a: "ent.Archivo") -> str:
 _tareas_sueltas: set[asyncio.Task] = set()
 
 
-async def vigilar_entrada(app: web.Application):
+async def vigilar_entrada(app: web.Application, tarea: "tareas.TareaDeFondo"):
     """Cada 15 s mira la carpeta compartida y recibe lo que ya terminó de copiarse, en el orden en que se tomó."""
     vig, alm = app[CLAVE_VIGILANTE], app[CLAVE_APP]
-    bucle = asyncio.get_running_loop()
     while True:
+        tarea.sigue()
         try:
             if vig.activa():
-                for a in await bucle.run_in_executor(None, vig.listos, alm.db):
+                for a in await tarea.en_hilo(vig.listos, alm.db):
+                    tarea.sigue()
                     try:
                         r = await recibir_archivo(app, a)
                         print(f"Carpeta compartida: {a.relativa} → {r}", flush=True)
                     except Exception as ex:  # una foto que falla no frena las demás (se reintenta en la próxima vuelta)
                         print(f"Carpeta compartida: {a.relativa} falló: {ex}", flush=True)
                         ent.anotar(alm.db, a, "error", detalle=str(ex)[:200])
-                vig.ultimo_error = None
-        except asyncio.CancelledError:
-            raise
         except Exception as ex:
-            vig.ultimo_error = str(ex)[:200]
-            traceback.print_exc()
+            vig.ultimo_error = str(ex)[:200]  # se ve en la app aunque la tarea se esté recuperando
+            raise
+        vig.ultimo_error = None
+        await tarea.avanza()
         await asyncio.sleep(ent.CADA_S)
 
 
@@ -2230,7 +2321,7 @@ async def tiempo_real(request: web.Request):
             return ws
     clientes = request.app[CLAVE_CLIENTES]
     clientes.add(ws)
-    await ws.send_json({"tipo": "hola", "revision": request.app[CLAVE_APP].revision(), "conectados": len(clientes), "pausa": request.app[CLAVE_APP].pausa_procesado})
+    await ws.send_json({"tipo": "hola", "revision": request.app[CLAVE_APP].revision(), "conectados": len(clientes), "procesamiento": procesamiento(request.app)})
     try:
         async for msg in ws:
             if msg.type == WSMsgType.TEXT and msg.data == "ping":
@@ -2258,18 +2349,27 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     app[CLAVE_AVISO_PROCESADO] = asyncio.Event()
     app[CLAVE_VIGILANTE] = ent.Vigilante(entrada) if entrada else None
     app[CLAVE_CONSULTAR_NUEVOS] = actualizar_diario
+    app[CLAVE_TAREAS] = {}
+    app[CLAVE_ANUNCIADO] = {}
 
     async def al_iniciar(a: web.Application):
         a[CLAVE_FUENTES] = Fuentes(sesion or ClientSession())
-        a[CLAVE_TAREA_ENCUADRE] = asyncio.create_task(encuadrar_pendientes(a)) if a[CLAVE_ENCUADRADOR] else None
-        a[CLAVE_TAREA_ACTUALIZAR] = asyncio.create_task(actualizar_catalogo(a)) if actualizar_diario else None
-        a[CLAVE_TAREA_PROCESADO] = asyncio.create_task(procesar_fotos(a)) if a[CLAVE_CADENA] else None
-        a[CLAVE_TAREA_ENTRADA] = asyncio.create_task(vigilar_entrada(a)) if a[CLAVE_VIGILANTE] else None
+        def de_fondo(nombre: str, trabajo, **mas):
+            t = tareas.TareaDeFondo(nombre, lambda t: trabajo(a, t), al_cambiar=lambda: anunciar_estado(a), al_atascarse=lambda t: reiniciar_por_atasco(a, t), **mas)
+            a[CLAVE_TAREAS][nombre] = t
+            t.encender()
+        if a[CLAVE_ENCUADRADOR]:
+            de_fondo("encuadre", encuadrar_pendientes)
+        if actualizar_diario:
+            de_fondo("placas", actualizar_catalogo)
+        if a[CLAVE_CADENA]:
+            ctx = a[CLAVE_CADENA][1]
+            de_fondo("fotos", procesar_fotos, soltar=ctx.detener.set, liberar=ctx.liberar_todo, al_abrir_hilo=proc.prioridad_baja)
+        if a[CLAVE_VIGILANTE]:
+            de_fondo("carpeta", vigilar_entrada)
 
     async def al_cerrar(a: web.Application):
-        for clave in (CLAVE_TAREA_ENCUADRE, CLAVE_TAREA_ACTUALIZAR, CLAVE_TAREA_PROCESADO, CLAVE_TAREA_ENTRADA):
-            if a.get(clave):
-                a[clave].cancel()
+        await asyncio.gather(*(t.apagar() for t in a[CLAVE_TAREAS].values()))  # cada una deja su foto «por hacer» antes de cerrar la base
         if a[CLAVE_CADENA]:
             a[CLAVE_CADENA][1].cache.cerrar()
         for ws in list(a[CLAVE_CLIENTES]):
@@ -2360,3 +2460,4 @@ if __name__ == "__main__":
 """)
     # AP_HOST=127.0.0.1: solo dentro del equipo (el servidor aparte del ensayo de restauración de respaldos.py)
     web.run_app(app, host=os.environ.get("AP_HOST", "0.0.0.0"), port=PUERTO, print=None)
+    tareas.cerrar_hilos(app[CLAVE_TAREAS].values())

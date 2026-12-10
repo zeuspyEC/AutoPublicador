@@ -31,7 +31,7 @@ const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-
     await p.type('#lista-placas', LISTA)
     exigir((await texto('#t-agregar ~ .aviso')).includes('esto no es una placa'), 'avisa la línea que no entiende')
     exigir(await boton('Agregar 4 vehículos'), 'reconoce 4 placas con precio («->», «:», «$2,800», espacio)')
-    await p.waitForFunction(() => /agregados|consultadas/.test(document.body.textContent), { timeout: 240000 })
+    await p.waitForFunction(() => /vehículos? agregados? con|de \d+ placas consultadas/.test(document.body.textContent), { timeout: 240000 })
     const precios = await p.$$eval('.item-precio', (x) => x.map((e) => e.textContent))
     exigir(JSON.stringify(precios) === JSON.stringify(['$1.250', '$2.800', '$3.990', '$6.500']), `precios leídos y ordenados de menor a mayor (${precios.join(', ')})`)
     const nombres = await p.$$eval('.item-nombre', (x) => x.map((e) => e.textContent))
@@ -58,9 +58,10 @@ const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-
     await subir.uploadFile(...[1, 2, 3, 4].map((i) => path.resolve(__dirname, `fotos/prueba-${i}.jpg`)))
     await p.waitForFunction(() => document.querySelectorAll('.miniaturas li').length === 4, { timeout: 20000 })
     exigir((await texto('.miniaturas li.principal')).includes('Principal'), '4 fotos a la vez: la primera es la principal')
-    const tercera = await p.$eval('.miniaturas li:nth-child(3) img', (i) => i.src)
+    // Por su identificador: la dirección cambia sola cuando llega la foto mejorada
+    const tercera = await p.$eval('.miniaturas li:nth-child(3) img', (i) => /[0-9a-f]{32}/.exec(i.src)?.[0] ?? i.src)
     await p.evaluate(() => document.querySelectorAll('.miniaturas li')[2].querySelector('button[aria-label="Hacer principal"]').click())
-    await p.waitForFunction((s) => document.querySelector('.miniaturas li.principal img')?.src === s, { timeout: 5000 }, tercera)
+    await p.waitForFunction((s) => document.querySelector('.miniaturas li.principal img')?.src.includes(s), { timeout: 5000 }, tercera)
       .then(() => exigir(true, '«Hacer principal» cambia la foto de la ficha'), () => exigir(false, '«Hacer principal» cambia la foto de la ficha'))
     await p.waitForFunction(() => document.querySelector('.h-foto:not(.sin-foto) img') && document.querySelector('.h-galeria'), { timeout: 15000 })
     exigir((await p.$$('.h-galeria .h-fotos figure')).length === 3, 'hoja de fotos con las otras 3 (detrás de su ficha)')
@@ -87,7 +88,8 @@ const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-
     await foto('editor')
 
     // 4) Cliente y marca en la portada
-    await p.type('.exportar .campo input', 'Juan Pérez')
+    await p.evaluate(() => [...document.querySelectorAll('.para-quien label')].find((l) => l.textContent.includes('Para un cliente')).querySelector('input').click())
+    await (await p.waitForSelector('.exportar input[placeholder^="Ej.: Juan"]')).type('Juan Pérez')
     const portada = await texto('.h-portada')
     exigir(portada.includes('Juan Pérez'), 'portada con el nombre del cliente')
     exigir(portada.includes('098 765 4321') && !portada.includes('Vendedor de Prueba'), 'portada con el número y SIN el nombre del vendedor')

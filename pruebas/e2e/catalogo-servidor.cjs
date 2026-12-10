@@ -51,7 +51,7 @@ const URL_SERVIDOR = `http://localhost:${PUERTO}`
     // 2) Placas reales: PCQ5678 tiene revisiones en la AMT de Quito (kilometraje)
     await p.type('#lista-placas', `PCQ5678 -> 12.900\n${AUTO} -> 3.990`)
     await p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.startsWith('Agregar 2')).click())
-    exigir(await esperar(p, () => /agregados|consultadas/.test(document.body.textContent), null, 240000), 'dos placas consultadas desde el servidor propio')
+    exigir(await esperar(p, () => /vehículos? agregados? con|de \d+ placas consultadas/.test(document.body.textContent), null, 240000), 'dos placas consultadas desde el servidor propio')
     const ficha = await p.evaluate(() => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes('PCQ5678'))?.textContent ?? '')
     exigir(/Kilometraje[\d.]+ km \(RTV \d{2}\/\d{4}\)/.test(ficha), 'kilometraje de la última revisión técnica (AMT)')
     exigir(/Uso promedio[\d.]+ km por año/.test(ficha), 'uso promedio por año según las revisiones técnicas')

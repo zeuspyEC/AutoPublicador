@@ -1052,6 +1052,346 @@ class Entrada(unittest.TestCase):
             db.close()
 
 
+class MismosModelos(unittest.TestCase):
+    def test_el_comando_baja_los_modelos_que_el_servidor_espera(self):
+        import re
+        import encuadre
+        import procesado as pr
+        texto = (Path(s.__file__).parent / "android" / "autopublicador").read_text(encoding="utf-8")
+        baja = dict(re.findall(r'^MODELO_(\w+)_SHA256="([0-9a-f]{64})"', texto, re.M))
+        self.assertEqual(baja, {"ENCUADRE": encuadre.MODELO_SHA256, "RELLENO": pr.RELLENO_SHA256, "PERSONAS": pr.DETECTOR_PERSONAS_SHA256,
+                                "SAM_ENCODER": pr.SEGMENTADOR_SHA256["encoder.onnx"], "SAM_DECODER": pr.SEGMENTADOR_SHA256["decoder.onnx"]})
+
+
+class VigilanteDeTareas(unittest.IsolatedAsyncioTestCase):
+    """tareas.py: una tarea nunca muere callada, nunca corre dos veces a la vez y dice por qué falló."""
+
+    def setUp(self):
+        from unittest import mock
+        import tareas
+        self.t = tareas
+        p = mock.patch.multiple(tareas, ESPERAS_S=(0.01, 0.01, 0.01), SIN_SENALES_S=0.3, GRACIA_S=0.2, REVISAR_S=0.02)
+        p.start()
+        self.addCleanup(p.stop)
+        self.atascos = 0
+        self.vistos = []
+
+    def tarea(self, trabajo, **mas):
+        async def cambio():
+            self.vistos.append(t.estado)
+
+        async def atasco(_):
+            self.atascos += 1
+        t = self.t.TareaDeFondo("prueba", trabajo, al_cambiar=cambio, al_atascarse=atasco, **mas)
+        self.addAsyncCleanup(t.apagar)
+        return t
+
+    async def hasta(self, f, s=5):
+        import asyncio
+        for _ in range(int(s / 0.01)):
+            if f():
+                return
+            await asyncio.sleep(0.01)
+        self.fail(f"no llegó: {self.vistos}")
+
+    async def test_si_falla_o_termina_sola_se_anota_se_avisa_y_sigue(self):
+        import asyncio
+        for final, causa in ((OSError(28, "No space left on device"), "espacio"), (MemoryError(), "memoria"), (KeyError("x"), "inesperado"), (None, "inesperado")):
+            self.vistos.clear()
+
+            async def trabajo(t):
+                if t.encendidas == 1:
+                    if final:
+                        raise final
+                    return
+                await t.avanza()
+                await asyncio.sleep(0.1)
+                t.sigue(60)
+                await asyncio.sleep(60)
+            t = self.tarea(trabajo)
+            t.encender()
+            with self.assertRaises(RuntimeError, msg="una sola ejecución por tarea"):
+                t.encender()
+            await self.hasta(lambda: t.estado == "activa" and t.encendidas == 2)
+            self.assertEqual([x["causa"] for x in t.sucesos], [causa, "recuperada"])
+            self.assertEqual(self.vistos, ["activa", "recuperando", "activa"])
+
+    async def test_si_falla_siempre_lo_dice_y_lo_sigue_intentando(self):
+        async def trabajo(t):
+            raise sqlite3.OperationalError("database is locked")
+        t = self.tarea(trabajo)
+        t.encender()
+        await self.hasta(lambda: t.encendidas > 4)
+        self.assertEqual((t.estado, t.causa, self.vistos[:4]), ("fallida", "base", ["activa", "recuperando", "recuperando", "fallida"]))
+
+    async def test_bloqueada_esperando_se_corta_y_sigue_sin_reiniciar_nada(self):
+        import asyncio
+
+        async def trabajo(t):
+            if t.encendidas == 1:
+                await asyncio.Event().wait()
+            await t.avanza()
+            t.sigue(60)
+            await asyncio.sleep(60)
+        t = self.tarea(trabajo)
+        t.encender()
+        await self.hasta(lambda: t.encendidas == 2 and t.estado == "activa")
+        self.assertEqual(([x["causa"] for x in t.sucesos], self.atascos), (["bloqueo", "recuperada"], 0))
+
+    async def test_hilo_atascado_nunca_hay_dos_a_la_vez(self):
+        import asyncio
+        import threading
+        suelta, a_la_vez, maximo = threading.Event(), [0], [0]
+
+        def operacion():
+            a_la_vez[0] += 1
+            maximo[0] = max(maximo[0], a_la_vez[0])
+            suelta.wait(10)
+            a_la_vez[0] -= 1
+
+        async def trabajo(t):
+            await t.en_hilo(operacion)
+            await t.avanza()
+            t.sigue(60)
+            await asyncio.sleep(60)
+        self.addCleanup(suelta.set)
+        t = self.tarea(trabajo)
+        t.encender()
+        await self.hasta(lambda: t.estado == "bloqueada")
+        await asyncio.sleep(0.5)
+        self.assertEqual((t.encendidas, self.atascos, maximo[0]), (1, 1, 1), "con el hilo ocupado no se enciende otra")
+        suelta.set()
+        await self.hasta(lambda: t.estado == "activa" and t.encendidas == 2)
+        self.assertEqual(maximo[0], 1)
+
+    def test_un_hilo_atascado_no_deja_el_proceso_vivo_al_apagar(self):
+        import subprocess
+        import sys
+        codigo = """
+import asyncio, threading, tareas
+async def nada(*_): pass
+async def trabajo(t): await t.en_hilo(threading.Event().wait)
+async def main():
+    t = tareas.TareaDeFondo("prueba", trabajo, al_cambiar=nada, al_atascarse=nada)
+    t.encender(); await asyncio.sleep(0.3); await t.apagar(); return t
+t = asyncio.run(main()); tareas.cerrar_hilos([t], 0.5); print("no llega")
+"""
+        r = subprocess.run([sys.executable, "-X", "utf8", "-c", codigo], cwd=Path(s.__file__).parent, capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "Tarea «prueba»: su hilo no suelta; el proceso se cierra igual."), r.stderr)
+
+    def test_la_causa_mira_el_error_de_origen(self):
+        import encuadre
+        try:
+            try:
+                raise RuntimeError("[ONNXRuntimeError] : Failed to allocate memory for requested buffer of size 1")
+            except RuntimeError as ex:
+                raise encuadre.ErrorModelo("relleno") from ex
+        except encuadre.ErrorModelo as ex:
+            self.assertEqual(self.t.causa_de(ex), "memoria")
+        self.assertEqual(self.t.causa_de(encuadre.ErrorModelo("no es el modelo esperado")), "modelo")
+        self.assertEqual(self.t.causa_de(sqlite3.OperationalError("database or disk is full")), "espacio")
+        self.assertEqual(self.t.causa_de(ValueError("x")), "inesperado")
+
+
+class LasCuatroTareas(AioHTTPTestCase):
+    """Las cuatro tareas reales del servidor: se caen, se sabe por qué, la app se entera y vuelven solas sin repetir nada."""
+
+    async def get_application(self):
+        from unittest import mock
+        import cache_fotos
+        import procesado as pr
+        import tareas
+        if not pr.disponible():
+            self.skipTest("sin Pillow/numpy")
+        for p in (mock.patch.multiple(tareas, ESPERAS_S=(0.05, 0.05, 0.05), SIN_SENALES_S=1.0, GRACIA_S=0.3, REVISAR_S=0.02),
+                  mock.patch.multiple(s, ESPERA_PLACAS_S=0, PAUSA_ENTRE_PLACAS_S=0), mock.patch.object(s, "actualizar_una", mock.AsyncMock(return_value=True))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        (base / "entrada").mkdir()
+        ctx = contexto_de_prueba()
+        ctx.cache = cache_fotos.CacheFotos(base / "cache-procesado")
+        self.fallo_encuadre = []
+
+        def analizar(_):
+            if self.fallo_encuadre:
+                raise self.fallo_encuadre.pop()
+            return None
+        self.fallos = {"fotos": ("limpiar_parciales", FileNotFoundError("a.parcial")), "placas": ("unidades", sqlite3.OperationalError("database is locked"))}
+        for n, (metodo, ex) in self.fallos.items():  # solo la primera vez
+            real = getattr(s.Almacen, metodo)
+            quedan = [ex]
+
+            def con_fallo(alm, *a, _real=real, _quedan=quedan, **k):
+                if _quedan:
+                    raise _quedan.pop()
+                return _real(alm, *a, **k)
+            p = mock.patch.object(s.Almacen, metodo, con_fallo)
+            p.start()
+            self.addCleanup(p.stop)
+        app = s.crear_app(base / "datos", encuadrador=analizar, actualizar_diario=True, cadena=(pr.pasos_activos({}), ctx), entrada=base / "entrada")
+        listos, quedan = app[s.CLAVE_VIGILANTE].listos, [OSError(28, "No space left on device")]
+
+        def listos_con_fallo(*a):
+            if quedan:
+                raise quedan.pop()
+            return listos(*a)
+        app[s.CLAVE_VIGILANTE].listos = listos_con_fallo
+        self.clave = app[s.CLAVE_ACCESO]
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.tmp.cleanup()
+
+    def h(self):
+        return {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io"}
+
+    async def hasta(self, f, s=10):
+        import asyncio
+        for _ in range(int(s / 0.02)):
+            if f():
+                return
+            await asyncio.sleep(0.02)
+        self.fail(json.dumps({n: t.resumen() for n, t in self.app[globals()["s"].CLAVE_TAREAS].items()}, ensure_ascii=False))
+
+    async def test_caen_las_cuatro_y_vuelven(self):
+        t, alm = self.app[s.CLAVE_TAREAS], self.app[s.CLAVE_APP]
+        self.assertEqual(sorted(t), ["carpeta", "encuadre", "fotos", "placas"])
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-06"}, headers=self.h())
+        self.fallo_encuadre.append(MemoryError("bad allocation"))
+        f = alm.agregar_foto("ABC1234", foto_de_prueba(1000, 750), 1000, 750)
+        self.app[s.CLAVE_AVISO_ENCUADRE].set()
+        self.app[s.CLAVE_AVISO_PROCESADO].set()
+        await self.hasta(lambda: all(x.estado == "activa" and x.encendidas == 2 for x in t.values()))
+        self.assertEqual({n: [y["causa"] for y in x.sucesos] for n, x in t.items()}, {"fotos": ["inesperado", "recuperada"], "placas": ["base", "recuperada"],
+                                                                                    "encuadre": ["memoria", "recuperada"], "carpeta": ["espacio", "recuperada"]})
+        await self.hasta(lambda: alm.procesado_de("ABC1234", f["id"]).get("estado") == "lista")
+        e = alm.db.execute("SELECT encuadre FROM fotos").fetchone()[0]
+        self.assertNotIn("error", json.loads(e), "sin memoria no es culpa de la foto: se volvió a analizar")
+
+    async def test_el_servidor_responde_pero_dice_la_verdad_de_las_fotos(self):
+        import asyncio
+        t, alm = self.app[s.CLAVE_TAREAS]["fotos"], self.app[s.CLAVE_APP]
+        await self.hasta(lambda: t.estado == "activa" and t.encendidas == 2)
+
+        async def salud():
+            j = await (await self.client.get("/salud")).json()
+            return j["ok"], j["procesamiento"]["estado"], j["tareas"]["fotos"]
+        await self.hasta(lambda: s.procesamiento(self.app)["estado"] == "alDia")
+        self.assertEqual(await salud(), (True, "alDia", "activa"))
+        ws = await self.client.ws_connect("/ws")
+        await ws.send_json({"tipo": "clave", "clave": self.clave})
+        self.assertEqual((await ws.receive_json(timeout=5))["procesamiento"]["estado"], "alDia")
+        real, quedan = alm.fotos_por_procesar, [1, 1, 1, 1]
+
+        def rota(*a):
+            if quedan:
+                quedan.pop()
+                raise RuntimeError("algo raro")
+            return real(*a)
+        alm.fotos_por_procesar = rota
+        self.app[s.CLAVE_AVISO_PROCESADO].set()
+        await self.hasta(lambda: t.estado == "fallida")
+        self.assertEqual(await salud(), (True, "fallido", "fallida"), "el servidor atiende; las fotos no avanzan")
+        await self.hasta(lambda: t.estado == "activa")
+        estados = []
+        while "alDia" not in estados:
+            estados.append((await ws.receive_json(timeout=5)).get("procesamiento", {}).get("estado"))
+        self.assertEqual([x for x in estados if x], ["recuperando", "fallido", "alDia"], "la app se entera de cada cambio sin preguntar")
+        await ws.close()
+        await asyncio.sleep(0)
+
+    async def test_sin_memoria_la_foto_espera_y_no_gasta_intentos(self):
+        import procesado as pr
+        alm = self.app[s.CLAVE_APP]
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-06"}, headers=self.h())
+        real, sin = pr.procesar, [True]
+        pr.procesar = lambda *a, **k: (_ for _ in ()).throw(MemoryError()) if sin[0] else real(*a, **k)
+        try:
+            f = alm.agregar_foto("ABC1234", foto_de_prueba(1000, 750), 1000, 750)
+            self.app[s.CLAVE_AVISO_PROCESADO].set()
+            await self.hasta(lambda: s.procesamiento(self.app)["estado"] == "pausado")
+            self.assertEqual((alm.procesado_de("ABC1234", f["id"]), s.procesamiento(self.app)["texto"]), ({}, s.SIN_RECURSO["memoria"]))
+            for n in range(2, s.MAX_SIN_RECURSO + 1):  # siempre la misma foto: al final es un fallo de ella, no una espera eterna
+                alm.esperan[f["id"]] = (0, *alm.esperan[f["id"]][1:])
+                self.app[s.CLAVE_AVISO_PROCESADO].set()
+                await self.hasta(lambda: alm.esperan.get(f["id"], (0, n))[1] == n)
+            await self.hasta(lambda: alm.procesado_de("ABC1234", f["id"]).get("intentos") == 1)
+        finally:
+            pr.procesar = real
+
+    async def test_una_foto_que_bloquea_el_hilo(self):
+        """Se detecta, no corre otra encima, cuenta como fallo de esa foto y al soltarse termina bien, con la original intacta."""
+        import threading
+        import procesado as pr
+        alm, t = self.app[s.CLAVE_APP], self.app[s.CLAVE_TAREAS]["fotos"]
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-06"}, headers=self.h())
+        real, suelta, corridas, dentro = pr.procesar, threading.Event(), [], [0]
+        self.addCleanup(suelta.set)
+
+        def procesar(*a, **k):
+            dentro[0] += 1
+            corridas.append(dentro[0])
+            try:
+                if len(corridas) == 1:
+                    suelta.wait(20)
+                return real(*a, **k)
+            finally:
+                dentro[0] -= 1
+        pr.procesar = procesar
+        try:
+            f = alm.agregar_foto("ABC1234", foto_de_prueba(1000, 750), 1000, 750)
+            self.app[s.CLAVE_AVISO_PROCESADO].set()
+            await self.hasta(lambda: t.estado == "bloqueada")
+            d = alm.procesado_de("ABC1234", f["id"])
+            self.assertEqual((d["error"], d["intentos"], len(corridas)), ("se quedó sin responder", 1, 1))
+            p = s.procesamiento(self.app)
+            self.assertEqual((p["estado"], p["causa"]), ("fallido", "bloqueo"))
+            suelta.set()
+            alm.guardar_procesado("ABC1234", f["id"], {**d, "cuando": 0})  # sin esperar el minuto entre intentos
+            await self.hasta(lambda: alm.procesado_de("ABC1234", f["id"]).get("estado") == "lista")
+            self.assertEqual(corridas, [1, 1], "nunca dos a la vez, y solo una repetición")
+            self.assertEqual(s.sha256_archivo(alm.ruta_foto("ABC1234", f["id"])), f["sha256"])
+        finally:
+            pr.procesar = real
+
+    async def test_reinicio_por_atasco_con_tope(self):
+        from unittest import mock
+        t = self.app[s.CLAVE_TAREAS]["fotos"]
+        with mock.patch.object(s.os, "_exit") as salir:
+            await s.reiniciar_por_atasco(self.app, t)
+            self.assertEqual(salir.call_count, 0, "sin vigilante que lo vuelva a encender no se apaga")
+            with mock.patch.dict(s.os.environ, {"AP_VIGILADO": "1"}):
+                for _ in range(5):
+                    await s.reiniciar_por_atasco(self.app, t)
+        self.assertEqual([c.args for c in salir.call_args_list], [(s.SALIDA_POR_ATASCO,)] * s.MAX_REINICIOS_DIA)
+
+    async def test_tras_un_corte_se_dice_recuperando_hasta_terminar_la_primera(self):
+        from unittest import mock
+        import procesado as pr
+        alm = self.app[s.CLAVE_APP]
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-06"}, headers=self.h())
+        await self.app[s.CLAVE_TAREAS]["fotos"].apagar()
+        f = alm.agregar_foto("ABC1234", foto_de_prueba(1000, 750), 1000, 750)
+        alm.guardar_procesado("ABC1234", f["id"], {"firma": alm.firma_procesado, "estado": "error", "error": s.INTERRUMPIDA, "intentos": 1, "cuando": 0})
+        estados = []
+
+        async def cambio():
+            estados.append(s.procesamiento(self.app)["estado"])
+        import tareas
+        ctx = self.app[s.CLAVE_CADENA][1]
+        t = tareas.TareaDeFondo("fotos", lambda t: s.procesar_fotos(self.app, t), al_cambiar=cambio, al_atascarse=mock.AsyncMock(), soltar=ctx.detener.set)
+        self.app[s.CLAVE_TAREAS]["fotos"] = t
+        with mock.patch.dict(s.os.environ, {"AP_SALIDA_ANTERIOR": "137"}):
+            t.encender()
+            await self.hasta(lambda: alm.procesado_de("ABC1234", f["id"]).get("estado") == "lista" and t.estado == "activa")
+        self.assertEqual(estados[1:], ["recuperando", "activo"])
+        self.assertIn("código 137", t.sucesos[0]["detalle"])
+        self.assertTrue(pr)
+
+
 class Automatizacion(AioHTTPTestCase):
     """De punta a punta en el servidor: carpeta compartida → vehículo y fotos → cadena en segundo plano → ZIP."""
 
@@ -1278,7 +1618,7 @@ class Automatizacion(AioHTTPTestCase):
             self.app[s.CLAVE_AVISO_PROCESADO].set()
             await dormir(0.5)
             e = await (await self.client.get("/catalogo/automatizacion", headers=self.h())).json()
-            self.assertEqual((e["pausa"], alm.procesado_de("ABC1234", g["id"])), ("El servidor está caliente", {}))
+            self.assertEqual((e["procesamiento"]["estado"], e["procesamiento"]["texto"], alm.procesado_de("ABC1234", g["id"])), ("pausado", "El servidor está caliente", {}))
             caliente[0] = None
             await self.esperar_listas("ABC1234")
             self.assertIsNone(alm.pausa_procesado)
@@ -1296,10 +1636,7 @@ class Automatizacion(AioHTTPTestCase):
         h = alm.agregar_foto("ABC1234", foto_de_prueba(1400, 1050), 1400, 1050)
         self.app[s.CLAVE_AVISO_PROCESADO].set()
         await asyncio.to_thread(entro.wait, 5)
-        tarea = self.app[s.CLAVE_TAREA_PROCESADO]
-        tarea.cancel()
-        with self.assertRaises(asyncio.CancelledError):
-            await tarea
+        await self.app[s.CLAVE_TAREAS]["fotos"].apagar()
         sigue.set()
         self.assertEqual(alm.procesado_de("ABC1234", h["id"]), {})
         self.assertFalse(alm.ruta_procesada("ABC1234", h["id"]).exists())
@@ -1320,7 +1657,7 @@ class Automatizacion(AioHTTPTestCase):
         pr.procesar = procesar
         ws = await self.client.ws_connect("/ws")
         await ws.send_json({"tipo": "clave", "clave": self.clave})
-        self.assertIsNone((await ws.receive_json(timeout=5))["pausa"], "al conectarse, la app ya sabe si está en pausa")
+        self.assertEqual((await ws.receive_json(timeout=5))["procesamiento"]["pendientes"], 2, "al conectarse, la app ya sabe cómo van las fotos")
         try:
             self.app[s.CLAVE_AVISO_PROCESADO].set()
             estado = lambda: {f["id"]: f["procesada"]["estado"] for f in alm.fotos("ABC1234")}
@@ -1330,12 +1667,12 @@ class Automatizacion(AioHTTPTestCase):
                 await asyncio.sleep(0.05)
             self.assertEqual(estado(), {otra["id"]: "lista", con_persona["id"]: "pendiente"})
             avisos = []
-            while "pausa" not in avisos:
-                avisos.append((await ws.receive_json(timeout=5))["tipo"])
+            while "pausado" not in avisos:
+                avisos.append(((await ws.receive_json(timeout=5)).get("procesamiento") or {}).get("estado"))
             e = await (await self.client.get("/catalogo/automatizacion", headers=self.h())).json()
-            self.assertEqual(e["pausa"], s.MODELO_DANADO)
+            self.assertEqual(e["procesamiento"]["texto"], s.MODELO_DANADO)
             roto[0] = False  # se reparó: sigue sola al cumplirse la espera, sin reiniciar
-            alm.esperan_modelo[con_persona["id"]] = (0, 1)
+            alm.esperan[con_persona["id"]] = (0, 1, s.MODELO_DANADO)
             self.app[s.CLAVE_AVISO_PROCESADO].set()
             await self.esperar_listas("ABC1234")
             for _ in range(100):

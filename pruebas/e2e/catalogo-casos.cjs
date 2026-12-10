@@ -49,7 +49,7 @@ const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // 
     await p.reload({ waitUntil: 'networkidle0' })
     await p.type('#lista-placas', `${AUTO} -> 3.990\n${DOS} -> 2.800\n${MOTO} -> 1.250\nGSD5678 -> 6.500\nAAA0001 -> 999\nXXX0000 -> 500`)
     await p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.startsWith('Agregar 6')).click())
-    exigir(await esperar(() => /agregados|consultadas/.test(document.body.textContent), null, 240000), '6 placas agregadas (una solo en la ATM, otra en ninguna fuente)')
+    exigir(await esperar(() => /vehículos? agregados? con|de \d+ placas consultadas/.test(document.body.textContent), null, 240000), '6 placas agregadas (una solo en la ATM, otra en ninguna fuente)')
 
     // Sin ninguna foto: portada + 5 fichas, todas con el recuadro «Pide fotos»
     exigir((await hojas()) === 7, 'sin fotos: portada + 6 fichas, sin hojas de fotos')

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { UNIDAD_VACIA, type Unidad } from './inventario'
-import { camposDistintos, combinar, conProgreso, resumenMarketplace, type Foto } from './repositorio'
+import { camposDistintos, combinar, conProgreso, fotosDetenidas, type Procesamiento, resumenMarketplace, type Foto } from './repositorio'
 
 const u = (cambios: Partial<Unidad> = {}): Unidad => ({ ...UNIDAD_VACIA, placa: 'TST4567', precio: 5000, agregado: '2026-11-29T00:00:00Z', ...cambios })
 
@@ -71,5 +71,19 @@ describe('fotos para Marketplace (v0.35): solo cuentan como listas las que el se
     expect(con[1]).toBe(fotos[1])
     expect(conProgreso(fotos, 'c', paso)).toBe(fotos)
     expect(conProgreso(fotos, 'no-existe', paso)).toBe(fotos)
+  })
+})
+
+describe('estado verdadero de la preparación de fotos', () => {
+  const p = (estado: Procesamiento['estado']) => fotosDetenidas({ estado, texto: 'por qué' })
+  it('solo dice que avanza cuando de verdad avanza', () => {
+    expect([p('activo'), p('alDia')]).toEqual([null, null])
+    expect((['pausado', 'pendiente', 'recuperando', 'fallido', 'apagado'] as const).map((e) => p(e)?.titulo))
+      .toEqual(['Fotos en pausa', 'Fotos en espera', 'Recuperándose', 'Fotos detenidas', 'Fotos sin preparar'])
+    expect([p('fallido')?.grave, p('recuperando')?.grave, p('pausado')?.texto]).toEqual([true, false, 'por qué'])
+  })
+  it('sin conexión no inventa un estado; con un servidor anterior se comporta como antes', () => {
+    expect(fotosDetenidas(null)?.titulo).toBe('Sin conexión')
+    expect(fotosDetenidas(undefined)).toBeNull()
   })
 })

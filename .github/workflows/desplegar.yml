@@ -14,8 +14,9 @@ permissions:
   pages: write
   id-token: write
 
+# Por rama: probar otra rama («Run workflow») no puede cancelar una publicación en curso
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -25,13 +26,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
-          python-version: '3.12'
+          python-version: '3.14' # la del teléfono
           cache: pip
-          cache-dependency-path: servidor-local/requisitos.txt
-      - run: pip install -r servidor-local/requisitos.txt
-      - name: Servidor del teléfono (servidor, panel y respaldos)
+          cache-dependency-path: servidor-local/requisitos*.txt
+      - name: Dependencias (las mismas versiones que el teléfono; si una no está, aquí se detiene)
+        run: pip install --only-binary=:all: -r servidor-local/requisitos.txt -r servidor-local/requisitos-fotos.txt
+      - name: Servidor del teléfono (todas; ninguna obligatoria se puede saltar)
         working-directory: servidor-local
-        run: python -m unittest pruebas_servidor pruebas_sri pruebas_admin pruebas_respaldos pruebas_datos
+        run: python pruebas.py
       - name: Comandos del teléfono (sintaxis; restaurar e importar con datos de prueba)
         run: |
           bash -n servidor-local/android/autopublicador servidor-local/android/arranque.sh servidor-local/android/instalar.sh
@@ -63,6 +65,7 @@ jobs:
 
   desplegar:
     needs: construir
+    if: github.ref == 'refs/heads/main' # otra rama solo se prueba: nunca publica
     runs-on: ubuntu-latest
     environment:
       name: github-pages
