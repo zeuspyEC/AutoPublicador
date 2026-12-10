@@ -395,6 +395,10 @@ reales que quedó resuelto sin romper otra cosa.
 5. **Revisar lo que entra y lo que sale** de la etapa tocada y de sus vecinas, y dejar una prueba que falle si el error vuelve.
 6. **Registrar** la causa en el historial en el mismo commit, diciendo si la solución está aplicada o solo probada.
 
+**Grafo del código (local, en esta PC):** servidor MCP `grafo-codigo` (`code-review-graph` 2.4.0, SQLite en `.code-review-graph/`, fuera de git) para saber quién llama
+a cada función y qué afecta un cambio; a mano, `code-review-graph update` y `code-review-graph query callers_of NOMBRE`. Comprobado contra búsquedas directas. Es un mapa,
+no la prueba: confirmar antes de borrar algo «sin uso». Las decisiones van en estos documentos; el historial de sesiones, en claude-mem.
+
 **Antes de crear un archivo o una función (norma del dueño, 2026-12-10):** buscar si esa función ya existe y, si existe,
 mejorarla ahí; lo que usan varios módulos va en `servidor-local/comun.py` (Python) o `src/servicios`/`src/dominio` (app).
 Al terminar, correr `node herramientas/duplicados/analizar.cjs` y unificar lo nuevo o anotar su motivo en
