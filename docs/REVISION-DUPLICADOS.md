@@ -129,12 +129,15 @@ de la app) y html-to-image como respaldo, que ahora avisa en la consola si se us
 
 ## Revisión de la v0.38 (2026-12-10)
 
-Al agregar la caché y el borrado por etapas se habían repetido funciones. Inventario: 1183 funciones (486 Python), 14 pares parecidos.
+Al agregar la caché y el borrado por etapas se habían repetido funciones. Inventario: 1208 funciones (510 Python), 14 pares parecidos (los mismos antes y después del vigilante de tareas).
 
 | Qué estaba repetido | Dónde estaba | Dónde queda |
 |---|---|---|
 | Suma SHA-256 de un archivo ×3 (y dos lecturas enteras de un modelo en memoria) | `respaldos.py`, `cache_fotos.py` (`suma_de`), `procesado.py` (`modelo_esperado`), `servidor.py` | `comun.sha256_archivo` |
 | Lectura de `/proc/meminfo` ×2 | `admin.py`, `procesado.py` | `comun.memoria_equipo` |
+| Encender, proteger y apagar cada tarea de fondo ×4 (cuatro bucles, cuatro hilos, cuatro formas de fallar) | `servidor.py` | `tareas.TareaDeFondo` |
+| Cuentas de fotos ×2 y estado de la pausa ×3 (servidor, app, comando) | `servidor.py`, `Catalogo.tsx`, `autopublicador` | `cuentas_procesado` y `procesamiento` |
+| Lista de pruebas de Python escrita a mano ×2 | `desplegar.yml`, `verificar.mjs` | `pruebas.py` las descubre |
 | Bucle de aviso a los teléfonos ×3 | `avisar`, `anunciar_pausa`, `difundir_progreso` en `servidor.py` | `difundir` |
 | Ubicación de cada modelo ×3 (cuerpos idénticos) | `procesado.py` | `ruta_modelo` con la tabla `MODELOS_OPCIONALES` |
 | Animación de espera ×2 (`giro`, `girar`) | `catalogo.css`, `placas.css` | `girar` en `index.css` |

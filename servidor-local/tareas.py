@@ -28,8 +28,8 @@ REVISAR_S = 5
 CAUSAS = {
     "memoria": "se quedó sin memoria",
     "espacio": "se quedó sin espacio para guardar",
-    "modelo": "un modelo no se pudo abrir",
-    "base": "la base de datos no respondió",
+    "modelo": "no pudo abrir un modelo",
+    "base": "no pudo usar la base de datos",
     "bloqueo": "dejó de responder",
     "corte": "el servidor se cerró de golpe",
     "inesperado": "falló por algo inesperado",

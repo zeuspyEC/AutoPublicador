@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import math
@@ -37,7 +38,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from comun import ahora_iso, ip_permitida, json_r, resumen_vehiculo, sha256_archivo  # compartido con admin.py y respaldos.py
+from comun import ahora_iso, guardar_entero, ip_permitida, json_r, resumen_vehiculo, sha256_archivo  # compartido con admin.py y respaldos.py
 import encuadre as enc  # detecta el vehículo de cada foto (opcional: sin numpy/onnxruntime/modelo no se usa)
 import entrada as ent  # recepción automática desde una carpeta compartida (v0.35)
 import cache_fotos
@@ -888,18 +889,7 @@ class Almacen:
     def agregar_foto(self, placa: str, datos: bytes, ancho: int | None, alto: int | None, huella: str | None = None,
                      origen: str | None = None) -> dict:
         ident = uuid.uuid4().hex
-        ruta = self.ruta_foto(placa, ident)
-        ruta.parent.mkdir(parents=True, exist_ok=True)
-        # Primero a un archivo temporal y luego se renombra: una subida cortada nunca queda como foto válida
-        temporal = ruta.with_suffix(".parcial")  # (al disco de verdad, fsync: ni un apagón deja una original a medias)
-        try:
-            with temporal.open("wb") as f:
-                f.write(datos)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(temporal, ruta)
-        finally:
-            temporal.unlink(missing_ok=True)
+        guardar_entero(self.ruta_foto(placa, ident), datos)  # una subida cortada nunca queda como foto válida
         orden = (self.db.execute("SELECT COALESCE(MAX(orden), -1) FROM fotos WHERE placa=?", (placa,)).fetchone()[0]) + 1
         sha = hashlib.sha256(datos).hexdigest()
         self.db.execute("INSERT INTO fotos (id, placa, orden, ancho, alto, bytes, creado, sha256, huella, origen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1546,7 +1536,6 @@ async def subir_foto(request: web.Request):
         return json_r({"error": "La foto debe ser JPEG, PNG o WebP de hasta 6 MB."}, 400)
     if (not ancho or not alto) and Image is not None:  # p. ej. WebP: se leen las medidas sin decodificar la imagen
         try:
-            import io
             with Image.open(io.BytesIO(datos)) as im:
                 ancho, alto = im.size
         except Exception:
@@ -1612,10 +1601,9 @@ def reducir_foto(origen: Path, destino: Path, lado: int) -> bool:
             im = ImageOps.exif_transpose(im)
             escala = lado / min(im.size)
             im = im.convert("RGB").resize((round(im.width * escala), round(im.height * escala)), Image.LANCZOS)
-            destino.parent.mkdir(parents=True, exist_ok=True)
-            parcial = destino.with_name(f"{destino.name}.{uuid.uuid4().hex[:8]}.parcial")  # uno por pedido: dos a la vez no se pisan
-            im.save(parcial, "JPEG", quality=85, optimize=True, progressive=True)
-            parcial.replace(destino)  # nunca queda una versión a medias con el nombre final
+            salida = io.BytesIO()
+            im.save(salida, "JPEG", quality=85, optimize=True, progressive=True)
+            guardar_entero(destino, salida.getvalue())
             return True
     except Exception as ex:  # foto dañada, sin espacio…: se entrega la original, pero queda el motivo en el registro
         print(f"Foto reducida: no se pudo ({origen.name} → lado {lado}): {ex}", flush=True)
@@ -2005,7 +1993,6 @@ async def ver_foto_marketplace(request: web.Request):
 
 
 def armar_zip(placa: str, archivos: list[Path]) -> bytes:
-    import io
     import zipfile
     salida = io.BytesIO()
     with zipfile.ZipFile(salida, "w", zipfile.ZIP_STORED) as z:  # JPEG ya comprimido: guardarlo tal cual es más rápido
@@ -2088,7 +2075,6 @@ async def recibir_archivo(app: web.Application, a: "ent.Archivo") -> str:
     tipo, ancho, alto = medidas_imagen(original)
     if tipo and (not ancho or not alto) and Image is not None:
         try:
-            import io
             with Image.open(io.BytesIO(original)) as im:
                 ancho, alto = im.size
         except Exception:

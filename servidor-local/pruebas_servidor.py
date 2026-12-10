@@ -1062,6 +1062,52 @@ class MismosModelos(unittest.TestCase):
                                 "SAM_ENCODER": pr.SEGMENTADOR_SHA256["encoder.onnx"], "SAM_DECODER": pr.SEGMENTADOR_SHA256["decoder.onnx"]})
 
 
+class NadaQuedaCortado(unittest.TestCase):
+    """Un disco que acepta solo una parte no puede dejar una imagen cortada con su nombre final (encontrado en el S7, 2026-12-10)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_pillow_nunca_escribe_directo_a_un_archivo(self):
+        import io
+        from unittest import mock
+        from PIL import Image
+        import procesado as pr
+        real, destinos = Image.Image.save, []
+
+        def save(im, fp, *a, **k):
+            destinos.append(type(fp))
+            return real(im, fp, *a, **k)
+        origen = self.d / "o.jpg"
+        origen.write_bytes(foto_de_prueba(1000, 750))
+        with mock.patch.object(Image.Image, "save", save):
+            r = pr.procesar(origen, self.d / "final.jpg", pr.pasos_activos({}), contexto_de_prueba())
+            self.assertTrue(s.reducir_foto(origen, self.d / "chica.jpg", 360))
+        self.assertEqual(set(destinos), {io.BytesIO})
+        self.assertEqual((r["suma"], r["bytes"]), (s.sha256_archivo(self.d / "final.jpg"), (self.d / "final.jpg").stat().st_size))
+
+    def test_si_el_disco_acepta_solo_una_parte_no_queda_nada(self):
+        import comun
+        destino = self.d / "x.jpg"
+        destino.write_bytes(b"la anterior")
+        try:
+            import resource  # Linux y Android: el límite es del sistema, de verdad
+            blando, duro = resource.getrlimit(resource.RLIMIT_FSIZE)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (1000, duro))
+            try:
+                with self.assertRaises(OSError):
+                    comun.guardar_entero(destino, b"z" * 50_000)
+            finally:
+                resource.setrlimit(resource.RLIMIT_FSIZE, (blando, duro))
+        except ImportError:  # Windows no tiene ese límite: se provoca el mismo error al bajar al disco
+            from unittest import mock
+            with mock.patch.object(comun.os, "fsync", side_effect=OSError(28, "No space left on device")), self.assertRaises(OSError):
+                comun.guardar_entero(destino, b"z" * 50_000)
+        self.assertEqual((destino.read_bytes(), [f.name for f in self.d.iterdir()]), (b"la anterior", ["x.jpg"]))
+
+
 class VigilanteDeTareas(unittest.IsolatedAsyncioTestCase):
     """tareas.py: una tarea nunca muere callada, nunca corre dos veces a la vez y dice por qué falló."""
 
