@@ -29,7 +29,7 @@ umask 077  # archivos nuevos: solo los lee el usuario de Termux (otras apps no)
 #   autopublicador admin-usuario   crear|borrar|revocar|lista NOMBRE [--rol admin|lector]
 #   autopublicador ssh-llave "…"   autoriza una llave pública SSH · ssh-iniciar / ssh-detener
 #   autopublicador entrada         crea la carpeta compartida de fotos (~/autopublicador/entrada) y explica cómo enlazarla con Syncthing
-#   autopublicador relleno         instala los modelos que BORRAN personas de las fotos para Marketplace (SAM 2.1 + LaMa + D-FINE, 380 MB, opcional) · relleno-quitar
+#   autopublicador relleno         instala los modelos que BORRAN personas de las fotos para Marketplace (SAM 2.1 + LaMa + D-FINE, ~800 MB, opcional) · relleno-quitar
 #   autopublicador limpiar | verificar | dependencias | rotar | escritorio
 set -u
 
@@ -762,7 +762,8 @@ relleno() {
   local libre
   encuadre_listo || { falla "Primero tiene que funcionar el encuadre (numpy, onnxruntime y su modelo): «autopublicador revisar»."; return 1; }
   libre="$(df -Pk "$BASE" | awk 'NR==2{print int($4/1024)}')"
-  [ "${libre:-0}" -ge 800 ] || { falla "Hace falta al menos 800 MB libres (hay ${libre:-?} MB)."; return 1; }
+  # 380 MB de modelos + ~400 MB de sus copias ya optimizadas (cargan 5 veces más rápido) + el espacio que nunca se toca
+  [ "${libre:-0}" -ge 1800 ] || { falla "Hacen falta al menos 1,8 GB libres (hay ${libre:-?} MB): los modelos ocupan ~800 MB y el resto queda de reserva."; return 1; }
   info "Descargando los modelos para borrar personas (380 MB en total, una sola vez)…"
   bajar_modelo "$MODELO_SAM_URL/encoder.onnx" "$BASE/modelos/sam2.1-tiny/encoder.onnx" "$MODELO_SAM_ENCODER_SHA256" || return 1
   bajar_modelo "$MODELO_SAM_URL/decoder.onnx" "$BASE/modelos/sam2.1-tiny/decoder.onnx" "$MODELO_SAM_DECODER_SHA256" || return 1
