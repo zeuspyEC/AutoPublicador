@@ -1,6 +1,6 @@
 # Auditoría, diagnóstico y plan — AutoPublicador / Tu Primer Carro
 
-Versión 0.30.0 (app) · servidor 1.5.0 · contrato app↔servidor 4 · actualizado: 2026-12-10, §9 (la auditoría original es del
+Producción: 0.37.0 (app) · servidor 1.9.0 · contrato app↔servidor 6 · actualizado: 2026-12-10, §10 (la auditoría original es del
 2026-11-30; lo posterior está marcado con su fecha).
 Fases: **Auditoría → Diagnóstico → Plan → Respaldo y reversión → Implementación progresiva → Pruebas → Integración → Documentación**.
 El catálogo de mejoras (más de 100, con estado) está en [MEJORAS.md](MEJORAS.md). Este repositorio es público: aquí solo
@@ -392,3 +392,77 @@ oficial de [githubstatus.com](https://www.githubstatus.com/history).
 cada prueba que falta; antes, lo mismo daba «OK».
 **Límites:** el flujo nuevo no ha corrido en GitHub porque nada se ha subido. Las pruebas con fotos reales del negocio no pueden ir a un
 repositorio público: se corren en la PC y en el S7.
+
+## 10. Borrado de personas: comparación de versiones en los casos difíciles (2026-12-10)
+
+Pedido del dueño: no dar por hecho que lo último es lo mejor, comparar con las versiones anteriores y no integrar nada que no demuestre
+mejora sin daños. **El código del repositorio no cambió.** Cada versión corrió aislada, en la PC, un proceso por foto: pico 1,3 GB, memoria libre
+mínima 1,5 GB. Los casos van numerados; la clave y las imágenes están fuera del repositorio (`AutoPublicador-evidencia/experimentos`).
+
+**Estable:** v0.37 (producción). **Experimental:** v5F, v6b, la actual (v0.38, sin publicar) y las variantes de abajo.
+
+### 10.1 Qué cambió de una versión a otra
+
+| Versión | Qué añadió | Qué hacía bien | Qué hacía mal |
+|---|---|---|---|
+| v0.37 | Una pasada: YOLOX, segunda mirada, SAM y LaMa | Pocas decisiones, todas sobre personas grandes | No ve a las personas pequeñas; tocó el vehículo en C6 y borró una antena en C11 |
+| v5F | D-FINE para encontrar personas, dos márgenes, veto delante de un vehículo | Encuentra más y no toca la silueta del vehículo | Borrados a medias (C9: quedaron piernas y una bolsa) |
+| v6b | Hasta tres pasadas, con deshacer si el «hallazgo» es un rastro | Encuentra a las que tapaba otra | Los mismos borrados a medias |
+| actual | Todo o nada, motivo por persona, margen mínimo de una celda de SAM | C9 queda intacta y marcada; C4 borra a las tres personas | Es la que más avisa, pero sus rellenos malos son los mismos |
+
+### 10.2 Resultado en 20 fotos difíciles de seis vehículos
+
+«Limpia» y «con defecto» se decidieron **mirando cada foto ampliada**, no con un número.
+
+| Versión | Personas borradas | Avisadas en «Revisar» | Fotos editadas | Limpias | Con defecto |
+|---|---|---|---|---|---|
+| v0.37 | 13 | 1 | 8 | 4 | 4 |
+| v5F | 15 | 8 | 12 | 6 | 6 |
+| v6b | 16 | 11 | 13 | 6 | 7 |
+| actual | 18 | 23 | 13 | 6 | 7 |
+
+**Ninguna versión cumple la regla del dueño** (si no queda limpio, se conserva la original): en estos casos, elegidos por difíciles, cerca de la mitad
+de las fotos editadas tiene un defecto visible. «Avisadas» cuenta también falsas alarmas. No es la tasa del catálogo.
+
+Defectos de la versión actual:
+
+| Caso | Defecto | Causa comprobada |
+|---|---|---|
+| C2 | Parche cuadriculado; queda otra persona | LaMa no reconstruye cables y rejas en un hueco pequeño; a la otra la frena el veto por un vehículo visto de cerca |
+| C11 | **Desaparece un auto estacionado detrás** (también en v5F y v6b) | Nadie lo detectó con certeza, así que ni se protegió ni se echó en falta. Es FOT-25 |
+| C13 | Queda la gorra | La gorra está fuera de la silueta de SAM |
+| C7 | Queda un resto rojo de la ropa | Igual que C13 |
+| C5 | Parte baja de la puerta oscurecida | Relleno |
+| C8, C1 | Parche borroso | Relleno; en C1 la mejora es dudosa |
+
+### 10.3 Variantes probadas (una corrección cada una)
+
+| Variante | Qué cambia | Resultado | Decisión |
+|---|---|---|---|
+| `borde` | Margen mínimo de una celda de SAM también junto a vehículos | Quita la gorra de C13, pero deja una mancha oscura en su lugar; C14 empeora | No |
+| `region` | LaMa ve al menos 384 px | Más nítido, no más fiel: con 40 huecos de verdad conocida el error pasa de 18,2 a 18,8 | No |
+| `silueta` | Junto a un vehículo decide la silueta y no la caja | Sola no borra a nadie más y pierde un borrado en C20: la comprobación cree perdido un vehículo intacto | No |
+| `silueta2` | Lo anterior, sin dar por perdido un objeto cuya silueta se restauró byte a byte | En 28 fotos (incluidas las 12 del catálogo donde podía cambiar algo) cambian 2: C16 borra a una persona más; en C20 borra a una y deja de borrar a otra. Quedan manchas leves en la columna | Candidata, en espera |
+| `mismo` | El vehículo protegido, visto cortado de cerca, no cuenta como otro vehículo | Borra a más personas, pero **elimina la antena del vehículo en C11** y deja una mano y tela en C6 | **Descartada** |
+
+Lo que enseñó `mismo`: el veto que parecía un error estaba evitando daños. Más personas borradas no es una mejora.
+
+### 10.4 Lo que la comprobación automática no ve
+
+- **Piezas finas** (antenas): SAM no las incluye en la silueta. La medida «píxeles cambiados dentro del vehículo» dio 0 en C11 con la antena ya borrada,
+  porque usa la misma silueta que la protección. Ese número solo no demuestra que no hubo daño.
+- **Vehículos que ningún detector confirmó** antes de borrar.
+- **Calidad del relleno.** Solo se comprueba que no siga la persona ni falte un objeto. La señal «falta de detalle» rechazó 5 rellenos malos, pero también 3 buenos.
+- **Restos fuera de la silueta** (gorra, mano, ropa).
+
+### 10.5 Pasadas sucesivas
+
+Revisado en los registros de las 20 fotos: ninguna pasó de la segunda pasada, ninguna persona rechazada se volvió a intentar y ningún resto de un
+borrado se tomó por persona nueva. Lo que falta es lo contrario: la gorra de C13 queda y ninguna pasada la reconoce como resto.
+
+### 10.6 Qué sigue, en orden
+
+1. FOT-25: proteger también los vehículos que vio una sola mirada. Se aplica la regla ya dada («tampoco elimines vehículos»); medir cuántos borrados buenos cuesta.
+2. FOT-29: si lo borrado toca una pieza fina pegada al vehículo, o queda un resto junto a la silueta, conservar la original y marcarla.
+3. FOT-30: control de calidad del relleno, solo si separa los buenos de los malos en estos casos.
+4. Solo después: las 317 fotos por tandas, 10 vehículos y S7. No iniciados.
