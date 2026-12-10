@@ -125,8 +125,8 @@
 .miniaturas li.principal { grid-column: span 2; grid-row: span 2; border-color: var(--primario); }
 .miniaturas img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .marca-principal { position: absolute; top: .35rem; left: .35rem; background: var(--primario); color: var(--sobre-primario); font-size: .72rem; font-weight: 700; padding: .1rem .45rem; border-radius: 999px; }
-.acciones-foto { position: absolute; inset: auto 0 0; display: flex; justify-content: flex-end; gap: .25rem; padding: .3rem; background: linear-gradient(transparent, rgb(0 0 0 / 55%)); }
-.acciones-foto button { width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgb(255 255 255 / 92%); color: #111827; font-weight: 700; cursor: pointer; display: grid; place-items: center; font-size: .9rem; }
+.acciones-foto { position: absolute; inset: auto 0 0; display: flex; justify-content: flex-end; gap: .15rem; padding: .3rem .15rem; background: linear-gradient(transparent, rgb(0 0 0 / 55%)); }
+.acciones-foto button { flex: 0 1 32px; min-width: 0; height: 32px; padding: 0; border-radius: 10px; /* los cinco caben en el teléfono */ border: 0; background: rgb(255 255 255 / 92%); color: #111827; font-weight: 700; cursor: pointer; display: grid; place-items: center; font-size: .9rem; }
 
 /* Exportar */
 .acciones-catalogo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin: .75rem 0 .25rem; }
@@ -370,9 +370,9 @@
 .conteo-fotos .listas { background: var(--verde, #1f8a4c); border-color: transparent; color: #fff; }
 .conteo-fotos .revisar { background: var(--amarillo); border-color: transparent; color: var(--marino); }
 .conteo-fotos .con-error { background: var(--naranja); border-color: transparent; color: #1a1000; }
-.foto-mejorada { display: contents; }
-.foto-mejorada img { animation: aparecer .5s ease-out; }
-@keyframes aparecer { from { opacity: .2; } }
+.foto-mejorada { position: absolute; inset: 0; } /* encima de la original, invisible hasta que llega entera */
+.foto-mejorada img { transition: opacity .5s ease-out; }
+.foto-mejorada img[data-espera] { opacity: 0; }
 .por-revisar { margin-top: .8rem; border-top: 1px dashed var(--borde); padding-top: .6rem; }
 .por-revisar summary { cursor: pointer; font-weight: 700; min-height: 2.75rem; display: list-item; align-content: center; }
 .lista-revisar { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: .9rem; }
@@ -399,7 +399,7 @@
 .tabla-conflicto thead th { font-size: .8rem; color: var(--texto-2); }
 .tabla-conflicto .opcion-cat { min-height: 36px; font-size: .92rem; overflow-wrap: anywhere; }
 /* Foto que este vendedor dejó fuera de SU PDF (sigue en el catálogo del equipo) */
-.miniaturas li.fuera-de-mi-pdf img { opacity: .35; filter: grayscale(1); }
+.miniaturas li.fuera-de-mi-pdf img { filter: grayscale(1) brightness(.5); } /* opaca: la mejorada va encima de la original */
 .acciones-foto button[aria-pressed="false"] { color: var(--texto-2); }
 /* Placas conocidas para la línea que se está escribiendo en «Agregar vehículos» */
 .sugerencias-linea { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }

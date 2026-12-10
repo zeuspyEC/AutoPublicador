@@ -738,7 +738,7 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso, pausa }: { placa: 
             {mk.pendientes ? ' El servidor mejora las demás solo; puedes cerrar la app o publicar mientras tanto.' : ''}
             {mk.visibles ? ` ${mk.visibles} ${mk.visibles === 1 ? 'persona' : 'personas'} sin borrar por seguridad: mira abajo dónde y por qué.` : ''}</p>
           <ul className="conteo-fotos">
-            <li className="listas">{mk.listas - mk.porRevisar} {mk.listas - mk.porRevisar === 1 ? 'mejorada' : 'mejoradas'}</li>
+            {mk.listas > mk.porRevisar && <li className="listas">{mk.listas - mk.porRevisar} {mk.listas - mk.porRevisar === 1 ? 'mejorada' : 'mejoradas'}</li>}
             {mk.porRevisar > 0 && <li className="revisar">{mk.porRevisar} por revisar</li>}
             {mk.pendientes > 0 && <li>{mk.pendientes} {mk.pendientes === 1 ? 'pendiente' : 'pendientes'}</li>}
             {mk.errores > 0 && <li className="con-error">{mk.errores} sin preparar</li>}
@@ -777,13 +777,16 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso, pausa }: { placa: 
   )
 }
 
-/** La versión mejorada en cuanto está lista (cambia sola); mientras tanto, o si no llega, la original. */
+/** La original y, encima, la versión mejorada en cuanto terminó de llegar (cambia sola, sin dejar un hueco blanco). */
 function Miniatura({ f, alt, original }: { f: Foto; alt: string; original: boolean }) {
-  const mejorada = f.procesada?.estado === 'lista' ? f.procesada.url : ''
+  const mejorada = f.procesada?.estado === 'lista' && !original ? f.procesada.url : ''
   const [fallo, setFallo] = useState('')
-  return mejorada && !original && fallo !== mejorada
-    ? <span className="foto-mejorada" key={mejorada}><FotoServidor src={mejorada} alt={`${alt} (mejorada)`} lado={MINIATURA} perezosa alFallar={() => setFallo(mejorada)} /></span>
-    : <FotoServidor key={f.url} src={f.url} alt={alt} lado={MINIATURA} perezosa encuadre={f.encuadre} ancho={f.ancho} alto={f.alto} />
+  return (
+    <>
+      <FotoServidor src={f.url} alt={alt} lado={MINIATURA} perezosa encuadre={f.encuadre} ancho={f.ancho} alto={f.alto} />
+      {mejorada && fallo !== mejorada && <span className="foto-mejorada" key={mejorada}><FotoServidor src={mejorada} alt="" lado={MINIATURA} alFallar={() => setFallo(mejorada)} /></span>}
+    </>
+  )
 }
 
 const textoProgreso = (p: ProgresoFoto) => `${p.texto}${p.pasada ? ` (búsqueda ${p.pasada})` : ''}…`
