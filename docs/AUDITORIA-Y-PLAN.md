@@ -1,6 +1,6 @@
 # Auditoría, diagnóstico y plan — AutoPublicador / Tu Primer Carro
 
-Versión 0.30.0 (app) · servidor 1.5.0 · contrato app↔servidor 4 · actualizado: 2026-12-05 (la auditoría original es del
+Versión 0.30.0 (app) · servidor 1.5.0 · contrato app↔servidor 4 · actualizado: 2026-12-10, §9 (la auditoría original es del
 2026-11-30; lo posterior está marcado con su fecha).
 Fases: **Auditoría → Diagnóstico → Plan → Respaldo y reversión → Implementación progresiva → Pruebas → Integración → Documentación**.
 El catálogo de mejoras (más de 100, con estado) está en [MEJORAS.md](MEJORAS.md). Este repositorio es público: aquí solo
@@ -274,3 +274,88 @@ CPU 4× lenta ~70 s.
 
 Y para el día a día: `autopublicador revisar` · `autopublicador puntos` · `autopublicador restaurar` (sin argumentos
 muestra los puntos y cómo usarlo) · `autopublicador copia-visible`.
+
+---
+
+## 9. Comparación con OpenSRE (2026-12-10)
+
+Estudio pedido por el dueño: qué vale la pena aprender de [OpenSRE](https://github.com/Tracer-Cloud/opensre) (agente de
+diagnóstico de servidores, Apache 2.0, commit `736ee9f`). Se leyó su código por las partes que tocan lo nuestro
+(observabilidad, errores, tareas, sincronización de archivos, diagnóstico, pruebas, GitHub, Ollama, telemetría, licencia),
+**no sus 4 568 archivos**. Está clonado fuera de este repositorio y no se instaló ni se ejecutó nada suyo.
+**Estado: propuesta. Nada de esto está hecho; decide el dueño.**
+
+**Conclusión:** no conviene traer código ni dependencias suyas. Lo valioso son cuatro hábitos (pruebas que no se pueden saltar
+en silencio, tareas que no mueren calladas, un diagnóstico que mira todo, un informe comparable), que con nuestro código se
+resuelven en pocas líneas. Aplicarlos como lista de control ya encontró dos fallos nuestros.
+
+### 9.1 Lo que se encontró en AutoPublicador (comprobado)
+
+| Hallazgo | Comprobación |
+|---|---|
+| **GitHub publica sin probar las fotos.** `requisitos.txt` no trae Pillow, numpy ni ONNX Runtime y esas pruebas se saltan solas: la publicación sale en verde | Registro real de la v0.37: `Ran 148 tests… OK (skipped=17)`. Con la v0.38, en las mismas condiciones: **40 de 171 saltadas** (máscaras, caché, «nadie se calla», automatización). En la PC sí corren (gancho de `git push`), pero GitHub es lo que autoriza la actualización del teléfono. Además usa Python 3.12 y el teléfono 3.14 |
+| **La tarea de las fotos puede morir en silencio** (solo v0.38, sin publicar). La limpieza y la comprobación del arranque quedaron FUERA del bucle protegido de `procesar_fotos` | Reproducido provocando el error a mano (un `.parcial` que desaparece mientras se revisa): la tarea termina, `/salud` responde «ok», `/catalogo/automatizacion` dice activa y sin pausa, y no sale nada en el registro |
+| **`autopublicador revisar` no mira las fotos** ni si sus tareas siguen vivas | Lectura del comando: revisa servidor, panel, SSH, túnel, Tailscale, batería y respaldos |
+| **No se sabe cuánto tarda cada etapa.** Se guarda el total por foto, los aciertos de la caché y el motivo de «Revisar», pero nadie los junta | Para la tabla de abajo hubo que escribir un programa aparte |
+| **La carpeta compartida no reconoce una foto recomprimida** (p. ej. llegada por WhatsApp): compara solo byte a byte | `recibir_archivo` llama a `repetida(…, None, False)`, sin huella visual. La app sí la usa al pasar datos |
+
+**Dónde se va el tiempo (medido en el S7, instalación de prueba, una foto de cada tipo):**
+
+| Operación | Foto con persona borrada (97 s) | Foto sin personas (9,4 s) |
+|---|---|---|
+| LaMa (rellenar) | 38,1 s · 39 % | — |
+| SAM (separar) | 21,9 s · 23 % | — |
+| D-FINE (personas) | 16,6 s · 17 % (10 pasadas) | **6,8 s · 73 %** (4 pasadas) |
+| YOLOX | 5,3 s · 5 % (9 pasadas) | 1,4 s · 15 % (3 pasadas) |
+| Abrir modelos | 7,1 s · 7 % | — (ya abiertos) |
+
+En los 5 vehículos de la primera etapa (48 fotos), las 6 fotos con relleno se llevaron el **61 %** del tiempo. Recargar modelos
+**no** es el problema: cuesta ~7 % y evita que Android cierre el servidor. Nada se cargó sin usarse en las fotos medidas.
+
+### 9.2 Comparación por tema
+
+| Tema | OpenSRE | AutoPublicador | Decisión |
+|---|---|---|---|
+| Pruebas que no corren | Falla si una carpeta de pruebas queda fuera de GitHub o si se recogen cero | Lista escrita a mano en dos sitios; los saltos no se notan | **Superior el suyo → adaptar la idea** |
+| Errores tragados | Cada error atrapado se informa con su gravedad | Casi todo se anota; la excepción es el hallazgo 2 | Nuestro, corrigiendo ese punto |
+| Diagnóstico | `doctor`: 7 comprobaciones, solo informa | `revisar`: muchas más y **arregla** lo que puede | **Superior el nuestro**; le faltan las fotos |
+| Trazas y evidencia | Duración por operación e informe con p50/p90, versión y configuración | Motivos, aciertos y total por foto, sin informe | **Superior el suyo → adaptar la idea** |
+| Cola y recuperación | Reservas con vencimiento para varios procesos | Un proceso, estado en la base, reintentos con límite, pausa por calor/memoria/espacio | Nuestro: lo suyo sería complejidad sin beneficio |
+| Edad del pendiente más antiguo | Sí | No | Adaptar (un dato en `revisar`) |
+| Publicación | Publica exactamente el commit probado y después instala lo publicado para comprobarlo | El mismo flujo prueba y publica; el teléfono comprueba al actualizar y vuelve solo a la anterior | Nuestro; la comprobación posterior, más adelante |
+| Archivos entre equipos | Nube; en conflicto gana el último; nunca borra; ensayo previo | Conflicto campo por campo, SHA-256, idempotente, sin conexión | **Superior el nuestro**; sirve su ensayo previo |
+| Agrupar vehículos | No tiene nada para imágenes: compara palabras | Placa en el nombre de la carpeta + huella visual | Nuestro |
+| Arquitectura | Capas comprobadas en cada cambio, con excepciones anotadas | 8 módulos sin ciclos conocidos y analizador de duplicados | Nuestro: no hace falta otra herramienta |
+| Modelos locales (Ollama) | Para conversar e interpretar texto | Modelos de visión propios, sin Ollama | No aplica: no mejora fotos y en el S7 no cabe junto a SAM/LaMa |
+
+### 9.3 Las tres categorías
+
+**Aprovechar ahora** (beneficio comprobado, riesgo bajo, sin dependencias nuevas en el teléfono): pruebas de fotos en GitHub;
+tarea que no muere callada; fotos en `revisar`; un solo informe de tiempos y calidad.
+
+**Adaptar posteriormente** (falta comprobar algo antes):
+- Huella visual en la carpeta compartida. El umbral actual (4 de 64) está medido con fotos del mismo equipo; falta medirlo con fotos reales de WhatsApp. En el catálogo de hoy hay 0 fotos iguales o parecidas entre vehículos distintos.
+- Ensayo previo de la carpeta compartida («entrarían 12, 3 repetidas, 1 sin placa») antes de recibir. Es parte de la carpeta inteligente, que va después de las marcas de agua.
+- Comprobar lo ya publicado desde GitHub (`version.txt` y `app.zip` del commit correcto). Hoy coinciden sitio, `main` y teléfono; nunca ha fallado.
+- Menos pasadas de D-FINE en fotos sin personas (no viene de OpenSRE, sale de la medición): es el 73 % de una foto normal, pero esas pasadas son las que encuentran a las personas difíciles. Solo si las 317 fotos dan las mismas decisiones.
+
+**Descartar:** el agente y sus modelos de lenguaje, Ollama en el S7, LiteLLM, OpenTelemetry, Sentry, APScheduler, Kubernetes,
+nube, reservas entre varios procesos, «gana el último», puntuaciones de correlación, telemetría y abrir incidencias solas (el
+repositorio es público: expondría fallos del negocio).
+
+### 9.4 Plan por prioridad
+
+| # | Cambio | Archivos | Beneficio | Riesgo | Pruebas |
+|---|---|---|---|---|---|
+| 1 | Instalar en GitHub Pillow 13.0.0, numpy 2.5.5 y ONNX Runtime 1.32.0 (las del teléfono) con Python 3.14, descubrir las pruebas por su nombre y **fallar si se salta alguna de fotos** (`PRU-10`) | `.github/workflows/desplegar.yml`, `pruebas/verificar.mjs` | Nada de fotos llega al teléfono sin probarse | Bajo: publicar tarda algo más; falta ver que esas versiones se instalen en GitHub | Rama aparte sin publicar: 0 saltadas de fotos; romper una prueba a propósito y ver que no publica |
+| 2 | Meter el arranque en el bucle protegido, avisar si una tarea termina sin que se le pidiera y volver a encenderla (`OBS-07`) | `servidor.py`, `pruebas_servidor.py` | La cola no se detiene sin que nadie lo sepa | Bajo | El caso reproducido arriba, para las 4 tareas; apagar no debe dar falsa alarma |
+| 3 | En `revisar`: pendientes, edad de la más antigua, errores, pausa y tareas vivas (`OBS-08`) | `servidor.py` (`ver_automatizacion`), `android/autopublicador` | Un solo comando dice si las fotos avanzan | Bajo: solo lectura | Unitaria + réplica en el S7 con cola parada, en pausa y vacía |
+| 4 | Guardar el tiempo por etapa y un informe único: p50/p90, caché, motivos de «Revisar» y comparación entre dos versiones o equipos, con commit y modelos (`OBS-09`) | `procesado.py`, `cache_fotos.py`, `autopublicador`; **reemplaza** los programas sueltos de la validación | Comparar versiones y PC↔S7 sin escribir un programa cada vez | Medio-bajo: no debe cambiar la firma (se rehacerían todas las fotos) | 317 fotos: 0 diferencias; suma de etapas ≈ total; informe de la PC contra el del S7 |
+
+**1 y 2 deberían entrar antes de publicar la v0.38** («todas las pruebas propias superadas» no se cumple en GitHub hoy).
+3 y 4 pueden ir después. Para deshacer cualquiera basta con revertir su commit: ninguno cambia datos ni contrato.
+
+### 9.5 Licencia y privacidad
+
+- **Apache 2.0** permite usar, modificar y vender. Si se copiara código habría que conservar la licencia y sus avisos, e indicar los archivos cambiados; no da derecho a usar su marca. No trae archivo `NOTICE`. Como solo se toman ideas y nada se copia, no hay obligaciones; si algún día se copia algo, se anota aquí con su origen.
+- **Su telemetría viene encendida**: manda eventos a `app.opensre.com` (con un identificador de la instalación) y errores a Sentry. Se apaga con `OPENSRE_NO_TELEMETRY=1` o `DO_NOT_TRACK=1`. Es otra razón para no instalarlo junto a datos del negocio. El clon solo se leyó: no envió nada.
