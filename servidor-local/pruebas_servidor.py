@@ -311,6 +311,7 @@ def contexto_de_prueba(persona=None):
     ctx = pr.Contexto(None, None)
     ctx.ruta_detector = Path("detector-de-prueba")  # «hay detector» (cambia la firma como el real)
     ctx._detector = DetectorDePrueba(persona)
+    ctx.residentes = True  # el detector de prueba no se puede volver a cargar de un archivo
     return ctx
 
 
@@ -457,12 +458,13 @@ class PersonasConMascaras(unittest.TestCase):
             self.skipTest("sin Pillow/numpy")
         self.pr = pr
 
-    def escena(self, pareja=False):
+    def escena(self, pareja=False, al_lado=(250, 450, 610, 650)):
         import numpy as np
         from PIL import Image
         a = np.zeros((600, 800, 3), np.uint8); a[:] = (40, 120, 200)          # fondo
         a[200:450, 200:600] = GRIS                                             # vehículo
-        a[250:450, 610:650] = ROJO                                             # persona AL LADO (toca la carrocería)
+        y1, y2, x1, x2 = al_lado
+        a[y1:y2, x1:x2] = ROJO                                                 # persona AL LADO (toca la carrocería)
         a[300:450, 380:420] = ROJO                                             # persona DELANTE del vehículo
         a[380:450, 50:110] = VERDE                                             # moto: de lejos «persona»
         a[60:120, 700:740] = AMARILLO                                          # de lejos «persona», de cerca nada
@@ -471,7 +473,7 @@ class PersonasConMascaras(unittest.TestCase):
             a[300:450, 650:690] = ROJO2
         return Image.fromarray(a)
 
-    def correr(self, relleno=(0.2, 0.2, 0.2), calidad=0.95, detector=None, pareja=False):
+    def correr(self, relleno=(0.2, 0.2, 0.2), calidad=0.95, detector=None, pareja=False, **escena):
         import numpy as np
         pr = self.pr
 
@@ -501,7 +503,7 @@ class PersonasConMascaras(unittest.TestCase):
         ctx = pr.Contexto(None, None)
         ctx.ruta_relleno, ctx._relleno, ctx.ruta_segmentador, ctx._segmentador = Path("r"), rell, Path("s"), Seg()
         ctx.ruta_detector, ctx._detector = Path("d"), detector or DetectorPorColor()
-        t = pr.Trabajo(imagen=self.escena(pareja))
+        t = pr.Trabajo(imagen=self.escena(pareja, **escena))
         pr.Analisis().aplicar(t, ctx)
         t.foco = t.vehiculo  # el encuadre no importa aquí: toda la foto es la zona
         antes = np.asarray(t.imagen).copy()
@@ -523,6 +525,22 @@ class PersonasConMascaras(unittest.TestCase):
         self.assertTrue((despues[60:120, 700:740] == AMARILLO).all(), "lo que no se confirma no se borra")
         self.assertIsNone(ctx._segmentador, "SAM se suelta después de las máscaras (memoria del teléfono)")
         self.assertIsNone(ctx._relleno, "LaMa se suelta después de borrar")
+
+    def test_todo_o_nada_si_una_parte_esta_pegada_al_vehiculo(self):
+        """Lo pegado a la carrocería no se borra: si eso deja un pedazo de persona, no se toca a ninguna parte (foto real)."""
+        import numpy as np
+        t, _, antes, despues = self.correr(al_lado=(250, 450, 600, 630))
+        r = t.registro[-1]
+        self.assertEqual((r["quitadas"], r["dudosas"]), (0, 1), r)
+        self.assertTrue(np.array_equal(antes, despues), "ni un píxel cambia: la persona queda entera y la foto, para revisar")
+
+    def test_persona_chica_se_borra_con_su_contorno(self):
+        """El borde que se borra nunca es menor que una celda de la máscara de SAM (quedaba la sombra de la cabeza en una foto real)."""
+        t, _, antes, despues = self.correr(al_lado=(405, 450, 640, 660))
+        self.assertEqual(t.registro[-1]["quitadas"], 1, t.registro[-1])
+        # 45 px de alto: el 7 % son 3 px; la celda (800/256) son 4. Con 4, la segunda columna tras la persona queda reemplazada
+        # entera por el relleno (51); con 3 ya sería mezcla con lo que había
+        self.assertTrue((abs(despues[415:440, 661].astype(int) - 51) <= 3).all(), despues[427, 658:666].tolist())
 
     def test_dos_personas_superpuestas_se_borran_juntas(self):
         t, _, antes, despues = self.correr(pareja=True)
@@ -597,6 +615,37 @@ class PersonasConMascaras(unittest.TestCase):
             os.utime(f, ns=(f.stat().st_atime_ns, f.stat().st_mtime_ns + 10**9))
             self.assertFalse(pr.modelo_esperado(f, bueno), "un archivo cambiado se vuelve a comprobar")
 
+    def test_modelo_optimizado_se_guarda_una_vez_y_se_repone_si_se_dana(self):
+        import types
+        from unittest import mock
+        pr, d, abiertos = self.pr, Path(tempfile.mkdtemp()), []
+        (d / "m.onnx").write_bytes(b"modelo")
+
+        class Sesion:  # ONNX Runtime: guarda el optimizado donde le piden; uno dañado no abre
+            def __init__(self, ruta, opciones, providers):
+                if Path(ruta).read_bytes() not in (b"modelo", b"optimizado"):
+                    raise RuntimeError("INVALID_PROTOBUF")
+                abiertos.append(Path(ruta).name)
+                if getattr(opciones, "optimized_model_filepath", ""):
+                    Path(opciones.optimized_model_filepath).write_bytes(b"optimizado")
+        ort = types.SimpleNamespace(InferenceSession=Sesion, __version__="1", GraphOptimizationLevel=types.SimpleNamespace(ORT_DISABLE_ALL=0))
+        op = lambda: types.SimpleNamespace(graph_optimization_level=99)
+        with mock.patch.dict("sys.modules", onnxruntime=ort), mock.patch.object(pr, "DISCO_OPTIMIZAR", 0):
+            lista = pr.ruta_optimizada(d / "m.onnx", "abc")
+            pr.sesion_de(d / "m.onnx", "abc", op())
+            pr.sesion_de(d / "m.onnx", "abc", op())
+            self.assertEqual(abiertos, ["m.onnx", lista.name])
+            lista.write_bytes(b"opti")  # cortado por un apagón
+            pr.sesion_de(d / "m.onnx", "abc", op())
+            self.assertEqual((abiertos[-1], lista.read_bytes()), ("m.onnx", b"optimizado"))
+            self.assertNotEqual(pr.ruta_optimizada(d / "m.onnx", "otro"), lista, "otro modelo, otro archivo")
+            pr.sesion_de(d / "m.onnx", "otro", op())
+            self.assertFalse(lista.exists(), "el del modelo anterior no queda ocupando espacio")
+        with mock.patch.dict("sys.modules", onnxruntime=ort), mock.patch.object(pr, "DISCO_OPTIMIZAR", 1 << 60):
+            pr.sesion_de(d / "m.onnx", "sin-sitio", op())
+            self.assertEqual((abiertos[-1], pr.ruta_optimizada(d / "m.onnx", "sin-sitio").exists()), ("m.onnx", False))
+        self.assertEqual(list(d.rglob("*.parcial")), [])
+
     def test_reglas_de_mascaras(self):
         import numpy as np
         pr = self.pr
@@ -610,7 +659,253 @@ class PersonasConMascaras(unittest.TestCase):
         con_seg = pr.Contexto(None, None); con_seg.ruta_relleno, con_seg.ruta_segmentador = Path("r"), Path("s")
         self.assertNotEqual(pr.firma(pr.pasos_activos({}), sin_seg), pr.firma(pr.pasos_activos({}), con_seg), "instalar SAM rehace las fotos")
         self.assertIn("sin segmentación", pr.describir(pr.pasos_activos({}), sin_seg)[2]["aviso"])
-        self.assertIsNone(pr.describir(pr.pasos_activos({}), con_seg)[2]["aviso"])
+        self.assertIn("D-FINE", pr.describir(pr.pasos_activos({}), con_seg)[2]["aviso"])
+        completo = pr.Contexto(None, None); completo.ruta_relleno, completo.ruta_segmentador, completo.ruta_personas = Path("r"), Path("s"), Path("d")
+        self.assertIsNone(pr.describir(pr.pasos_activos({}), completo)[2]["aviso"])
+        self.assertNotEqual(pr.firma(pr.pasos_activos({}), completo), pr.firma(pr.pasos_activos({}), con_seg), "instalar D-FINE rehace las fotos")
+
+
+class DFineDePrueba:
+    """Hace de D-FINE: devuelve las cajas pedidas según el tamaño de lo que mira (foto entera o recorte)."""
+    lado = 640
+
+    def __init__(self, ver):
+        self.ver, self.corridas = ver, 0
+
+    def detectar_escena(self, im, *a, **k):
+        import encuadre as en
+        self.corridas += 1
+        vehiculos, personas = self.ver(im)
+        v = [en.Deteccion(*c, p, 2) for *c, p in vehiculos]
+        return v, [en.Deteccion(*c, p, 0) for *c, p in personas], v
+
+
+class NadieSeCalla(unittest.TestCase):
+    """v0.38: toda persona candidata termina en un destino anotado, y lo dudoso llega a «Por revisar» con su lugar."""
+
+    def setUp(self):
+        import procesado as pr
+        if not pr.disponible():
+            self.skipTest("sin Pillow/numpy")
+        self.pr = pr
+
+    def correr(self, ver, foco=(300.0, 200.0, 700.0, 500.0), tam=(1000, 700), recorte=(100.0, 50.0, 900.0, 650.0)):
+        import numpy as np
+        from PIL import Image
+        pr = self.pr
+
+        class Yolox:
+            lado = 416
+
+            def detectar_escena(self, im, *a, **k):
+                return [], [], []
+
+        ctx = pr.Contexto(None, None)
+        ctx.ruta_detector, ctx._detector, ctx.ruta_personas, ctx._personas = Path("d"), Yolox(), Path("p"), DFineDePrueba(ver)
+        ctx.ruta_relleno = Path("r")
+        t = pr.Trabajo(imagen=Image.fromarray(np.random.default_rng(1).integers(0, 255, (tam[1], tam[0], 3), np.uint8)))
+        if foco:
+            t.vehiculo = t.foco = foco
+            t.recorte = recorte
+            t.registro.append({"paso": "encuadre", "recorte": [round(recorte[0] / tam[0], 4), round(recorte[1] / tam[1], 4),
+                                                              round((recorte[2] - recorte[0]) / tam[0], 4), round((recorte[3] - recorte[1]) / tam[1], 4)], "personasFuera": 0})
+        pr.QuitarPersonas().aplicar(t, ctx)
+        r = t.registro[-1]
+        destinos = {d: sum(1 for x in r["detalle"] if x["destino"] == d) for d in ("borrada", "vehiculo", "descartada", "fuera", "visible")}
+        self.assertEqual(sum(destinos.values()), r["candidatas"], "cada candidata tiene exactamente un destino")
+        self.assertEqual(destinos["visible"], r["visibles"])
+        self.assertEqual(destinos["borrada"], r["quitadas"])
+        return t, r, ctx
+
+    def ver(self, de_lejos, de_cerca=0.0, vehiculo_de_cerca=False):
+        """De lejos, una persona en una caja fija de la foto (832 px de ancho); de cerca, en el centro de la zona."""
+        def f(im):
+            if im.width == 832:  # la foto entera, reducida
+                return [], de_lejos
+            if im.width > 300:  # una zona de la búsqueda
+                return [], []
+            w, h = im.size
+            caja = (w / 2 - h / 8, h / 4, w / 2 + h / 8, h * 3 / 4)
+            return ([(0, 0, w, h, 0.9)] if vehiculo_de_cerca else []), ([(*caja, de_cerca)] if de_cerca else [])
+        return f
+
+    PERSONA = (400.0, 200.0, 450.0, 300.0)  # en los 832 px; de cerca la zona es de 2 × su alto, centrada en ella
+
+    def test_persona_real_detras_del_vehiculo_no_se_calla(self):
+        _, r, _ = self.correr(self.ver([(*self.PERSONA, 0.8)], de_cerca=0.85, vehiculo_de_cerca=True))
+        self.assertEqual([d.get("motivo") for d in r["detalle"]], ["juntoVehiculo"], r)
+
+    def test_lo_dudoso_de_cerca_queda_para_revisar_y_lo_que_no_es_persona_no(self):
+        _, r, _ = self.correr(self.ver([(*self.PERSONA, 0.6)], de_cerca=0.3))
+        self.assertEqual([d.get("motivo") for d in r["detalle"]], ["noConfirmadas"], r)
+        _, r, _ = self.correr(self.ver([(*self.PERSONA, 0.6)], de_cerca=0.1))
+        self.assertEqual(([d["destino"] for d in r["detalle"]], r["visibles"]), (["descartada"], 0), r)
+        _, r, _ = self.correr(self.ver([(*self.PERSONA, 0.6)], vehiculo_de_cerca=True))  # una moto, un asiento
+        self.assertEqual([d["destino"] for d in r["detalle"]], ["vehiculo"], r)
+
+    def test_interior_se_mira_pero_no_se_borra(self):
+        _, r, _ = self.correr(self.ver([(*self.PERSONA, 0.8)], de_cerca=0.8), foco=None)
+        self.assertEqual(([d.get("motivo") for d in r["detalle"]], r["quitadas"]), (["sinVehiculo"], 0))
+
+    def test_otro_encuadre_saca_a_la_persona_del_borde(self):
+        # Persona en el borde izquierdo del recorte (x 96-156 de la foto) y lugar a la derecha para correrlo
+        t, r, _ = self.correr(self.ver([(80.0, 200.0, 130.0, 300.0, 0.8)], de_cerca=0.3))
+        self.assertEqual(([d["destino"] for d in r["detalle"]], r["visibles"], r["sacadasPorEncuadre"]), (["fuera"], 0, 1), r)
+        self.assertGreaterEqual(t.recorte[0], 130 * 1000 / 832)
+        self.assertTrue(t.recorte[0] <= t.foco[0] and t.recorte[2] >= t.foco[2], "el vehículo sigue entero")
+        self.assertAlmostEqual(t.registro[0]["recorte"][0], t.recorte[0] / 1000, places=3)
+        self.assertEqual(t.registro[0]["personasFuera"], 1)
+
+    def test_las_zonas_se_miran_solo_con_indicio(self):
+        _, r, _ = self.correr(self.ver([]))
+        self.assertEqual((r.get("zonasMiradas", 0), r["zonasSinIndicio"]), (0, 4), "nadie, ni débil: no se busca por zonas")
+        _, r, _ = self.correr(self.ver([(130.0, 80.0, 160.0, 140.0, 0.06)]))  # sospecha débil arriba a la izquierda
+        self.assertEqual((r["zonasMiradas"], r["zonasSinIndicio"]), (1, 3))
+
+    def test_un_rastro_deshace_el_borrado_y_deja_de_contar_como_borrada(self):
+        import numpy as np
+        from PIL import Image
+        pr = self.pr
+        original = np.zeros((200, 200, 3), np.uint8)
+        editada = original.copy(); editada[50:100, 50:80] = 9; editada[50:100, 150:170] = 9
+        t = pr.Trabajo(imagen=Image.fromarray(editada))
+        r = pr.QuitarPersonas._nuevo(t)
+        pr.anotar(r, (50, 50, 80, 100), "borrada"); pr.anotar(r, (150, 50, 170, 100), "borrada")
+        pr.QuitarPersonas._deshacer(t, r, original, (editada != original).any(axis=2), [(55, 60, 75, 90)])
+        self.assertEqual((r["quitadas"], [d.get("motivo") for d in r["detalle"]]), (1, ["rastro", None]))
+        fin = np.asarray(t.imagen)
+        self.assertEqual((int(fin[50:100, 50:80].sum()), int(fin[60, 160, 0])), (0, 9), "solo vuelve el borrado con rastro")
+
+    def test_motivos_con_el_lugar_en_la_foto_final(self):
+        pr = self.pr
+        pasos = [{"paso": "encuadre", "recorte": [0.5, 0.0, 0.5, 1.0]},
+                 {"paso": "personas", "tamano": [1000, 500], "detalle": [
+                     {"caja": [750, 100, 1000, 350], "destino": "visible", "motivo": "dudosas"}, {"caja": [0, 0, 9, 9], "destino": "borrada"},
+                     {"caja": [600, 100, 610, 120], "destino": "visible", "motivo": "noConfirmadas"}]}]
+        m = pr.motivos_para_revisar(pasos)
+        self.assertEqual([x["caja"] for x in m], [[0.5, 0.2, 0.5, 0.5], [0.2, 0.2, 0.02, 0.04]])
+        self.assertIn("al fondo", m[1]["texto"])
+        self.assertNotIn("al fondo", m[0]["texto"])
+        self.assertEqual(pr.motivos_para_revisar([{"paso": "personas", "visibles": 2}]), [], "registros viejos, sin detalle")
+        fuente = Path(pr.__file__).read_text(encoding="utf-8")
+        import re
+        usados = set(re.findall(r'"visible", "(\w+)"', fuente)) | {"personaSigue", "objetoPerdido", "rastro"}
+        self.assertEqual(usados, set(pr.MOTIVOS), "cada motivo tiene su texto y ninguno sobra")
+
+
+class Cache(unittest.TestCase):
+    """cache_fotos.py: nada que ya esté hecho se repite, y nada viejo se usa si algo cambió."""
+
+    def setUp(self):
+        import procesado as pr
+        import cache_fotos as cf
+        if not pr.disponible():
+            self.skipTest("sin Pillow/numpy")
+        self.pr, self.cf = pr, cf
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_segunda_vez_no_corre_ningun_modelo_y_da_lo_mismo(self):
+        pr = self.pr
+        corridas = []
+
+        class Det(DetectorDePrueba):
+            def detectar_escena(self, img, *a, **k):
+                corridas.append(img.size)
+                return super().detectar_escena(img, *a, **k)
+
+        det = Det(persona=(0.40, 0.40, 0.55, 0.70))
+        cache = self.cf.CacheFotos(self.d / "cache")
+
+        def correr(salida, config=None):
+            ctx = pr.Contexto(None, None, cache=cache); ctx.ruta_detector, ctx._detector = Path("d"), det
+            corridas.clear()
+            r = pr.procesar(self.d / "o.jpg", self.d / salida, pr.pasos_activos(config or {}), ctx)
+            return r, len(corridas)
+        (self.d / "o.jpg").write_bytes(foto_de_prueba(1200, 1600))
+        r1, n1 = correr("a.jpg")
+        r2, n2 = correr("b.jpg")
+        self.assertTrue(n1 > 0 and n2 == 0, (n1, n2))
+        self.assertEqual((self.d / "a.jpg").read_bytes(), (self.d / "b.jpg").read_bytes())
+        self.assertEqual(r1["pasos"], r2["pasos"])
+        self.assertEqual(r2["reutilizado"]["deteccion"]["calculados"], 0)
+        # Cambió un ajuste que no toca la detección (tamaño final): se rehace la foto sin correr el detector
+        r3, n3 = correr("c.jpg", {"ajustes": {"tamano": {"ladoMaximo": 400}}})
+        self.assertEqual((n3, max(r3["ancho"], r3["alto"]) <= 400), (0, True))
+        # Otra foto, u otro modelo: se calcula
+        (self.d / "o.jpg").write_bytes(foto_de_prueba(1000, 1600))
+        self.assertGreater(correr("d.jpg")[1], 0)
+        det = Det(persona=(0.40, 0.40, 0.55, 0.70))
+        self.assertGreater(correr("e.jpg")[1], 0, "con otro modelo no vale lo guardado")
+        cache.cerrar()
+
+    def test_lo_caro_queda_en_disco_aunque_se_corte_la_luz(self):
+        c = self.cf.CacheFotos(self.d / "cache")
+        c.guardar("mascara", "m", b"1"); c.guardar("relleno", "r", b"2")  # sin confirmar(): como un corte
+        otra = sqlite3.connect(self.d / "cache" / "cache.sqlite")
+        self.assertEqual(otra.execute("SELECT COUNT(*) FROM memo").fetchone()[0], 2)
+        otra.close(); c.cerrar()
+
+    def test_sin_enlaces_duros_como_en_android(self):
+        import os
+        from unittest import mock
+        c = self.cf.CacheFotos(self.d / "cache")
+        (self.d / "f.jpg").write_bytes(b"final")
+        with mock.patch.object(os, "link", create=True):
+            del os.link
+            c.guardar_final("s", "f", self.d / "f.jpg", {"n": 1})
+            self.assertEqual(c.usar_final("s", "f", self.d / "otra.jpg"), {"n": 1})
+        self.assertEqual((self.d / "otra.jpg").read_bytes(), b"final")
+        self.assertEqual(list(self.d.rglob("*.parcial")), [])
+        c.cerrar()
+
+    def test_mismo_nombre_distinto_contenido_no_se_confunde(self):
+        c = self.cf.CacheFotos(self.d / "cache")
+        import hashlib
+        for carpeta, contenido in (("a", b"uno"), ("b", b"dos")):
+            (self.d / carpeta).mkdir(); f = self.d / carpeta / "IMG_1.jpg"; f.write_bytes(contenido)
+            c.guardar_final(hashlib.sha256(contenido).hexdigest(), "f", f, {"n": carpeta})
+        for carpeta, contenido in (("a", b"uno"), ("b", b"dos")):
+            r = c.usar_final(hashlib.sha256(contenido).hexdigest(), "f", self.d / "s.jpg")
+            self.assertEqual((r, (self.d / "s.jpg").read_bytes()), ({"n": carpeta}, contenido))
+        c.cerrar()
+
+    def test_biblioteca_limite_y_base_danada(self):
+        cf = self.cf
+        c = cf.CacheFotos(self.d / "cache", limite_bytes=1000)
+        f = self.d / "final.jpg"; f.write_bytes(b"x" * 300)
+        c.guardar_final("sha1", "f1", f, {"pasos": [1]})
+        self.assertIsNone(c.usar_final("sha1", "f2", self.d / "n.jpg"), "con otra firma no vale")
+        self.assertEqual(c.usar_final("sha1", "f1", self.d / "otro" / "n.jpg"), {"pasos": [1]})
+        self.assertEqual((self.d / "otro" / "n.jpg").read_bytes(), b"x" * 300)
+        # Rehacer una foto (archivo nuevo + reemplazo) no altera la copia de la biblioteca ni la del otro vehículo
+        nuevo = self.d / "nuevo"; nuevo.write_bytes(b"y" * 10); nuevo.replace(self.d / "otro" / "n.jpg")
+        self.assertEqual(c.ruta_final("sha1", "f1").read_bytes(), b"x" * 300)
+        self.assertEqual(list((self.d / "otro").glob("*.parcial")) + list((self.d / "cache" / "biblioteca").glob("*.parcial")), [])
+        for i in range(8):
+            c.guardar("deteccion", f"k{i}", b"z" * 200)
+            c.confirmar()
+        t = c.tamano()
+        self.assertLessEqual(t["bytesOperaciones"] + t["bytesFotos"], 1000)
+        self.assertIsNotNone(c.leer("deteccion", "k7"), "se va lo más viejo, no lo último")
+        c.guardar_final("sha2", "f1", f, {"pasos": []}); c.guardar_final("sha3", "f1", f, {"pasos": []})
+        self.assertGreaterEqual(c.conservar({"sha3"}), 1)
+        self.assertFalse(c.ruta_final("sha2", "f1").exists(), "una foto quitada para siempre no queda en la caché")
+        self.assertTrue(c.ruta_final("sha3", "f1").exists())
+        c.ruta_final("sha3", "f1").write_bytes(b"cortado")
+        self.assertIsNone(c.usar_final("sha3", "f1", self.d / "m.jpg"), "un archivo incompleto no se entrega")
+        c.cerrar()
+        self.assertIsNone(c.leer("deteccion", "k7"), "cerrada: no falla, se calcula")
+        for x in ("cache.sqlite-wal", "cache.sqlite-shm"):
+            (self.d / "cache" / x).unlink(missing_ok=True)
+        (self.d / "cache" / "cache.sqlite").write_bytes(b"esto no es una base" * 100)
+        c = cf.CacheFotos(self.d / "cache")  # dañada: empieza otra
+        c.guardar("deteccion", "k", b"1"); c.confirmar()
+        self.assertEqual(c.leer("deteccion", "k"), b"1")
+        c.cerrar()
 
 
 class Entrada(unittest.TestCase):
@@ -662,7 +957,10 @@ class Automatizacion(AioHTTPTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.entrada = Path(self.tmp.name) / "entrada"
         self.entrada.mkdir()
-        app = s.crear_app(Path(self.tmp.name) / "datos", encuadrador=None, cadena=(pr.pasos_activos({}), contexto_de_prueba()), entrada=self.entrada)
+        import cache_fotos
+        ctx = contexto_de_prueba()
+        ctx.cache = cache_fotos.CacheFotos(Path(self.tmp.name) / "cache-procesado")
+        app = s.crear_app(Path(self.tmp.name) / "datos", encuadrador=None, cadena=(pr.pasos_activos({}), ctx), entrada=self.entrada)
         self.clave = app[s.CLAVE_ACCESO]
         return app
 
@@ -760,6 +1058,176 @@ class Automatizacion(AioHTTPTestCase):
         (self.entrada / "PBA1234" / "tarde.jpg").write_bytes(foto_de_prueba(800, 600))
         self.assertEqual(await self.recibir_todo(), ["quitado"])
         self.assertIsNone(alm.unidad("PBA1234"))
+
+    async def test_la_misma_foto_en_otro_vehiculo_se_reutiliza_y_el_progreso_es_real(self):
+        import procesado as pr
+        alm = self.app[s.CLAVE_APP]
+        hechas = []
+        real = pr.procesar
+
+        def contado(origen, *a, **k):
+            hechas.append(Path(origen).stem)
+            return real(origen, *a, **k)
+        pr.procesar = contado
+        try:
+            for p in ("ABC1234", "ABD1234"):
+                await self.client.put(f"/catalogo/{p}", json={"placa": p, "precio": 3990, "agregado": "2026-12-06"}, headers=self.h())
+            ws = await self.client.ws_connect("/ws")
+            await ws.send_json({"tipo": "clave", "clave": self.clave})
+            f = alm.agregar_foto("ABC1234", foto_de_prueba(), 1200, 900)
+            self.app[s.CLAVE_AVISO_PROCESADO].set()
+            await self.esperar_listas("ABC1234")
+            etapas, revision = [], None
+            while True:
+                m = await ws.receive_json(timeout=5)
+                if m.get("tipo") == "progreso":
+                    self.assertEqual((m["placa"], m["id"], m["progreso"]["texto"]), ("ABC1234", f["id"], pr.ETAPAS[m["progreso"]["etapa"]]))
+                    self.assertNotIn("revision", m, "el progreso no es un cambio de datos")
+                    etapas.append(m["progreso"]["etapa"])
+                if m.get("tipo") == "fotos" and m["fotos"][0]["procesada"]["estado"] == "lista":
+                    break
+            self.assertEqual(etapas, ["abriendo", "detectando", "encuadrando", "guardando"], "las operaciones que de verdad corrieron, en orden")
+            await ws.close()
+            # El mismo archivo en otro vehículo: no vuelve a correr la cadena; cada vehículo conserva su foto
+            g = alm.agregar_foto("ABD1234", foto_de_prueba(), 1200, 900)
+            self.app[s.CLAVE_AVISO_PROCESADO].set()
+            await self.esperar_listas("ABD1234")
+            self.assertEqual(hechas, [f["id"]])
+            self.assertEqual(alm.ruta_procesada("ABD1234", g["id"]).read_bytes(), alm.ruta_procesada("ABC1234", f["id"]).read_bytes())
+            self.assertEqual(alm.progreso, {})
+            # Unir los dos registros (antes obligaba a rehacer las fotos movidas) tampoco procesa nada
+            otra = alm.agregar_foto("ABD1234", foto_de_prueba(1600, 1200), 1600, 1200)
+            self.app[s.CLAVE_AVISO_PROCESADO].set()
+            await self.esperar_listas("ABD1234")
+            alm.unir("ABD1234", "ABC1234")
+            self.app[s.CLAVE_AVISO_PROCESADO].set()
+            listas = await self.esperar_listas("ABC1234")
+            self.assertEqual({x["procesada"]["estado"] for x in listas}, {"lista"})
+            self.assertEqual(hechas, [f["id"], otra["id"]])
+            e = await (await self.client.get("/catalogo/automatizacion", headers=self.h())).json()
+            self.assertEqual((e["cache"]["fotos"], e["cache"]["reutilizadas"]["fotos"]), (2, 1))
+        finally:
+            pr.procesar = real
+
+    async def test_cortes_apagones_y_disco_lleno(self):
+        """Lo que le pasa a un teléfono: un archivo cortado se rehace, la basura de un corte se limpia, apagar el servidor a
+        mitad de una foto no cuenta como fallo, el disco lleno no rompe nada y con calor o sin espacio la cadena espera."""
+        import asyncio
+        import os
+        import threading
+        import procesado as pr
+        alm, ctx = self.app[s.CLAVE_APP], self.app[s.CLAVE_CADENA][1]
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 3990, "agregado": "2026-12-06"}, headers=self.h())
+        f = alm.agregar_foto("ABC1234", foto_de_prueba(), 1200, 900)
+        self.app[s.CLAVE_AVISO_PROCESADO].set()
+        await self.esperar_listas("ABC1234")
+        final = alm.ruta_procesada("ABC1234", f["id"])
+        bueno = final.read_bytes()
+        final.unlink(); final.write_bytes(bueno[:100])  # apagón: el archivo quedó cortado
+        self.assertIn((f["id"], "ABC1234"), alm.fotos_por_procesar())
+        self.app[s.CLAVE_AVISO_PROCESADO].set()
+        for _ in range(100):
+            try:
+                if final.read_bytes() == bueno:
+                    break
+            except OSError:  # Windows no deja leerla justo mientras se reemplaza
+                pass
+            await asyncio.sleep(0.05)
+        else:
+            self.fail("no se rehizo el archivo cortado")
+        viejo, nuevo = final.with_suffix(".jpg.x.parcial"), alm.ruta_foto("ABC1234", f["id"]).with_suffix(".parcial")
+        viejo.write_bytes(b"x"); nuevo.write_bytes(b"x"); os.utime(viejo, (1, 1))
+        self.assertEqual(alm.limpiar_parciales(), 1)
+        self.assertTrue(nuevo.exists() and final.exists(), "una subida en curso no se toca")
+        nuevo.unlink()
+
+        # Que Android cierre el servidor varias veces no condena a la foto; que falle ella, sí
+        base = {"firma": alm.firma_procesado, "estado": "error", "cuando": 1}
+        for n, error, sigue_viva in ((3, s.INTERRUMPIDA, True), (7, s.INTERRUMPIDA, True), (8, s.INTERRUMPIDA, False), (2, "x", True), (3, "x", False)):
+            self.assertEqual(not s.agotada({**base, "error": error, "intentos": n}), sigue_viva, (n, error))
+
+        # Disco lleno al guardar la foto final: error anotado, sin restos; la original y la versión anterior siguen
+        real = os.fsync
+
+        def lleno(_):
+            raise OSError(28, "No space left on device")
+        os.fsync = lleno
+        try:
+            with self.assertRaises(OSError):
+                pr.procesar(alm.ruta_foto("ABC1234", f["id"]), final, pr.pasos_activos({}), ctx)
+            with self.assertRaises(OSError):
+                alm.agregar_foto("ABC1234", foto_de_prueba(800, 600), 800, 600)
+        finally:
+            os.fsync = real
+        self.assertEqual(final.read_bytes(), bueno)
+        self.assertEqual([x for c in (final.parent, alm.ruta_foto("ABC1234", f["id"]).parent) for x in c.glob("*.parcial")], [])
+        self.assertEqual(len(alm.fotos("ABC1234")), 1)
+
+        # Con calor o sin espacio: la foto espera (no falla) y la app sabe por qué; después sigue sola
+        freno, dormir = pr.freno, asyncio.sleep
+        caliente = ["El servidor está caliente"]
+        pr.freno = lambda *_: caliente[0]
+        s.asyncio.sleep = lambda t, *a: dormir(min(t, 0.05), *a)
+        try:
+            g = alm.agregar_foto("ABC1234", foto_de_prueba(1000, 750), 1000, 750)
+            self.app[s.CLAVE_AVISO_PROCESADO].set()
+            await dormir(0.5)
+            e = await (await self.client.get("/catalogo/automatizacion", headers=self.h())).json()
+            self.assertEqual((e["pausa"], alm.procesado_de("ABC1234", g["id"])), ("El servidor está caliente", {}))
+            caliente[0] = None
+            await self.esperar_listas("ABC1234")
+            self.assertIsNone(alm.pausa_procesado)
+        finally:
+            pr.freno, s.asyncio.sleep = freno, dormir
+
+        # Apagar a mitad de una foto: se corta en la siguiente operación y la foto queda «por hacer», sin gastar un intento
+        entro, sigue = threading.Event(), threading.Event()
+        escena = ctx._detector.detectar_escena
+
+        def lenta(*a, **k):
+            entro.set(); sigue.wait(5)
+            return escena(*a, **k)
+        ctx._detector.detectar_escena = lenta
+        h = alm.agregar_foto("ABC1234", foto_de_prueba(1400, 1050), 1400, 1050)
+        self.app[s.CLAVE_AVISO_PROCESADO].set()
+        await asyncio.to_thread(entro.wait, 5)
+        tarea = self.app[s.CLAVE_TAREA_PROCESADO]
+        tarea.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await tarea
+        sigue.set()
+        self.assertEqual(alm.procesado_de("ABC1234", h["id"]), {})
+        self.assertFalse(alm.ruta_procesada("ABC1234", h["id"]).exists())
+
+    async def test_memoria_del_telefono(self):
+        """Sin trabajo se sueltan todos los modelos; con poca memoria no se empieza una foto; en la PC no cambia nada."""
+        from unittest import mock
+        import procesado as pr
+        ctx = pr.Contexto(None, None)
+        ctx._detector = ctx._personas = ctx._segmentador = ctx._relleno = object()
+        ctx.residentes = True
+        ctx.liberar_todo()
+        self.assertTrue(ctx._detector and ctx._segmentador)
+        self.assertEqual(ctx.memoria_minima(), 0)
+        with mock.patch.dict("os.environ", AP_MODELOS_RESIDENTES="0"), mock.patch.object(pr.os, "cpu_count", lambda: 8):
+            self.assertEqual(pr.hilos_de_modelos(), 4)
+            with mock.patch.dict("os.environ", AP_HILOS="1"):
+                self.assertEqual(pr.hilos_de_modelos(), 1)
+            with mock.patch.dict("os.environ", AP_MODELOS_RESIDENTES="1"):
+                self.assertEqual(pr.hilos_de_modelos(), 2)
+        ctx.residentes = False
+        self.assertEqual(ctx.memoria_minima(), pr.MEMORIA_SIMPLE)
+        ctx.ruta_segmentador = ctx.ruta_relleno = Path("m")
+        self.assertEqual(ctx.memoria_minima(), pr.MEMORIA_BORRADO)
+        ctx.liberar_todo()
+        self.assertEqual([ctx._detector, ctx._personas, ctx._segmentador, ctx._relleno], [None] * 4)
+        with mock.patch.object(pr, "memoria_disponible", lambda: 500 * 1024 ** 2), mock.patch.object(pr, "temperatura_bateria", lambda: 25.0), \
+                mock.patch.object(pr, "DISCO_MINIMO", 0):
+            self.assertIn("500 MB", pr.freno(Path("."), memoria=ctx.memoria_minima()))
+            self.assertIsNone(pr.freno(Path("."), memoria=pr.MEMORIA_SIMPLE))
+        with mock.patch.object(pr, "temperatura_bateria", lambda: 41.0), mock.patch.object(pr, "DISCO_MINIMO", 0):
+            self.assertIsNone(pr.freno(Path(".")))  # todavía no llega al límite…
+            self.assertIn("41", pr.freno(Path("."), pausado=True))  # …pero si ya estaba en pausa, espera a enfriarse
 
     async def test_recupera_lo_pendiente_y_reintenta_lo_fallido(self):
         """Tras un reinicio la cadena retoma sola (el estado vive en la base); un archivo perdido se rehace; una foto que no

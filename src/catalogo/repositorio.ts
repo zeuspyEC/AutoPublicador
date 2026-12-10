@@ -19,13 +19,22 @@ export type EstadoFoto = 'local' | 'pendiente' | 'subiendo' | 'verificada'
 export interface Foto { id: string; placa: string; orden: number; url: string; sha256?: string | null; huella?: string | null; estado?: EstadoFoto; ancho?: number; alto?: number; encuadre?: Encuadre | null; procesada?: FotoProcesada | null }
 /** Versión para Marketplace que prepara el servidor (v0.35: encuadre, personas fuera, tamaño). null/ausente: el servidor no la hace. */
 export type FotoProcesada =
-  | { estado: 'pendiente'; actualizando?: boolean }
+  | { estado: 'pendiente'; actualizando?: boolean; progreso?: ProgresoFoto }
   | { estado: 'error'; error: string }
-  | { estado: 'lista'; url: string; ancho?: number; alto?: number; recortada: boolean; personasQuitadas: number; personasFuera: number; personasVisibles: number }
+  | { estado: 'lista'; url: string; ancho?: number; alto?: number; recortada: boolean; personasQuitadas: number; personasFuera: number; personasVisibles: number; revisar?: MotivoRevisar[] }
+/** La operación que el servidor está haciendo AHORA con la foto (la avisa al empezarla: no es una estimación). */
+export interface ProgresoFoto { etapa: string; texto: string; pasada?: number }
+/** Por qué hay que mirar la foto: una entrada por persona que no se borró. caja: dónde está, en fracciones de la foto final. */
+export interface MotivoRevisar { motivo: string; texto: string; caja?: [number, number, number, number] | null }
 /** Estado de la automatización (GET /catalogo/automatizacion). */
 export interface Automatizacion {
   cadena: { activa: boolean; firma: string | null; pasos: { nombre: string; descripcion?: string; version: number; aviso?: string | null }[] }
   fotos: { listas: number; pendientes: number; errores: number; personasVisibles: number; personasQuitadas: number }
+  /** Por qué el servidor dejó de preparar fotos por ahora (calor, sin espacio); null si no está en pausa (v0.38). */
+  pausa?: string | null
+  /** Resultados guardados para no repetir trabajo, y cuánto tarda una foto la primera vez y cuando ya estaba hecha (v0.38). */
+  cache?: { fotos: number; bytesFotos: number; operaciones: number; bytesOperaciones: number
+    primeraVez: { fotos: number; msMediana: number | null }; reutilizadas: { fotos: number; msMediana: number | null } } | null
   entrada: { activa: boolean; ultimaRevision: string | null; ultimoError: string | null; cuentas: Record<string, number>
     problemas: { ruta: string; placa: string | null; estado: string; motivo: string; detalle: string | null; momento: string }[]
     ultimaRecibida: { momento: string; placa: string } | null }
@@ -43,6 +52,7 @@ export type Evento =
   | { tipo: 'unidad'; unidad: Unidad }
   | { tipo: 'borrada'; placa: string }
   | { tipo: 'fotos'; placa: string; fotos: Foto[] }
+  | { tipo: 'progreso'; placa: string; id: string; progreso: ProgresoFoto } // qué está haciendo el servidor con una foto
   | { tipo: 'todo' } // hay que recargar todo (p. ej., al reconectar)
   | ({ tipo: 'cola' } & EstadoCola) // cambios por enviar, conflictos y rechazos del servidor
   | { tipo: 'aviso'; texto: string } // algo que la persona debe saber (p. ej., el servidor del negocio quedó desactualizado)
@@ -79,6 +89,12 @@ export function resumenMarketplace(fotos: Foto[]) {
   const cuenta = (e: string) => con.filter((f) => f.procesada!.estado === e).length
   const visibles = con.reduce((n, f) => n + (f.procesada!.estado === 'lista' ? f.procesada!.personasVisibles : 0), 0)
   return { listas: cuenta('lista'), pendientes: cuenta('pendiente') + (fotos.length - con.length), errores: cuenta('error'), visibles }
+}
+
+/** Anota en la lista la etapa que el servidor empezó con una foto. Un aviso atrasado no pisa una foto que ya está lista. */
+export function conProgreso(fotos: Foto[], id: string, progreso: ProgresoFoto): Foto[] {
+  return fotos.some((f) => f.id === id && f.procesada?.estado === 'pendiente')
+    ? fotos.map((f) => (f.id === id && f.procesada?.estado === 'pendiente' ? { ...f, procesada: { ...f.procesada, progreso } } : f)) : fotos
 }
 
 /** Reduce la foto (lado mayor 1600 px, JPEG): el PDF pesa poco y se ve nítido. */

@@ -41,6 +41,7 @@ from typing import Any
 from comun import ahora_iso, ip_permitida, json_r, resumen_vehiculo  # compartido con admin.py y respaldos.py
 import encuadre as enc  # detecta el vehículo de cada foto (opcional: sin numpy/onnxruntime/modelo no se usa)
 import entrada as ent  # recepción automática desde una carpeta compartida (v0.35)
+import cache_fotos
 import procesado as proc  # cadena de procesamiento: fotos listas para Marketplace (v0.35)
 
 try:  # Reducir fotos al tamaño que se muestra (PDF y miniaturas). Opcional: sin Pillow se entrega la original.
@@ -461,6 +462,8 @@ class Almacen:
         datos.crear(self.db)  # bitácora permanente (la primera vez se reconstruye con lo que había)
         ent.crear(self.db)  # registro de lo recibido de la carpeta compartida
         self.firma_procesado: str | None = None  # firma de la cadena de procesamiento en uso (None: no corre)
+        self.pausa_procesado: str | None = None  # por qué la cadena está esperando (calor, espacio), o None
+        self.progreso: dict[str, dict] = {}  # foto que se está preparando ahora → etapa real (procesado.ETAPAS); solo en memoria
         self._mantenimiento()
         self.db.commit()
 
@@ -702,24 +705,54 @@ class Almacen:
             return None  # la cadena no corre en este servidor (faltan Pillow o numpy)
         d = json.loads(texto) if texto else {}
         estado = d.get("estado") if d.get("firma") == self.firma_procesado else None
-        if estado == "error" and int(d.get("intentos") or 0) < MAX_INTENTOS_PROCESADO:
+        if estado == "error" and not agotada(d):
             estado = None  # se volverá a intentar
         if estado is None:
-            return {"estado": "pendiente", "actualizando": d.get("estado") == "lista"}
+            return {"estado": "pendiente", "actualizando": d.get("estado") == "lista",
+                    **({"progreso": self.progreso[ident]} if ident in self.progreso else {})}
         if estado == "error":
             return {"estado": "error", "error": d.get("error") or "no se pudo procesar"}
         pasos = {x.get("paso"): x for x in d.get("pasos") or []}
         per = pasos.get("personas") or {}
         return {"estado": "lista", "url": f"/fotos/{placa}/{ident}/marketplace.jpg", "ancho": d.get("ancho"), "alto": d.get("alto"),
                 "recortada": "recorte" in (pasos.get("encuadre") or {}), "personasQuitadas": int(per.get("quitadas") or 0),
-                "personasFuera": int((pasos.get("encuadre") or {}).get("personasFuera") or 0), "personasVisibles": int(per.get("visibles") or 0)}
+                "personasFuera": int((pasos.get("encuadre") or {}).get("personasFuera") or 0), "personasVisibles": int(per.get("visibles") or 0),
+                "revisar": proc.motivos_para_revisar(d.get("pasos") or [])}
+
+    def sha_de(self, placa: str, ident: str) -> str | None:
+        f = self.db.execute("SELECT sha256 FROM fotos WHERE id=? AND placa=?", (ident, placa)).fetchone()
+        return f[0] if f else None
+
+    def shas_vigentes(self) -> set[str]:
+        """Las fotos del catálogo y las de la papelera (pueden volver): sus versiones finales se conservan en la caché."""
+        shas = {x for (x,) in self.db.execute("SELECT sha256 FROM fotos WHERE sha256 IS NOT NULL")}
+        for (texto,) in self.db.execute("SELECT fotos FROM papelera"):
+            shas |= {f.get("sha256") for f in json.loads(texto or "[]") if f.get("sha256")}
+        return shas
 
     def ruta_procesada(self, placa: str, ident: str) -> Path:
         self.ruta_foto(placa, ident)  # valida placa e identificador
         return self.carpeta.parent / "fotos-procesadas" / placa / f"{ident}.jpg"
 
+    def procesada_entera(self, placa: str, ident: str, d: dict) -> bool:
+        """El archivo está y mide lo que se guardó (un apagón puede dejar un archivo cortado o vacío: se rehace)."""
+        try:
+            return self.ruta_procesada(placa, ident).stat().st_size == int(d.get("bytes") or -1)
+        except OSError:
+            return False
+
+    def limpiar_parciales(self) -> int:
+        """Restos de un corte a mitad de una escritura: nunca son fotos válidas (las válidas se renombran al terminar)."""
+        n = 0
+        for raiz in (self.carpeta / "fotos", self.carpeta.parent / "fotos-procesadas", self.carpeta.parent / "fotos-reducidas"):
+            for f in raiz.glob("*/*.parcial"):
+                if time.time() - f.stat().st_mtime > 60:  # uno de ahora mismo puede ser de una subida en curso
+                    f.unlink(missing_ok=True)
+                    n += 1
+        return n
+
     def fotos_por_procesar(self, limite: int = 10) -> list[tuple[str, str]]:
-        """Las que faltan, las hechas con otra firma, las que fallaron menos de 3 veces y las listas cuyo archivo se perdió."""
+        """Las que faltan, las hechas con otra firma, las que fallaron menos de 3 veces (u 8 cortes) y las listas cuyo archivo se perdió."""
         if self.firma_procesado is None:
             return []
         pendientes = []
@@ -728,14 +761,24 @@ class Almacen:
                 d = json.loads(texto) if texto else {}
             except ValueError:
                 d = {}
-            if d.get("firma") != self.firma_procesado or (d.get("estado") == "error" and int(d.get("intentos") or 0) < MAX_INTENTOS_PROCESADO) \
-                    or (d.get("estado") == "lista" and not self.ruta_procesada(placa, ident).exists()):
+            if d.get("firma") != self.firma_procesado or (d.get("estado") == "error" and not agotada(d)) \
+                    or (d.get("estado") == "lista" and not self.procesada_entera(placa, ident, d)):
                 if d.get("estado") == "error" and d.get("firma") == self.firma_procesado and time.time() - float(d.get("cuando") or 0) < 60 * int(d.get("intentos") or 1):
                     continue  # espera entre reintentos: 1, 2 y 3 min
                 pendientes.append((ident, placa))
             if len(pendientes) >= limite:
                 break
         return pendientes
+
+    def tiempos_procesado(self) -> dict:
+        """Cuánto tarda una foto la primera vez y cuánto cuando ya estaba hecha (medianas de las fotos actuales)."""
+        primera, otra = [], []
+        for (texto,) in self.db.execute("SELECT procesado FROM fotos WHERE procesado IS NOT NULL"):
+            d = json.loads(texto)
+            if d.get("estado") == "lista" and d.get("firma") == self.firma_procesado:
+                (otra if d.get("reutilizada") else primera).append(d.get("msReutilizada") if d.get("reutilizada") else d.get("ms"))
+        mediana = lambda v: sorted(x for x in v if x is not None)[len(v) // 2] if v and all(x is not None for x in v) else None
+        return {"primeraVez": {"fotos": len(primera), "msMediana": mediana(primera)}, "reutilizadas": {"fotos": len(otra), "msMediana": mediana(otra)}}
 
     def guardar_procesado(self, placa: str, ident: str, valor: dict | None) -> bool:
         n = self.db.execute("UPDATE fotos SET procesado=? WHERE id=? AND placa=?",
@@ -816,9 +859,15 @@ class Almacen:
         ruta = self.ruta_foto(placa, ident)
         ruta.parent.mkdir(parents=True, exist_ok=True)
         # Primero a un archivo temporal y luego se renombra: una subida cortada nunca queda como foto válida
-        temporal = ruta.with_suffix(".parcial")
-        temporal.write_bytes(datos)
-        os.replace(temporal, ruta)
+        temporal = ruta.with_suffix(".parcial")  # (al disco de verdad, fsync: ni un apagón deja una original a medias)
+        try:
+            with temporal.open("wb") as f:
+                f.write(datos)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temporal, ruta)
+        finally:
+            temporal.unlink(missing_ok=True)
         orden = (self.db.execute("SELECT COALESCE(MAX(orden), -1) FROM fotos WHERE placa=?", (placa,)).fetchone()[0]) + 1
         sha = hashlib.sha256(datos).hexdigest()
         self.db.execute("INSERT INTO fotos (id, placa, orden, ancho, alto, bytes, creado, sha256, huella, origen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -964,6 +1013,14 @@ CLAVE_TAREA_PROCESADO = web.AppKey("tarea_procesado", object)
 CLAVE_VIGILANTE = web.AppKey("vigilante", object)  # entrada.Vigilante de la carpeta compartida, o None
 CLAVE_TAREA_ENTRADA = web.AppKey("tarea_entrada", object)
 MAX_INTENTOS_PROCESADO = 3
+# Un corte (Android cerró el proceso, se apagó el teléfono) no es culpa de la foto y lo ya calculado queda en la caché: cada
+# intento llega más lejos. Se permiten más, con un tope por si fuera la foto la que tumba al servidor.
+MAX_CORTES_PROCESADO, INTERRUMPIDA = 8, "se interrumpió"
+
+
+def agotada(d: dict) -> bool:
+    """¿Ya no se vuelve a intentar sola esta foto? (d: lo guardado de una foto con estado «error»)"""
+    return int(d.get("intentos") or 0) >= (MAX_CORTES_PROCESADO if d.get("error") == INTERRUMPIDA else MAX_INTENTOS_PROCESADO)
 CLAVE_CONSULTAR_NUEVOS = web.AppKey("consultar_nuevos", bool)  # un vehículo creado por sus fotos se consulta enseguida (no en pruebas)
 
 
@@ -1664,11 +1721,28 @@ def cadena_del_servidor(carpeta: Path):
     if detector.exists() and hashlib.sha256(detector.read_bytes()).hexdigest() != enc.MODELO_SHA256:
         detector = None  # no es el modelo esperado: sin detector (fotos completas), igual que el encuadre
     pasos = proc.pasos_activos(proc.leer_config(carpeta))
-    return pasos, proc.Contexto(detector, proc.ruta_modelo_relleno(carpeta), ruta_segmentador=proc.ruta_segmentador(carpeta))
+    try:
+        cache = cache_fotos.CacheFotos(carpeta.parent / "cache-procesado")
+    except (OSError, sqlite3.Error) as ex:  # sin permiso o sin espacio: se trabaja sin caché en disco
+        print(f"Caché de fotos: no disponible ({ex}); se procesa sin ella.", flush=True)
+        cache = None
+    return pasos, proc.Contexto(detector, proc.ruta_modelo_relleno(carpeta), hilos=proc.hilos_de_modelos(), ruta_segmentador=proc.ruta_segmentador(carpeta),
+                                ruta_personas=proc.ruta_detector_personas(carpeta), cache=cache, residentes=proc.modelos_residentes())
+
+
+async def difundir_progreso(app: web.Application, placa: str, ident: str, progreso: dict):
+    """La etapa que empieza AHORA, a los conectados. No es un cambio de datos: no sube la revisión ni toca la base."""
+    for ws in list(app[CLAVE_CLIENTES]):
+        try:
+            await ws.send_json({"tipo": "progreso", "placa": placa, "id": ident, "progreso": progreso}, dumps=lambda o: json.dumps(o, ensure_ascii=False))
+        except (ConnectionError, RuntimeError):
+            app[CLAVE_CLIENTES].discard(ws)
 
 
 async def procesar_fotos(app: web.Application):
     """Prepara la foto para Marketplace de cada foto que lo necesite (nueva, de otra firma, archivo perdido o fallida).
+    Si el mismo archivo (sha256) ya se hizo con esta cadena —en otro vehículo, subido otra vez o devuelto de la papelera—
+    se reutiliza el resultado guardado y no corre ningún modelo (cache_fotos.py).
     Un solo hilo y una pausa entre fotos: el servidor sigue atendiendo. Al reiniciar retoma sola lo pendiente (el estado
     vive en la base). Avisa a los teléfonos para que vean el progreso."""
     pasos, ctx = app[CLAVE_CADENA]
@@ -1676,30 +1750,71 @@ async def procesar_fotos(app: web.Application):
     ejecutor = ThreadPoolExecutor(1, thread_name_prefix="procesado")
     bucle = asyncio.get_running_loop()
     fallos_modelo = 0
+    await bucle.run_in_executor(ejecutor, alm.limpiar_parciales)
+
+    def avisar_etapa(placa: str, ident: str):
+        """Lo llama la cadena desde su hilo al EMPEZAR cada operación: el progreso que ve la app es el real."""
+        def aviso_de(progreso: dict):
+            def en_el_bucle():
+                if ident in alm.progreso:  # todavía se está haciendo
+                    alm.progreso[ident] = progreso
+                    tarea = bucle.create_task(difundir_progreso(app, placa, ident, progreso))
+                    avisos.add(tarea)
+                    tarea.add_done_callback(avisos.discard)
+            bucle.call_soon_threadsafe(en_el_bucle)
+        return aviso_de
+    avisos: set = set()  # referencias: asyncio no retiene las tareas sueltas
     try:
         while True:
           try:
             pendientes = alm.fotos_por_procesar(10)
             if not pendientes:
                 aviso.clear()
+                await bucle.run_in_executor(ejecutor, ctx.cache.conservar, alm.shas_vigentes())
+                await bucle.run_in_executor(ejecutor, ctx.liberar_todo)
                 try:
                     await asyncio.wait_for(aviso.wait(), 300)
                 except TimeoutError:
                     pass
                 continue
             for ident, placa in pendientes:
+                while motivo := await bucle.run_in_executor(ejecutor, proc.freno, alm.carpeta, alm.pausa_procesado is not None, ctx.memoria_minima()):
+                    if alm.pausa_procesado is None:
+                        print(f"Fotos para Marketplace: en pausa. {motivo}.", flush=True)
+                        await bucle.run_in_executor(ejecutor, ctx.liberar_todo)  # que la espera no ocupe memoria
+                    alm.pausa_procesado = motivo
+                    await asyncio.sleep(30)
+                alm.pausa_procesado = None
                 antes = alm.procesado_de(placa, ident)
-                intentos = (int(antes.get("intentos") or 0) if antes.get("firma") == alm.firma_procesado else 0) + 1
+                sha, inicio = alm.sha_de(placa, ident), time.monotonic()
+                hecho = await bucle.run_in_executor(ejecutor, ctx.cache.usar_final, sha, alm.firma_procesado, alm.ruta_procesada(placa, ident))
+                if hecho:
+                    valor = {"firma": alm.firma_procesado, "estado": "lista", **hecho, "reutilizada": True,
+                             "msReutilizada": round((time.monotonic() - inicio) * 1000), "momento": ahora_iso()}
+                    if alm.guardar_procesado(placa, ident, valor):
+                        await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
+                    else:
+                        alm.ruta_procesada(placa, ident).unlink(missing_ok=True)
+                    continue
+                previos = int(antes.get("intentos") or 0) if antes.get("firma") == alm.firma_procesado and antes.get("estado") == "error" else 0
+                cortada = antes.get("error") == INTERRUMPIDA
+                intentos = 1 if cortada else previos + 1  # fallos de la foto; los cortes se cuentan aparte
                 # Se marca ANTES: si la foto tumba el proceso, al reiniciar cuenta como un intento (no queda en bucle)
-                alm.guardar_procesado(placa, ident, {"firma": alm.firma_procesado, "estado": "error", "error": "se interrumpió",
-                                                     "intentos": intentos, "cuando": time.time()})
+                alm.guardar_procesado(placa, ident, {"firma": alm.firma_procesado, "estado": "error", "error": INTERRUMPIDA,
+                                                     "intentos": previos + 1 if cortada else 1, "cuando": time.time()})
                 origen, destino = alm.ruta_foto(placa, ident), alm.ruta_procesada(placa, ident)
                 try:
                     if not origen.exists():
                         raise FileNotFoundError("falta el archivo original")
-                    r = await bucle.run_in_executor(ejecutor, proc.procesar, origen, destino, pasos, ctx)
-                    valor = {"firma": alm.firma_procesado, "estado": "lista", **r, "momento": ahora_iso()}
+                    firma = alm.firma_procesado
+                    alm.progreso[ident] = {"etapa": "abriendo", "texto": proc.ETAPAS["abriendo"]}
+                    r = await bucle.run_in_executor(ejecutor, proc.procesar, origen, destino, pasos, ctx, avisar_etapa(placa, ident))
+                    await bucle.run_in_executor(ejecutor, ctx.cache.guardar_final, sha, firma, destino, r)
+                    valor = {"firma": firma, "estado": "lista", **r, "momento": ahora_iso()}
                     fallos_modelo = 0
+                except (asyncio.CancelledError, proc.Interrumpido):  # el servidor se apaga: no cuenta como un intento fallido
+                    alm.guardar_procesado(placa, ident, antes or None)
+                    raise asyncio.CancelledError from None
                 except enc.ErrorModelo as ex:  # el modelo no cargó: no es culpa de la foto
                     alm.guardar_procesado(placa, ident, antes or None)
                     fallos_modelo += 1
@@ -1709,6 +1824,8 @@ async def procesar_fotos(app: web.Application):
                 except Exception as ex:
                     print(f"Fotos para Marketplace: no se pudo {placa}/{ident[:8]} (intento {intentos}): {ex}", flush=True)
                     valor = {"firma": alm.firma_procesado, "estado": "error", "error": str(ex)[:200], "intentos": intentos, "cuando": time.time()}
+                finally:
+                    alm.progreso.pop(ident, None)
                 if alm.guardar_procesado(placa, ident, valor):
                     await avisar(app, {"tipo": "fotos", "placa": placa, "fotos": alm.fotos(placa)})
                 else:
@@ -1720,6 +1837,7 @@ async def procesar_fotos(app: web.Application):
             traceback.print_exc()
             await asyncio.sleep(30)
     finally:
+        ctx.detener.set()  # la operación en curso termina y ahí se corta: el apagado no espera a toda la foto
         ejecutor.shutdown(wait=False, cancel_futures=True)
 
 
@@ -1777,6 +1895,8 @@ async def ver_automatizacion(request: web.Request):
                 cuentas["personasVisibles"] += p.get("personasVisibles") or 0
                 cuentas["personasQuitadas"] += p.get("personasQuitadas") or 0
     return json_r({"cadena": {"activa": bool(cadena), "firma": alm.firma_procesado, "pasos": proc.describir(*cadena) if cadena else []},
+                   "pausa": alm.pausa_procesado,
+                   "cache": {**cadena[1].cache.tamano(), **alm.tiempos_procesado()} if cadena else None,
                    "fotos": cuentas, "entrada": ent.resumen(alm.db, app[CLAVE_VIGILANTE])})
 
 
@@ -2095,6 +2215,8 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
         for clave in (CLAVE_TAREA_ENCUADRE, CLAVE_TAREA_ACTUALIZAR, CLAVE_TAREA_PROCESADO, CLAVE_TAREA_ENTRADA):
             if a.get(clave):
                 a[clave].cancel()
+        if a[CLAVE_CADENA]:
+            a[CLAVE_CADENA][1].cache.cerrar()
         for ws in list(a[CLAVE_CLIENTES]):
             await ws.close()
         if not sesion:

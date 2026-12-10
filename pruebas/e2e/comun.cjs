@@ -32,7 +32,9 @@ async function servidorLocal(puerto = 8797, entorno = {}, prefijo = 'ap-e2e-') {
   const responde = async () => { try { return (await fetch(`${base}/salud`)).ok } catch { return false } }
   // Otro servidor de prueba que quedó abierto respondería por este y la prueba leería datos ajenos: se avisa claro
   if (await responde()) throw new Error(`El puerto ${puerto} ya está ocupado (¿quedó abierto otro servidor de prueba?). Ciérralo y repite.`)
-  const datos = fs.mkdtempSync(path.join(os.tmpdir(), prefijo))
+  // Los datos van un nivel adentro: el servidor deja junto a ellos lo que se puede regenerar (fotos procesadas, caché)
+  const carpeta = fs.mkdtempSync(path.join(os.tmpdir(), prefijo))
+  const datos = path.join(carpeta, 'datos')
   const python = path.join(RAIZ, 'servidor-local', process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
   const srv = spawn(python, ['servidor.py'], { cwd: path.join(RAIZ, 'servidor-local'), env: { ...process.env, PYTHONIOENCODING: 'utf-8', AP_PUERTO: String(puerto), AP_DATOS: datos, AP_APP: path.join(RAIZ, 'dist'), ...entorno }, stdio: ['ignore', 'ignore', 'pipe'] })
   let errores = ''
@@ -52,7 +54,7 @@ async function servidorLocal(puerto = 8797, entorno = {}, prefijo = 'ap-e2e-') {
   const clave = fs.readFileSync(path.join(datos, 'clave.txt'), 'utf8').trim()
   const cerrar = async () => {
     srv.kill(); await new Promise((r) => setTimeout(r, 800))
-    try { fs.rmSync(datos, { recursive: true, force: true }) } catch { /* Windows suelta la base después */ }
+    try { fs.rmSync(carpeta, { recursive: true, force: true }) } catch { /* Windows suelta la base después */ }
   }
   return { base, clave, datos, cerrar }
 }

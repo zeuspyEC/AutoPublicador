@@ -68,6 +68,18 @@ vehículos en el teléfono, **«Pasar N de este teléfono al servidor»** (no bo
 | `AP_PROCESAR` | `1` | Prepara las fotos para Marketplace en segundo plano (necesita Pillow y numpy); `0` lo apaga |
 | `AP_RELLENO` | `1` | Borrar personas con el modelo LaMa si está en `modelos/lama_fp32.onnx` (o `AP_MODELO_RELLENO`); `0` no lo usa aunque esté |
 | `AP_SEGMENTACION` | `1` | Separar píxel a píxel vehículo y personas con SAM 2.1 tiny si está en `modelos/sam2.1-tiny/` (`encoder.onnx` + `decoder.onnx`, o `AP_MODELO_SEGMENTACION`); sin él se borra por cajas y las personas junto al vehículo quedan «Revisar»; `0` no lo usa |
+| `AP_DETECTOR_PERSONAS` | `1` | Segundo detector de personas (D-FINE-S) si está en `modelos/dfine_s_coco.onnx` (o `AP_MODELO_PERSONAS`); `0` no lo usa |
+| `AP_MODELOS_RESIDENTES` | según memoria | `1` deja los modelos cargados entre fotos (equipos de 6 GB o más); `0` los suelta |
+| `AP_HILOS` | 4 en el teléfono, 2 en la PC | Núcleos que usan los modelos |
+| `AP_CACHE_MB` | `600` | Tamaño máximo de la caché de fotos (`cache-procesado/`, junto a los datos; si se borra, se vuelve a hacer) |
+
+**Caché de fotos** (`cache_fotos.py`): cada resultado de un modelo se guarda por el contenido exacto de lo que miró, el modelo y
+sus ajustes; la foto final, por el contenido de la original y la firma de la cadena. La misma foto en otro vehículo no se vuelve a
+procesar, y al cambiar una regla solo se repite lo que depende de ella. Lo caro (máscaras y rellenos) se escribe apenas termina: si
+el equipo se apaga, al volver sigue desde ahí.
+
+**Cuándo espera solo** (`freno` en `procesado.py`, se mira antes de cada foto): menos de 300 MB de disco, batería a 43 °C (sigue
+bajo 40 °C) o poca memoria libre (1 GB con los modelos de borrado, 400 MB sin ellos). La app dice por qué está en pausa.
 
 **Pasos de la cadena** (`datos/procesado.json`, opcional): `{"pasos": {"personas": false}, "ajustes": {"encuadre": {"proporcion": [1, 1]}, "tamano": {"ladoMaximo": 1600}}}`.
 `analisis` y `tamano` no se apagan. Cambiar algo (o instalar un modelo) cambia la firma de la cadena y las fotos se rehacen solas.
