@@ -60,7 +60,7 @@
 | FOT-28 | No se sabía qué hacía el servidor con las fotos | Conteos, etapa en curso, motivo de la pausa y miniatura mejorada sola | App, Srv | FOT-18 | B | Unitarias + punta a punta | ◐ 0.38 en validación |
 | FOT-29 | Quedan restos (gorra, mano) o se borran piezas finas del vehículo (antena) sin que la comprobación lo note | Detectarlo y conservar la original | Srv | FOT-24 | A | Casos C6, C7, C11 y C13 de AUDITORIA §10 | ○ |
 | FOT-30 | Relleno borroso o cuadriculado aceptado como bueno | Control de calidad: si no queda limpio, original + «Revisar» | Srv | FOT-24 | A | Casos C1, C2, C5 y C8; «falta de detalle» sola no sirve (rechaza buenos) | ○ |
-| FOT-31 | Personas junto al vehículo no se intentan porque su centro cae en la caja | Decidir con la silueta (`silueta2`) | Srv | FOT-29, FOT-30 | M | 28 fotos: cambian 2, una persona más | ○ candidata, sin integrar |
+| FOT-31 | Personas junto al vehículo no se intentan, y si se borran bien la validación lo revierte por una falsa alarma | Decidir con la silueta y comparar con el vehículo confirmado (RC-01 y RC-02, AUDITORIA §11) | Srv | — | M | 28 fotos: 3 mejoran, 25 idénticas; faltan las 317 | ◐ probada en copia, sin integrar |
 | FOT-12 | Fotos sin archivo o archivos sin registro pasaban inadvertidos | Detectados en la revisión | Srv | — | B | Srv | ✔ 0.22 |
 
 ## RES · Respaldos y recuperación
