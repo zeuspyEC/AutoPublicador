@@ -34,6 +34,8 @@ import time
 import uuid
 from pathlib import Path
 
+from comun import sha256_archivo
+
 ESQUEMA = 2  # forma de la base: si cambia, se empieza otra (todo se puede volver a calcular)
 LIMITE_BYTES = int(os.environ.get("AP_CACHE_MB", "600")) * 1024 * 1024
 
@@ -49,11 +51,6 @@ def huella(*partes) -> str:
 
 
 SUMA = 16  # bytes de SHA-256 delante de cada resultado guardado
-
-
-def suma_de(archivo: Path) -> str:
-    with open(archivo, "rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 CARAS = {"mascara", "relleno"}  # etapas que se escriben al disco apenas terminan (las demás, una vez por foto)
@@ -193,7 +190,7 @@ class CacheFotos:
                 if not f:
                     return None
                 archivo = self.ruta_final(sha, firma)
-                if not archivo.exists() or suma_de(archivo) != f[1]:  # perdido, incompleto o dañado: se vuelve a hacer
+                if not archivo.exists() or sha256_archivo(archivo) != f[1]:  # perdido, incompleto o dañado: se vuelve a hacer
                     print("Caché de fotos: una foto guardada faltaba o estaba dañada; se procesa de nuevo.", flush=True)
                     self.db.execute("DELETE FROM biblioteca WHERE sha=? AND firma=?", (sha, firma))
                     self.db.commit()
@@ -215,7 +212,7 @@ class CacheFotos:
                 destino = self.ruta_final(sha, firma)
                 enlazar(archivo, destino)
                 self.db.execute("INSERT OR REPLACE INTO biblioteca VALUES (?, ?, ?, ?, ?, ?)",
-                                (sha, firma, json.dumps(registro, ensure_ascii=False), suma_de(archivo), destino.stat().st_size, time.time()))
+                                (sha, firma, json.dumps(registro, ensure_ascii=False), sha256_archivo(archivo), destino.stat().st_size, time.time()))
                 self.db.commit()
                 self._podar()
             except (sqlite3.Error, OSError) as ex:

@@ -55,6 +55,9 @@
 | FOT-23 | ¿Encuadrar con la máscara del vehículo en vez de la caja? | Medido en 231 fotos: ningún recorte actual corta el vehículo (ni 0,1 %) | Srv | FOT-21 | B | 231 fotos reales | ✖ no hace falta |
 | FOT-24 | Se detectaba y borraba todo a la vez: falsos positivos y daños en fotos nuevas | Borrado por etapas: escena → segunda mirada de cerca → objetos confirmados por las dos miradas → SAM por objeto → LaMa → comprobación que deshace; ante la duda, no borra | Srv | FOT-21 | A | 26 reales + COCO (130 diseño, 126 reserva nunca vistas): 0 personas a medias sin aviso | ✔ 0.37 |
 | FOT-25 | Vehículo de fondo que una sola mirada detecta puede quedar rehecho tras borrar a una persona | Protegerlo igual (más seguro, ~la mitad de borrados) o dejarlo así | Srv | FOT-24 | M | Fotos reales 03 y 12 | ◇ decide el dueño |
+| FOT-26 | Cualquier cambio volvía a correr los modelos en todas las fotos | Caché por contenido y por etapa, con suma de comprobación; la misma foto en otro vehículo no se repite | Srv | FOT-24 | M | 317 fotos: 0 diferencias; cambio de regla 1389 → 120 s, 0 operaciones | ◐ 0.38 en validación |
+| FOT-27 | Un corte, un modelo o un archivo dañado podía frenar la cola o dejar una foto mala | Escritura completa o nada, comprobación al arrancar, espera solo la foto afectada, pausa por calor, memoria o espacio | Srv, Cmd | FOT-26 | M | Srv (104) + fallos reales en el S7 | ◐ 0.38 en validación |
+| FOT-28 | No se sabía qué hacía el servidor con las fotos | Conteos, etapa en curso, motivo de la pausa y miniatura mejorada sola | App, Srv | FOT-18 | B | Unitarias + punta a punta | ◐ 0.38 en validación |
 | FOT-12 | Fotos sin archivo o archivos sin registro pasaban inadvertidos | Detectados en la revisión | Srv | — | B | Srv | ✔ 0.22 |
 
 ## RES · Respaldos y recuperación

@@ -76,7 +76,15 @@ vehículos en el teléfono, **«Pasar N de este teléfono al servidor»** (no bo
 **Caché de fotos** (`cache_fotos.py`): cada resultado de un modelo se guarda por el contenido exacto de lo que miró, el modelo y
 sus ajustes; la foto final, por el contenido de la original y la firma de la cadena. La misma foto en otro vehículo no se vuelve a
 procesar, y al cambiar una regla solo se repite lo que depende de ella. Lo caro (máscaras y rellenos) se escribe apenas termina: si
-el equipo se apaga, al volver sigue desde ahí.
+el equipo se apaga, al volver sigue desde ahí. Cada valor lleva su suma: uno dañado se descarta y se calcula de nuevo.
+
+**Qué repite cada cambio** (versiones en `procesado.py`): `OPERACIONES` (detección, máscara, relleno) invalida solo los resultados
+de ese modelo; `REGLAS` (detección, protección, borrado, validación) rehace las fotos con lo ya calculado, sin volver a correr
+modelos (317 fotos en la PC: 120 s en vez de 1389). Después de cada paso se guarda cómo quedó la foto: si cambia un paso posterior,
+se sigue desde ahí. Al arrancar se comprueba cada foto final con su suma y se rehace la que falte o esté dañada.
+
+**Modelos:** los tres que borran personas trabajan juntos. Si hay alguno y otro falta o está dañado, esperan solo las fotos que lo
+necesitan (la app lo dice) y las demás siguen; nunca se usa un método peor en silencio.
 
 **Cuándo espera solo** (`freno` en `procesado.py`, se mira antes de cada foto): menos de 300 MB de disco, batería a 43 °C (sigue
 bajo 40 °C) o poca memoria libre (1 GB con los modelos de borrado, 400 MB sin ellos). La app dice por qué está en pausa.

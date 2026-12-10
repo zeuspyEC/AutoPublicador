@@ -58,6 +58,7 @@ from typing import Any, Protocol
 
 import cache_fotos as cf
 import encuadre as enc
+from comun import memoria_equipo, sha256_archivo
 
 try:  # dependencias opcionales: sin ellas la cadena no corre y las fotos quedan «pendientes» (el catálogo sigue igual)
     import numpy as np
@@ -981,7 +982,7 @@ def procesar(origen: Path, destino: Path, pasos: list[Paso], ctx: Contexto, avis
     if avisar:
         avisar({"etapa": "abriendo", "texto": ETAPAS["abriendo"]})
     t = Trabajo(imagen=abrir(origen), avisar=avisar, detener=ctx.detener)
-    original, sha = t.imagen, cf.suma_de(origen)
+    original, sha = t.imagen, sha256_archivo(origen)
     hechos = 0
     try:
         # Se sigue desde el último paso cuyo resultado todavía vale. El último no se guarda: su resultado es la foto final
@@ -1007,7 +1008,7 @@ def procesar(origen: Path, destino: Path, pasos: list[Paso], ctx: Contexto, avis
     finally:
         parcial.unlink(missing_ok=True)  # disco lleno u otro fallo: no queda basura (si salió bien, ya no existe)
     return {"pasos": t.registro, "ancho": t.imagen.width, "alto": t.imagen.height, "bytes": destino.stat().st_size,
-            "suma": cf.suma_de(destino), "original": sha, "pasosReutilizados": [p.nombre for p in pasos[:hechos]],
+            "suma": sha256_archivo(destino), "original": sha, "pasosReutilizados": [p.nombre for p in pasos[:hechos]],
             "ms": round((time.monotonic() - inicio) * 1000), "reutilizado": ctx.cache.reiniciar_cuentas()}
 
 
@@ -1334,11 +1335,7 @@ def modelo_esperado(ruta: Path, sha: str) -> bool:
     st = ruta.stat()
     clave = (str(ruta), st.st_size, st.st_mtime_ns, sha)
     if clave not in _VERIFICADOS:
-        h = hashlib.sha256()
-        with open(ruta, "rb") as f:
-            for bloque in iter(lambda: f.read(1 << 20), b""):
-                h.update(bloque)
-        if h.hexdigest() != sha:
+        if sha256_archivo(ruta) != sha:
             return False
         _VERIFICADOS.add(clave)
     return True
@@ -1396,7 +1393,7 @@ def sesion_de(ruta: Path, sha: str, opciones):
         sesion = ort.InferenceSession(str(ruta), opciones, providers=cpu)
         with parcial.open("rb+") as f:
             os.fsync(f.fileno())
-        marca.write_text(cf.suma_de(parcial))  # antes de ponerle su nombre: si se corta aquí, la marca no coincide y se rehace
+        marca.write_text(sha256_archivo(parcial))  # antes de ponerle su nombre: si se corta aquí, la marca no coincide y se rehace
         parcial.replace(lista)
         return sesion
     except Exception as ex:
@@ -1529,22 +1526,18 @@ def sin_ubicacion_segura(datos: bytes) -> bytes:
             return salida.getvalue()
 
 
-def ruta_modelo_relleno(carpeta_datos: Path) -> Path | None:
-    if os.environ.get("AP_RELLENO", "1") == "0":
+# Cada modelo opcional: variable que lo apaga con «0», variable con otra ruta y su archivo en modelos/ (LEEME.md)
+MODELOS_OPCIONALES = {"relleno": ("AP_RELLENO", "AP_MODELO_RELLENO", "lama_fp32.onnx"),
+                      "segmentador": ("AP_SEGMENTACION", "AP_MODELO_SEGMENTACION", "sam2.1-tiny"),
+                      "personas": ("AP_DETECTOR_PERSONAS", "AP_MODELO_PERSONAS", "dfine_s_coco.onnx")}
+
+
+def ruta_modelo(carpeta_datos: Path, cual: str) -> Path | None:
+    """Dónde está ese modelo (exista o no), o None si se apagó a propósito."""
+    interruptor, otra, archivo = MODELOS_OPCIONALES[cual]
+    if os.environ.get(interruptor, "1") == "0":
         return None
-    return Path(os.environ.get("AP_MODELO_RELLENO", str(carpeta_datos.parent / "modelos" / "lama_fp32.onnx")))
-
-
-def ruta_segmentador(carpeta_datos: Path) -> Path | None:
-    if os.environ.get("AP_SEGMENTACION", "1") == "0":
-        return None
-    return Path(os.environ.get("AP_MODELO_SEGMENTACION", str(carpeta_datos.parent / "modelos" / "sam2.1-tiny")))
-
-
-def ruta_detector_personas(carpeta_datos: Path) -> Path | None:
-    if os.environ.get("AP_DETECTOR_PERSONAS", "1") == "0":
-        return None
-    return Path(os.environ.get("AP_MODELO_PERSONAS", str(carpeta_datos.parent / "modelos" / "dfine_s_coco.onnx")))
+    return Path(os.environ.get(otra, str(carpeta_datos.parent / "modelos" / archivo)))
 
 
 def memoria_total() -> int:
@@ -1568,13 +1561,8 @@ def memoria_total() -> int:
 
 def memoria_disponible() -> int | None:
     """Bytes que Linux/Android puede dar ahora sin cerrar procesos (None donde no se sabe, p. ej. Windows)."""
-    try:
-        for linea in Path("/proc/meminfo").read_text().splitlines():
-            if linea.startswith("MemAvailable:"):
-                return int(linea.split()[1]) * 1024
-    except (OSError, ValueError, IndexError):
-        pass
-    return None
+    m = memoria_equipo()
+    return m["disponible"] if m else None
 
 
 def temperatura_bateria() -> float | None:

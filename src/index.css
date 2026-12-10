@@ -274,6 +274,7 @@ textarea.entrada { font-size: 1.05rem; }
   content: '✓'; position: absolute; top: -7px; right: -5px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
   font-size: .7rem; font-weight: 800; background: var(--superficie); color: var(--exito); border: 1.5px solid var(--exito); animation: marca-copiado .3s ease;
 }
+@keyframes girar { to { transform: rotate(360deg); } } /* esperas: placas (.girando) y catálogo (.giro) */
 @keyframes marca-copiado { from { transform: scale(0); } to { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) {
   .boton.copiar, .boton.copiar::before, .copiar-capas > span, .chip { transition: none; }
