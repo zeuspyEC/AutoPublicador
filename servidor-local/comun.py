@@ -8,7 +8,9 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import os
 import re
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -53,6 +55,22 @@ def sha256_archivo(ruta: Path) -> str:
         while bloque := f.read(1 << 20):
             h.update(bloque)
     return h.hexdigest()
+
+
+def guardar_entero(destino: Path, datos: bytes) -> None:
+    """El archivo queda completo o no queda: se escribe aparte, se baja al disco y recién ahí toma su nombre. Las imágenes se
+    componen ANTES en memoria: Pillow escribiendo directo a un archivo no avisa si el disco acepta solo una parte (medido en el
+    S7: 61 440 de 289 082 bytes, sin ningún error)."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    parcial = destino.with_name(f"{destino.name}.{uuid.uuid4().hex[:8]}.parcial")  # uno por escritura: dos a la vez no se pisan
+    try:
+        with parcial.open("wb") as f:
+            f.write(datos)
+            f.flush()
+            os.fsync(f.fileno())  # un apagón no puede dejar el nombre final con el contenido a medias
+        os.replace(parcial, destino)
+    finally:
+        parcial.unlink(missing_ok=True)  # disco lleno u otro fallo: no queda basura (si salió bien, ya no existe)
 
 
 def memoria_equipo() -> dict | None:

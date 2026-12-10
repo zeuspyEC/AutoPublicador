@@ -51,14 +51,13 @@ import shutil
 import struct
 import threading
 import time
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
 import cache_fotos as cf
 import encuadre as enc
-from comun import memoria_equipo, sha256_archivo
+from comun import guardar_entero, memoria_equipo, sha256_archivo
 
 try:  # dependencias opcionales: sin ellas la cadena no corre y las fotos quedan «pendientes» (el catálogo sigue igual)
     import numpy as np
@@ -997,18 +996,13 @@ def procesar(origen: Path, destino: Path, pasos: list[Paso], ctx: Contexto, avis
                 guardar_estado(claves[i], t, original, ctx)
     finally:
         ctx.cache.confirmar()  # lo calculado queda guardado aunque la foto falle después (el reintento lo aprovecha)
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    parcial = destino.with_name(f"{destino.name}.{uuid.uuid4().hex[:8]}.parcial")
-    try:
-        with parcial.open("wb") as f:
-            t.imagen.save(f, "JPEG", quality=CALIDAD_JPEG, optimize=True, progressive=True)  # sin exif: sin GPS ni datos del teléfono
-            f.flush()
-            os.fsync(f.fileno())  # un apagón no puede dejar el nombre final con el contenido a medias
-        parcial.replace(destino)
-    finally:
-        parcial.unlink(missing_ok=True)  # disco lleno u otro fallo: no queda basura (si salió bien, ya no existe)
-    return {"pasos": t.registro, "ancho": t.imagen.width, "alto": t.imagen.height, "bytes": destino.stat().st_size,
-            "suma": sha256_archivo(destino), "original": sha, "pasosReutilizados": [p.nombre for p in pasos[:hechos]],
+    salida = io.BytesIO()
+    t.imagen.save(salida, "JPEG", quality=CALIDAD_JPEG, optimize=True, progressive=True)  # sin exif: sin GPS ni datos del teléfono
+    final = salida.getvalue()
+    guardar_entero(destino, final)
+    return {"pasos": t.registro, "ancho": t.imagen.width, "alto": t.imagen.height, "bytes": len(final),
+            "suma": hashlib.sha256(final).hexdigest(),  # la de lo que se hizo, no la de lo que haya quedado en el disco
+             "original": sha, "pasosReutilizados": [p.nombre for p in pasos[:hechos]],
             "ms": round((time.monotonic() - inicio) * 1000), "reutilizado": ctx.cache.reiniciar_cuentas()}
 
 

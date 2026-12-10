@@ -386,7 +386,7 @@ vale para los demás proyectos (índice general: `Documentos\ProyectoGeneral\PRO
 > Lista completa y priorizada de 100 funcionalidades con el servidor propio: [RECOMENDACIONES.md](RECOMENDACIONES.md).
 
 > **Desde v0.22:** auditoría, diagnóstico, plan por fases, escenarios y 25 criterios de aceptación en
-> [docs/AUDITORIA-Y-PLAN.md](docs/AUDITORIA-Y-PLAN.md); 195 mejoras con estado en [docs/MEJORAS.md](docs/MEJORAS.md).
+> [docs/AUDITORIA-Y-PLAN.md](docs/AUDITORIA-Y-PLAN.md); 196 mejoras con estado en [docs/MEJORAS.md](docs/MEJORAS.md).
 > Sin servicios de Google (decisión del dueño): todo lo compartido vive en el servidor propio.
 
 1. ✔ **Sin conexión (fase B, v0.23):** cola persistente de cambios, sincronización incremental y conflictos visibles (nunca gana el último).
