@@ -89,6 +89,7 @@ async function cargarEstado() {
       cifra('Vigilante', s.vigilante ? 'Activo' : 'Detenido', s.vigilante ? 'estado-ok' : 'estado-mal'),
       cifra('Versión', `servidor ${salud.version || '—'} · app ${(s.version || '—').split(' ').pop()}`),
       cifra('Conectados a la app', salud.conectados ?? '—'),
+      salud.procesamiento ? cifra('Fotos para Marketplace', salud.procesamiento.texto, salud.procesamiento.estado === 'fallido' ? 'estado-mal' : undefined) : null,
       cifra('Fuentes', salud.fuentes ? Object.entries(salud.fuentes).map(([k, v]) => `${k.toUpperCase()} ${v.ok ? 'bien' : 'falla'}`).join(' · ') || 'sin consultas' : '—'),
       cifra('En el Wi-Fi', e.red.wifi || '—'),
       cifra('Acceso https de la app', e.red.publico || 'cerrado'),

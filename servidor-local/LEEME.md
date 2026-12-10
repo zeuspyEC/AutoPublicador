@@ -89,6 +89,16 @@ necesitan (la app lo dice) y las demás siguen; nunca se usa un método peor en 
 **Cuándo espera solo** (`freno` en `procesado.py`, se mira antes de cada foto): menos de 300 MB de disco, batería a 43 °C (sigue
 bajo 40 °C) o poca memoria libre (1 GB con los modelos de borrado, 400 MB sin ellos). La app dice por qué está en pausa.
 
+**Tareas de fondo** (`tareas.py`): fotos, encuadre, placas y carpeta corren cada una bajo un vigilante. Si una falla, termina sola o
+se queda sin dar señales 15 minutos, se anota la causa (memoria, espacio, modelo, base, bloqueo, corte, inesperado), se avisa a la app y se
+vuelve a encender con esperas de 30 s a 10 min; **nunca hay dos a la vez**: si su hilo sigue ocupado no se enciende otra. Si el hilo no se
+suelta, el servidor se reinicia solo (y al apagarlo, el proceso se cierra igual a los 45 s) con salida 75, máximo 3 veces en 24 h y solo si lo cuida el vigilante del teléfono. Una falta de memoria, de
+espacio o de modelo no gasta intentos de la foto; una foto que bloquea el hilo sí cuenta como fallo de esa foto.
+
+**Estado verdadero** (`/salud` → `procesamiento`, y en vivo por WebSocket). `ok: true` solo dice que el servidor responde; las fotos dicen aparte:
+`activo` · `alDia` · `pausado` (calor, memoria, espacio, modelo) · `pendiente` (esperan el próximo intento) · `recuperando` · `fallido` · `apagado`.
+Por el túnel público no sale ningún detalle.
+
 **Pasos de la cadena** (`datos/procesado.json`, opcional): `{"pasos": {"personas": false}, "ajustes": {"encuadre": {"proporcion": [1, 1]}, "tamano": {"ladoMaximo": 1600}}}`.
 `analisis` y `tamano` no se apagan. Cambiar algo (o instalar un modelo) cambia la firma de la cadena y las fotos se rehacen solas.
 Un paso nuevo es una clase con `nombre`, `version` y `aplicar(trabajo, ctx)` agregada a `PASOS` en `procesado.py`.
@@ -97,11 +107,14 @@ Un paso nuevo es una clase con `nombre`, `version` y `aplicar(trabajo, ctx)` agr
 
 ```
 npm run verificar                                              (desde la raíz: todo, también lo del servidor)
-.venv\Scripts\python -m unittest pruebas_servidor -v          (lectores, clave, CORS, catálogo, fotos, fotos reducidas y WebSocket)
+.venv\Scripts\python -m pip install -r requisitos.txt -r requisitos-fotos.txt   (una vez)
+.venv\Scripts\python pruebas.py                               (todas; lo mismo que corre GitHub)
 node ..\pruebas\e2e\catalogo-servidor.cjs                     (dos teléfonos reales sincronizados, AMT y PDF)
 ```
 
-Para la prueba de fotos reducidas el entorno de la PC necesita Pillow (`.venv\Scripts\python -m pip install pillow`); sin
-él esa prueba se salta. En el teléfono se usa el Pillow ya compilado de Termux (lo instala `autopublicador`).
+`pruebas.py` descubre los `pruebas_*.py` y **falla** si falta una dependencia o no es la versión declarada, si un archivo no aporta
+pruebas o si se salta alguna obligatoria (todas las de fotos lo son). Al final dice aprobadas, fallidas y omitidas. Las versiones de
+`requisitos-fotos.txt` son las del teléfono, donde vienen de los paquetes de Termux: si allí cambian, se cambian también en ese archivo.
+Las pruebas con fotos reales del negocio no van a GitHub (el repositorio es público): se corren en la PC y en el teléfono.
 
 Respaldo: copia la carpeta `datos/` (con el servidor apagado, o usa `sqlite3 datos/autopublicador.db .backup copia.db`).

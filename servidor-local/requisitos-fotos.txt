@@ -1,0 +1,5 @@
+# Lo que necesita el procesamiento de fotos. Las versiones son las MISMAS que tiene el teléfono (allí vienen de los paquetes
+# de Termux: python-pillow, python-numpy y python-onnxruntime; pip no las puede compilar). pruebas.py falla si no coinciden.
+numpy==2.5.5
+onnxruntime==1.32.0
+pillow==13.0.0

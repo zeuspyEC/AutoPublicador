@@ -14,14 +14,15 @@ const enWindows = process.platform === 'win32'
 const python = [join(RAIZ, 'servidor-local/.venv/Scripts/python.exe'), join(RAIZ, 'servidor-local/.venv/bin/python')].find(existsSync)
   ?? (enWindows ? 'python' : 'python3')
 
-// Las pruebas de punta a punta que corren sin internet (servidor del negocio de prueba en esta misma computadora)
+// Pruebas de punta a punta con un servidor de prueba en esta misma computadora. Las de placas y catálogo consultan el SRI,
+// la ATM y la AMT de verdad: si esas páginas no responden, fallan.
 const E2E = ['catalogo-servidor', 'sincronia', 'migracion', 'catalogo', 'catalogo-casos', 'catalogo-historial', 'placas', 'placas-historial', 'tiempo-real',
   'amt-app', 'apariencia', 'sin-conexion']
 
 const pasos = [
   ['Tipos (TypeScript)', 'npx', ['tsc', '-b']],
-  ['App y contrato único (vitest)', 'npx', ['vitest', 'run']],
-  ['Servidor del teléfono: servidor, panel y respaldos', python, ['-m', 'unittest', 'pruebas_servidor', 'pruebas_sri', 'pruebas_admin', 'pruebas_respaldos', 'pruebas_datos'], 'servidor-local'],
+  ['App y contrato único (vitest)', 'npm', ['test']],
+  ['Servidor del teléfono: servidor, panel y respaldos', python, ['pruebas.py'], 'servidor-local'],
   ['Comandos del teléfono: sintaxis', 'bash', ['-n', 'servidor-local/android/autopublicador', 'servidor-local/android/arranque.sh', 'servidor-local/android/instalar.sh']],
   ['Comando del teléfono: restaurar e importar con datos de prueba', 'bash', ['servidor-local/pruebas_comando.sh']],
 ]
@@ -38,10 +39,12 @@ for (const [nombre, cmd, args, carpeta] of pasos) {
     env: { ...process.env, PYTHONIOENCODING: 'utf-8', NO_COLOR: '1' }, maxBuffer: 64 * 1024 * 1024, timeout: 20 * 60 * 1000 })
   const ok = r.status === 0
   const seg = Math.round((Date.now() - inicio) / 1000)
-  console.log(ok ? `ok (${seg} s)` : `FALLÓ (${seg} s)`)
+  // Cuántas pasaron, fallaron y se omitieron (lo dice cada herramienta): un «ok» solo no cuenta las que no corrieron
+  const cuentas = (`${r.stdout}\n${r.stderr}`.replace(/\x1b\[[0-9;]*m/g, '').match(/(?:\d+ aprobadas · .*omitidas|Tests {2}.*\))/) ?? [''])[0].replace(/^Tests +/, '')
+  console.log(`${ok ? 'ok' : 'FALLÓ'} (${seg} s)${cuentas && ` · ${cuentas}`}`)
   if (!ok) {
     const salida = `${r.stdout ?? ''}\n${r.stderr ?? ''}${r.error ? `\n${r.error.message}` : ''}`.trim().split('\n')
-    const claves = salida.filter((l) => /FALLA|FAIL|Error|error|✖|×|AssertionError|Traceback/.test(l)).slice(-25)
+    const claves = salida.filter((l) => /FALLA|FAIL|Error|error|✖|×|se saltó|AssertionError|Traceback/.test(l)).slice(-25)
     console.log((claves.length ? claves : salida.slice(-25)).map((l) => `    ${l}`).join('\n'))
   }
   resultado.push({ nombre, ok })

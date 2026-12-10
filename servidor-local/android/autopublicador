@@ -115,7 +115,7 @@ clave()  { cat "$DATOS/clave.txt" 2>/dev/null; }
 # la salida de las tareas del panel (la ve también el rol «lector»). Para verla: «autopublicador clave» en Termux.
 en_terminal() { [ -t 1 ] && [ -z "${AP_DESDE_PANEL:-}" ]; }
 clave_visible() { if en_terminal; then clave; else echo "••••"; fi; }
-dato()   { "$VENV/bin/python" -c "import json,sys; d=json.load(sys.stdin); print(d.get('$1', ''))" 2>/dev/null; }
+dato()   { "$VENV/bin/python" -c "import functools,json,sys; print(functools.reduce(lambda d, k: (d or {}).get(k, ''), '$1'.split('.'), json.load(sys.stdin)))" 2>/dev/null; }  # «red» o «procesamiento.estado»
 hay()    {
   if [ -n "${AP_PRUEBA:-}" ]; then case "$1" in termux-*|sshd|cloudflared|pkill|am) return 1 ;; esac; fi
   command -v "$1" >/dev/null 2>&1
@@ -314,12 +314,12 @@ restaurar() {
 # ───────────────────────── vigilantes (en segundo plano) ─────────────────────────
 _vigilar() {
   echo $$ > "$PIDF"
-  local hijo=0 fallos=0 inicio codigo red_antes="" red
+  local hijo=0 fallos=0 inicio codigo="" red_antes="" red fotos_antes="" fotos
   trap '[ "$hijo" -gt 0 ] && kill "$hijo" 2>/dev/null; rm -f "$SPIDF"; exit 0' TERM INT
   while true; do
     [ -n "${AP_PRUEBA:-}" ] || respaldo_diario
     anotar "Encendiendo AutoPublicador (puerto $PUERTO)…"
-    ( cd "$CODIGO/servidor-local" && exec "$VENV/bin/python" -u servidor.py ) >> "$REG" 2>&1 &
+    ( cd "$CODIGO/servidor-local" && AP_VIGILADO=1 AP_SALIDA_ANTERIOR="$codigo" exec "$VENV/bin/python" -u servidor.py ) >> "$REG" 2>&1 &
     hijo=$!; echo "$hijo" > "$SPIDF"
     inicio=$(date +%s)
     # Cada 5 s: ¿sigue vivo? Cada minuto: respaldo del día, ¿responde? (3 minutos sin responder = se reinicia) y ¿cambió la red?
@@ -333,6 +333,10 @@ _vigilar() {
         red="$(echo "$s" | dato red)"
         if [ -n "$red_antes" ] && [ "$red" != "$red_antes" ]; then anotar "La red cambió: $red_antes → $red"; notificar; fi
         red_antes="$red"
+        # Que responda no quiere decir que las fotos avancen: si la preparación queda fallida, se avisa una vez
+        fotos="$(echo "$s" | dato procesamiento.estado)"
+        if [ "$fotos" = fallido ] && [ "$fotos_antes" != fallido ]; then fotos="$(echo "$s" | dato procesamiento.texto)"; anotar "Fotos detenidas: $fotos."; alerta "$fotos."; fotos=fallido; fi
+        fotos_antes="$fotos"
       else
         sin_respuesta=$((sin_respuesta + 1))
       fi
@@ -451,6 +455,12 @@ revisar() {
   echo; info "Revisando el servidor…"
   if vivo && salud >/dev/null; then ok "AutoPublicador responde."; else aviso "AutoPublicador no respondía."; arreglar=1; fi
   if salud_admin >/dev/null; then ok "Panel de administración responde."; else aviso "El panel no respondía."; arreglar=1; fi
+  local s; s="$(salud)"
+  case "$(echo "$s" | dato procesamiento.estado)" in
+    fallido|recuperando|pausado) pendientes+=("Fotos para Marketplace: $(echo "$s" | dato procesamiento.texto).") ;;
+    activo|pendiente|alDia) ok "Fotos para Marketplace: $(echo "$s" | dato procesamiento.texto)." ;;
+  esac
+  for t in encuadre placas carpeta; do case "$(echo "$s" | dato "tareas.$t")" in recuperando|fallida|bloqueada) pendientes+=("La tarea «$t» del servidor no está bien: mira «autopublicador registro».") ;; esac; done
   if [ "$SSH" = 1 ]; then if pgrep -x sshd >/dev/null 2>&1; then ok "SSH encendido (puerto 8022, solo con llave)."; else aviso "SSH estaba apagado."; arreglar=1; fi; fi
   if [ "$PUBLICO" = 1 ] && ! vivo_pid "$TPIDF"; then aviso "El túnel hacia la dirección del negocio estaba cerrado."; arreglar=1; fi
   if [ "$arreglar" = 1 ]; then info "Encendiendo lo que faltaba…"; AP_REVISANDO=1 iniciar >/dev/null 2>&1; sleep 3
@@ -678,6 +688,7 @@ estado() {
     [ -n "$ts" ] && echo "    Por Tailscale:       http://$ts:$PUERTO/AutoPublicador/catalogo/#clave=$(clave_visible)"
     [ "$APP_SOLO_TAILSCALE" = 1 ] || echo "    En el Wi-Fi:         $red/AutoPublicador/catalogo/#clave=$(clave_visible)"
     echo "  Conectados ahora:      $(echo "$s" | dato conectados)"
+    echo "  Fotos (Marketplace):   $(echo "$s" | dato procesamiento.estado) · $(echo "$s" | dato procesamiento.texto)"
   fi
   if salud_admin >/dev/null; then
     local red_admin; red_admin="$(echo "$s" | dato red)"
@@ -900,7 +911,7 @@ actualizar() {
   info "Dependencias…"
   instalar_python || { falla "Fallaron las dependencias: se vuelve a la versión anterior."; revertir; return 1; }
   "$VENV/bin/python" -m py_compile "$CODIGO/servidor-local/servidor.py" "$CODIGO/servidor-local/admin.py" "$CODIGO/servidor-local/respaldos.py" \
-    "$CODIGO/servidor-local/procesado.py" "$CODIGO/servidor-local/encuadre.py" "$CODIGO/servidor-local/cache_fotos.py" \
+    "$CODIGO/servidor-local/procesado.py" "$CODIGO/servidor-local/encuadre.py" "$CODIGO/servidor-local/cache_fotos.py" "$CODIGO/servidor-local/tareas.py" \
     && bash -n "$CODIGO/servidor-local/android/autopublicador" || { falla "El código nuevo tiene errores: se vuelve a la versión anterior."; revertir; return 1; }
   info "App…"; descargar_app || alerta "Se actualizó el servidor pero no se pudo bajar la app nueva: el teléfono sirve la anterior (se reintenta en la próxima actualización)."
   copiar_comandos

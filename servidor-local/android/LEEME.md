@@ -15,7 +15,8 @@ Kali y su escritorio VNC siguen igual (`ESCRITORIO=1` los enciende junto con el 
 ```text
 Termux:Boot (al encender) → ~/.termux/boot/autopublicador → autopublicador iniciar
    ├─ termux-wake-lock (Android no duerme la CPU)
-   ├─ vigilante de AutoPublicador → servidor.py :8790   (reinicia si cae o si no responde 3 min; respaldo diario y
+   ├─ vigilante de AutoPublicador → servidor.py :8790   (reinicia si cae o si no responde 3 min; avisa si las
+   │                                                     fotos dejan de avanzar aunque responda; respaldo diario y
    │                                                     puntos de restauración; avisa si cambia la red; cada 10 min:
    │                                                     se actualiza solo a la versión publicada si nadie usa la app,
    │                                                     y reconecta Tailscale si se cayó)

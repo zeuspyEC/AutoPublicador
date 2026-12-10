@@ -639,6 +639,8 @@ async def estado(request: web.Request):
     avisos = []
     if not app:
         avisos.append({"nivel": "error", "texto": "AutoPublicador no responde."})
+    elif (app.get("procesamiento") or {}).get("estado") == "fallido":  # responde, pero las fotos no avanzan
+        avisos.append({"nivel": "error", "texto": f"Fotos para Marketplace: {app['procesamiento']['texto']}."})
     if cuenta.get("AutoPublicador", 0) > 1 or cuenta.get("Panel de administración", 0) > 1:
         avisos.append({"nivel": "aviso", "texto": "Hay procesos duplicados: usa «Cerrar procesos duplicados»."})
     if not lista_resp:
