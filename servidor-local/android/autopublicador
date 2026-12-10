@@ -688,7 +688,7 @@ estado() {
     [ -n "$ts" ] && echo "    Por Tailscale:       http://$ts:$PUERTO/AutoPublicador/catalogo/#clave=$(clave_visible)"
     [ "$APP_SOLO_TAILSCALE" = 1 ] || echo "    En el Wi-Fi:         $red/AutoPublicador/catalogo/#clave=$(clave_visible)"
     echo "  Conectados ahora:      $(echo "$s" | dato conectados)"
-    echo "  Fotos (Marketplace):   $(echo "$s" | dato procesamiento.estado) · $(echo "$s" | dato procesamiento.texto)"
+    echo "  Fotos (Marketplace):   $(echo "$s" | dato procesamiento.estado | sed "s/alDia/al día/") · $(echo "$s" | dato procesamiento.texto)"
   fi
   if salud_admin >/dev/null; then
     local red_admin; red_admin="$(echo "$s" | dato red)"
