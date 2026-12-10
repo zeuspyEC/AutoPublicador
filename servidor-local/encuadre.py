@@ -100,6 +100,13 @@ class Detector:
 
     def detectar_escena(self, img: "Image.Image", minimo: float = 0.25, minimo_personas: float = 0.35) -> tuple[list[Deteccion], list[Deteccion], list[Deteccion]]:
         """Como detectar_todo, más los objetos PROTEGIDOS (todo lo que no es persona ni accesorio) de la misma pasada."""
+        crudo = self.crudo(img)
+        return (seleccionar(crudo, sorted(VEHICULOS), minimo), seleccionar(crudo, [PERSONA], minimo_personas),
+                seleccionar(crudo, PROTEGIDOS, minimo))
+
+    def crudo(self, img: "Image.Image") -> "Crudo":
+        """UNA corrida del modelo sobre la imagen. De la misma salida se eligen después las clases que se pidan (vehículos,
+        personas, objetos, accesorios…) con seleccionar(): pedir otra clase u otro umbral no vuelve a correr el modelo."""
         img = img.convert("RGB")
         r = min(self.lado / img.width, self.lado / img.height)
         chica = img.resize((max(1, round(img.width * r)), max(1, round(img.height * r))), Image.BILINEAR)
@@ -113,17 +120,28 @@ class Detector:
         cajas[:, :2] = centro - tam / 2
         cajas[:, 2:] = centro + tam / 2
         cajas /= r
-        limite = [img.width, img.height, img.width, img.height]
+        # puntaje de cada caja para cada clase de COCO = objeto × clase (YOLOX)
+        return Crudo(cajas, salida[:, 4:5] * salida[:, 5:], [img.width, img.height, img.width, img.height])
 
-        def elegir(clases: "np.ndarray", umbral: float) -> list[Deteccion]:
-            puntajes = salida[:, 4:5] * salida[:, 5 + clases]  # objeto × clase, solo las clases pedidas
-            mejor = puntajes.argmax(1)
-            puntaje = puntajes[np.arange(len(mejor)), mejor]
-            quedan = puntaje >= umbral
-            c, p, k = cajas[quedan], puntaje[quedan], clases[mejor[quedan]]
-            return [Deteccion(*map(float, np.clip(c[i], 0, limite)), float(p[i]), int(k[i])) for i in _nms(c, p, 0.45)]
 
-        return elegir(np.array(sorted(VEHICULOS)), minimo), elegir(np.array([PERSONA]), minimo_personas), elegir(np.array(PROTEGIDOS), minimo)
+@dataclass
+class Crudo:
+    """Salida de una corrida de un detector: cajas (en píxeles de la imagen), puntaje por clase de COCO y límites."""
+    cajas: "np.ndarray"
+    puntajes: "np.ndarray"
+    limite: list
+
+
+def seleccionar(crudo: Crudo, clases, umbral: float) -> list[Deteccion]:
+    """Las detecciones de esas clases con puntaje >= umbral, sin repetidas (NMS 0,45), de mayor a menor puntaje. Cada caja
+    compite solo entre las clases pedidas (así el encuadre no cambia por buscar también personas u objetos)."""
+    clases = np.array(clases)
+    puntajes = crudo.puntajes[:, clases]
+    mejor = puntajes.argmax(1)
+    puntaje = puntajes[np.arange(len(mejor)), mejor]
+    quedan = puntaje >= umbral
+    c, p, k = crudo.cajas[quedan], puntaje[quedan], clases[mejor[quedan]]
+    return [Deteccion(*map(float, np.clip(c[i], 0, crudo.limite)), float(p[i]), int(k[i])) for i in _nms(c, p, 0.45)]
 
 
 def _nms(cajas, puntajes, umbral: float) -> list[int]:

@@ -29,7 +29,7 @@ umask 077  # archivos nuevos: solo los lee el usuario de Termux (otras apps no)
 #   autopublicador admin-usuario   crear|borrar|revocar|lista NOMBRE [--rol admin|lector]
 #   autopublicador ssh-llave "…"   autoriza una llave pública SSH · ssh-iniciar / ssh-detener
 #   autopublicador entrada         crea la carpeta compartida de fotos (~/autopublicador/entrada) y explica cómo enlazarla con Syncthing
-#   autopublicador relleno         instala los modelos que BORRAN personas de las fotos para Marketplace (SAM 2.1 + LaMa, 340 MB, opcional) · relleno-quitar
+#   autopublicador relleno         instala los modelos que BORRAN personas de las fotos para Marketplace (SAM 2.1 + LaMa + D-FINE, 380 MB, opcional) · relleno-quitar
 #   autopublicador limpiar | verificar | dependencias | rotar | escritorio
 set -u
 
@@ -739,8 +739,9 @@ encuadre_listo() {
   return 0
 }
 # Fotos para Marketplace (v0.35-0.36, procesado.py): el servidor las encuadra solo con el modelo de arriba. Borrar a las
-# personas que el encuadre no deja fuera necesita DOS modelos más, que van juntos: SAM 2.1 tiny (Apache-2.0, 130 MB) separa
-# píxel a píxel el vehículo de cada persona, y LaMa (Apache-2.0, 208 MB) rellena solo los píxeles de la persona. NO se
+# personas que el encuadre no deja fuera necesita TRES modelos más, que van juntos: SAM 2.1 tiny (Apache-2.0, 130 MB) separa
+# píxel a píxel el vehículo de cada persona, LaMa (Apache-2.0, 208 MB) rellena solo los píxeles de la persona y D-FINE-S
+# (Apache-2.0, 42 MB, v0.38) es el segundo detector, que ve a las personas que al primero se le pasan. NO se
 # instalan solos (pesan y usan ~1 GB de memoria por foto): «autopublicador relleno» y «relleno-quitar». Sin ellos, esas
 # fotos quedan «Revisar» en la app. Mismo cuidado que el detector: se bajan una vez y se comprueba su SHA-256.
 MODELO_RELLENO_URL="https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
@@ -748,6 +749,8 @@ MODELO_RELLENO_SHA256="1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a
 MODELO_SAM_URL="https://huggingface.co/cstr/sam2.1-hiera-tiny-ONNX/resolve/main"
 MODELO_SAM_ENCODER_SHA256="4fda6e68561e27808cedffa8689749a622bba5f11ba66f4ca4e3a8a9f6360db5"
 MODELO_SAM_DECODER_SHA256="0ae944e08e55814c19afa4d143ef07b1a3dbad2decd77c15ec3ab220b9f57247"
+MODELO_PERSONAS_URL="https://huggingface.co/onnx-community/dfine_s_coco-ONNX/resolve/main/onnx/model.onnx"
+MODELO_PERSONAS_SHA256="cd8a49a945feda6d28c6304ae8ae85c2759ba1d78a5a83a22c5ce8db82ef7238"
 bajar_modelo() { # URL DESTINO SHA256: descarga aparte, comprueba y recién ahí lo deja en su lugar
   [ "$(sha256sum "$2" 2>/dev/null | cut -c1-64)" = "$3" ] && return 0
   mkdir -p "$(dirname "$2")"
@@ -760,16 +763,18 @@ relleno() {
   encuadre_listo || { falla "Primero tiene que funcionar el encuadre (numpy, onnxruntime y su modelo): «autopublicador revisar»."; return 1; }
   libre="$(df -Pk "$BASE" | awk 'NR==2{print int($4/1024)}')"
   [ "${libre:-0}" -ge 800 ] || { falla "Hace falta al menos 800 MB libres (hay ${libre:-?} MB)."; return 1; }
-  info "Descargando los modelos para borrar personas (340 MB en total, una sola vez)…"
+  info "Descargando los modelos para borrar personas (380 MB en total, una sola vez)…"
   bajar_modelo "$MODELO_SAM_URL/encoder.onnx" "$BASE/modelos/sam2.1-tiny/encoder.onnx" "$MODELO_SAM_ENCODER_SHA256" || return 1
   bajar_modelo "$MODELO_SAM_URL/decoder.onnx" "$BASE/modelos/sam2.1-tiny/decoder.onnx" "$MODELO_SAM_DECODER_SHA256" || return 1
   bajar_modelo "$MODELO_RELLENO_URL" "$BASE/modelos/lama_fp32.onnx" "$MODELO_RELLENO_SHA256" || return 1
+  bajar_modelo "$MODELO_PERSONAS_URL" "$BASE/modelos/dfine_s_coco.onnx" "$MODELO_PERSONAS_SHA256" || return 1
   ok "Modelos listos. Al reiniciar el servidor, las fotos con personas se rehacen solas (borrándolas sin tocar el vehículo)."
   info "Si el teléfono se queda sin memoria, quítalos con «autopublicador relleno-quitar»."
   detener >/dev/null; iniciar
 }
 relleno_quitar() {
-  rm -rf "$BASE/modelos/lama_fp32.onnx" "$BASE/modelos/lama_fp32.onnx.parcial" "$BASE/modelos/sam2.1-tiny"
+  rm -rf "$BASE/modelos/lama_fp32.onnx" "$BASE/modelos/lama_fp32.onnx.parcial" "$BASE/modelos/sam2.1-tiny" \
+    "$BASE/modelos/dfine_s_coco.onnx" "$BASE/modelos/dfine_s_coco.onnx.parcial" "$BASE/modelos/optimizados"
   ok "Modelos para borrar personas quitados."; detener >/dev/null; iniciar
 }
 # Carpeta compartida (entrada.py): lo que aparezca aquí, en una carpeta por vehículo con la placa en el nombre, entra solo
@@ -894,6 +899,7 @@ actualizar() {
   info "Dependencias…"
   instalar_python || { falla "Fallaron las dependencias: se vuelve a la versión anterior."; revertir; return 1; }
   "$VENV/bin/python" -m py_compile "$CODIGO/servidor-local/servidor.py" "$CODIGO/servidor-local/admin.py" "$CODIGO/servidor-local/respaldos.py" \
+    "$CODIGO/servidor-local/procesado.py" "$CODIGO/servidor-local/encuadre.py" "$CODIGO/servidor-local/cache_fotos.py" \
     && bash -n "$CODIGO/servidor-local/android/autopublicador" || { falla "El código nuevo tiene errores: se vuelve a la versión anterior."; revertir; return 1; }
   info "App…"; descargar_app || alerta "Se actualizó el servidor pero no se pudo bajar la app nueva: el teléfono sirve la anterior (se reintenta en la próxima actualización)."
   copiar_comandos

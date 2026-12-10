@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { UNIDAD_VACIA, type Unidad } from './inventario'
-import { camposDistintos, combinar, resumenMarketplace, type Foto } from './repositorio'
+import { camposDistintos, combinar, conProgreso, resumenMarketplace, type Foto } from './repositorio'
 
 const u = (cambios: Partial<Unidad> = {}): Unidad => ({ ...UNIDAD_VACIA, placa: 'TST4567', precio: 5000, agregado: '2026-11-29T00:00:00Z', ...cambios })
 
@@ -62,5 +62,14 @@ describe('fotos para Marketplace (v0.35): solo cuentan como listas las que el se
   it('pendientes, con error y con alguien junto al vehículo se cuentan aparte', () => {
     expect(resumenMarketplace([f('a', lista()), f('b', lista(1)), f('c', { estado: 'pendiente' }), f('d', { estado: 'error', error: 'x' }), f('e')]))
       .toEqual({ listas: 2, pendientes: 2, errores: 1, visibles: 1 }) // «e» (recién subida, aún sin estado) cuenta como pendiente
+  })
+  it('el progreso es el que avisa el servidor, solo en su foto, y un aviso atrasado no pisa una foto ya lista', () => {
+    const paso = { etapa: 'borrando', texto: 'Eliminando personas y reconstruyendo el fondo' }
+    const fotos = [f('a', { estado: 'pendiente', actualizando: true }), f('b', { estado: 'pendiente' }), f('c', lista())]
+    const con = conProgreso(fotos, 'a', paso)
+    expect(con[0].procesada).toEqual({ estado: 'pendiente', actualizando: true, progreso: paso })
+    expect(con[1]).toBe(fotos[1])
+    expect(conProgreso(fotos, 'c', paso)).toBe(fotos)
+    expect(conProgreso(fotos, 'no-existe', paso)).toBe(fotos)
   })
 })

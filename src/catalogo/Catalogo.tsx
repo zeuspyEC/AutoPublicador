@@ -28,7 +28,7 @@ import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbica
 import { entregarArchivo, esCatalogoGeneral, generarPdf, HOJA, hojaLista, nombrePdf, prepararHojas, prepararPdf, puedeEntregar } from './pdf'
 import { alternarEnMiPdf, paraMiPdf, useFotosFuera } from './miSeleccion'
 import { anotarUso } from '../servicios/uso'
-import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado, type Automatizacion, resumenMarketplace } from './repositorio'
+import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado, type Automatizacion, type ProgresoFoto, conProgreso, resumenMarketplace } from './repositorio'
 import { migrarAlServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
 import { Datos } from './Datos'
@@ -80,6 +80,7 @@ export function Catalogo() {
       else if (e.tipo === 'unidad') setLista((l) => (l.some((u) => u.placa === e.unidad.placa) ? l.map((u) => (u.placa === e.unidad.placa ? e.unidad : u)) : [...l, e.unidad]))
       else if (e.tipo === 'borrada') { setLista((l) => l.filter((u) => u.placa !== e.placa)); setFotos((f) => { const n = { ...f }; delete n[e.placa]; return n }) }
       else if (e.tipo === 'fotos') setFotos((f) => ({ ...f, [e.placa]: e.fotos }))
+      else if (e.tipo === 'progreso') setFotos((f) => (f[e.placa] ? { ...f, [e.placa]: conProgreso(f[e.placa], e.id, e.progreso) } : f))
       else if (e.tipo === 'cola') { setCola(e); if (e.rechazos.length) setAviso(`El servidor no aceptó: ${e.rechazos.join(' · ')}`) }
       else if (e.tipo === 'aviso') setAviso(e.texto)
     }, setConexion)
@@ -683,6 +684,8 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
   const fueraAqui = fotos.filter((f) => fuera[placa]?.includes(f.id)).length
   const [bajando, setBajando] = useState(false)
   const mk = resumenMarketplace(fotos)
+  const porRevisar = fotos.filter((f) => f.procesada?.estado === 'lista' && f.procesada.personasVisibles > 0).length
+  const ahora = fotos.map((f) => (f.procesada?.estado === 'pendiente' ? f.procesada.progreso : undefined)).find(Boolean)
   async function bajarZip() {
     if (!repo.zipMarketplace) return
     setBajando(true)
@@ -725,9 +728,11 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
       )}
       {mk && (
         <div className="marketplace-fotos">
-          <p className="ayuda">Para Marketplace: <strong>{mk.listas} de {fotos.length} listas</strong>
+          <p className="ayuda">Para Marketplace: <strong>{mk.listas} de {fotos.length} listas</strong>{porRevisar ? ` (${porRevisar} para revisar)` : ''}
             {mk.pendientes ? ` · ${mk.pendientes} preparándose (el servidor las encuadra solo)` : ''}{mk.errores ? ` · ${mk.errores} no se pudieron preparar` : ''}
-            {mk.visibles ? ` · ${mk.visibles} con alguien que no se borró por seguridad (dudoso o junto al vehículo): revísalas` : ''}.</p>
+            {mk.visibles ? ` · ${mk.visibles} ${mk.visibles === 1 ? 'persona' : 'personas'} sin borrar por seguridad: mira abajo dónde y por qué` : ''}.</p>
+          {mk.pendientes > 0 && <progress className="barra-fotos" max={fotos.length} value={mk.listas + mk.errores} aria-label={`${mk.listas + mk.errores} de ${fotos.length} fotos terminadas`} />}
+          {ahora && <p className="progreso-fotos" role="status"><span className="giro" aria-hidden="true" />{textoProgreso(ahora)}</p>}
           <button type="button" className="boton secundario" disabled={bajando || !mk.listas || !repo.zipMarketplace} onClick={() => void bajarZip()}>
             <Ico i={Download} /> {bajando ? 'Preparando el ZIP…' : `Descargar para Marketplace (${mk.listas})`}</button>
         </div>
@@ -753,18 +758,51 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso }: { placa: string;
           ))}
         </ol>
       )}
+      <PorRevisar fotos={fotos} />
     </section>
   )
 }
 
+const textoProgreso = (p: ProgresoFoto) => `${p.texto}${p.pasada ? ` (búsqueda ${p.pasada})` : ''}…`
+
+/** Lo que el servidor no quiso tocar: cada persona marcada sobre la foto final, con el motivo. Así revisar es mirar un
+ *  recuadro y decidir, no buscar a ciegas. */
+function PorRevisar({ fotos }: { fotos: Foto[] }) {
+  const lista = fotos.flatMap((f, i) => (f.procesada?.estado === 'lista' && f.procesada.revisar?.length ? [{ f, n: i + 1, p: f.procesada, motivos: f.procesada.revisar }] : []))
+  if (!lista.length) return null
+  return (
+    <details className="por-revisar">
+      <summary>Por revisar ({lista.length} {lista.length === 1 ? 'foto' : 'fotos'})</summary>
+      <p className="ayuda">Estas personas siguen en la foto porque borrarlas podía dañar el vehículo o dejar una marca. Si molestan, usa otra foto o vuelve a tomarla.</p>
+      <div className="lista-revisar">
+        {lista.map(({ f, n, p, motivos }) => (
+          <figure key={f.id}>
+            <a href={p.url} target="_blank" rel="noreferrer" className="foto-revisar">
+              <img src={p.url} alt={`Foto ${n} para Marketplace`} loading="lazy" />
+              {motivos.map((m, i) => m.caja && (
+                <span key={i} className="caja-revisar" style={{ left: `${m.caja[0] * 100}%`, top: `${m.caja[1] * 100}%`, width: `${m.caja[2] * 100}%`, height: `${m.caja[3] * 100}%` }}><b>{i + 1}</b></span>
+              ))}
+            </a>
+            <figcaption><strong>Foto {n}</strong><ol>{motivos.map((m, i) => <li key={i}>{m.texto}</li>)}</ol></figcaption>
+          </figure>
+        ))}
+      </div>
+    </details>
+  )
+}
+
 function MarcaMarketplace({ p }: { p: NonNullable<Foto['procesada']> }) {
-  if (p.estado === 'pendiente') return <span className="marca-marketplace preparando" title="El servidor la está preparando para Marketplace">{p.actualizando ? 'Actualizando…' : 'Preparando…'}</span>
+  if (p.estado === 'pendiente') return p.progreso
+    ? <span className="marca-marketplace preparando activa" title="Lo que el servidor está haciendo ahora con esta foto"><span className="giro" aria-hidden="true" />{textoProgreso(p.progreso)}</span>
+    : <span className="marca-marketplace preparando" title="Espera su turno: el servidor prepara las fotos de una en una">{p.actualizando ? 'Se actualizará' : 'En espera'}</span>
   if (p.estado === 'error') return <span className="marca-marketplace con-error" title={p.error}>No se pudo preparar</span>
   const detalle = [p.recortada ? 'encuadrada' : 'completa', p.personasQuitadas ? `${p.personasQuitadas} persona(s) borrada(s)` : '',
-    p.personasFuera ? `${p.personasFuera} persona(s) fuera del encuadre` : '', p.personasVisibles ? `${p.personasVisibles} persona(s) sin borrar por seguridad (dudosa o junto al vehículo)` : ''].filter(Boolean).join(', ')
+    p.personasFuera ? `${p.personasFuera} persona(s) fuera del encuadre` : '', p.revisar?.length ? p.revisar.map((m) => m.texto).join('; ') : p.personasVisibles ? `${p.personasVisibles} persona(s) sin borrar por seguridad` : ''].filter(Boolean).join(', ')
   return <a className={`marca-marketplace lista${p.personasVisibles ? ' revisar' : ''}`} href={p.url} target="_blank" rel="noreferrer" title={`Lista para Marketplace: ${detalle}. Tocar para verla.`}>
     {p.personasVisibles ? 'Revisar' : 'Marketplace ✓'}</a>
 }
+
+const segundos = (ms: number) => `${(ms / 1000).toLocaleString('es-EC', { maximumFractionDigits: ms < 1000 ? 2 : 1 })} s`
 
 /** La automatización del servidor: fotos que llegan solas desde la carpeta compartida y se preparan para Marketplace. */
 function AutomatizacionVista({ repo }: { repo: Repositorio }) {
@@ -787,6 +825,9 @@ function AutomatizacionVista({ repo }: { repo: Repositorio }) {
           {a.entrada.cuentas.recibida ? ` · ${a.entrada.cuentas.recibida} recibidas` : ''}{a.entrada.cuentas.repetida ? ` · ${a.entrada.cuentas.repetida} repetidas (no se duplicaron)` : ''}</p>
         {a.entrada.ultimoError && <p className="aviso">No se pudo revisar la carpeta: {a.entrada.ultimoError}</p>}
         <p><strong>Para Marketplace:</strong> {a.cadena.activa ? `${a.fotos.listas} listas · ${a.fotos.pendientes} preparándose${a.fotos.errores ? ` · ${a.fotos.errores} con error` : ''}` : 'apagado en este servidor'}</p>
+        {a.pausa && <p className="aviso">En pausa: {a.pausa}.</p>}
+        {a.cache && a.cache.fotos > 0 && <p className="ayuda">Resultados guardados para no repetir trabajo: {a.cache.fotos} fotos ({Math.round((a.cache.bytesFotos + a.cache.bytesOperaciones) / 1048576)} MB).
+          {a.cache.primeraVez.msMediana != null ? ` La primera vez, una foto tarda ${segundos(a.cache.primeraVez.msMediana)}` : ''}{a.cache.reutilizadas.msMediana != null ? `; si ya estaba hecha, ${segundos(a.cache.reutilizadas.msMediana)}` : ''}.</p>}
         {a.cadena.activa && <ol className="pasos-cadena">{a.cadena.pasos.map((p) => <li key={p.nombre}>{p.descripcion ?? p.nombre}{p.aviso ? <small> — {p.aviso}</small> : null}</li>)}</ol>}
         {a.entrada.problemas.length > 0 && (<>
           <p><strong>Necesitan atención ({a.entrada.problemas.length}):</strong></p>

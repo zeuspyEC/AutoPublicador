@@ -1,3 +1,6 @@
 .venv/
 datos/
+cache-procesado/
+fotos-procesadas/
+fotos-reducidas/
 __pycache__/
