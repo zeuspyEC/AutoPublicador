@@ -1,6 +1,6 @@
 # Auditoría, diagnóstico y plan — AutoPublicador / Tu Primer Carro
 
-Producción: 0.37.0 (app) · servidor 1.9.0 · contrato app↔servidor 6 · actualizado: 2026-12-10, §10 (la auditoría original es del
+Producción: 0.37.0 (app) · servidor 1.9.0 · contrato app↔servidor 6 · actualizado: 2026-12-10, §11 (la auditoría original es del
 2026-11-30; lo posterior está marcado con su fecha).
 Fases: **Auditoría → Diagnóstico → Plan → Respaldo y reversión → Implementación progresiva → Pruebas → Integración → Documentación**.
 El catálogo de mejoras (más de 100, con estado) está en [MEJORAS.md](MEJORAS.md). Este repositorio es público: aquí solo
@@ -442,7 +442,8 @@ Defectos de la versión actual:
 | `borde` | Margen mínimo de una celda de SAM también junto a vehículos | Quita la gorra de C13, pero deja una mancha oscura en su lugar; C14 empeora | No |
 | `region` | LaMa ve al menos 384 px | Más nítido, no más fiel: con 40 huecos de verdad conocida el error pasa de 18,2 a 18,8 | No |
 | `silueta` | Junto a un vehículo decide la silueta y no la caja | Sola no borra a nadie más y pierde un borrado en C20: la comprobación cree perdido un vehículo intacto | No |
-| `silueta2` | Lo anterior, sin dar por perdido un objeto cuya silueta se restauró byte a byte | En 28 fotos (incluidas las 12 del catálogo donde podía cambiar algo) cambian 2: C16 borra a una persona más; en C20 borra a una y deja de borrar a otra. Quedan manchas leves en la columna | Candidata, en espera |
+| `silueta2` | Lo anterior, sin dar por perdido un objeto cuya silueta se restauró byte a byte | En 28 fotos (incluidas las 12 del catálogo donde podía cambiar algo) cambian 2: C16 borra a una persona más; en C20 borra a una y deja de borrar a otra. Quedan manchas leves en la columna | Sustituida por `silueta3` |
+| `silueta3` | `silueta`, comparando en la validación con el vehículo confirmado (RC-01, §11) | 28 fotos: cambian 3 (C16, C20 y C21) y en las 3 se borra a la persona que quedaba. En C20 se deja de borrar a otra | **Candidata principal**; faltan las 317 por tandas |
 | `mismo` | El vehículo protegido, visto cortado de cerca, no cuenta como otro vehículo | Borra a más personas, pero **elimina la antena del vehículo en C11** y deja una mano y tela en C6 | **Descartada** |
 
 Lo que enseñó `mismo`: el veto que parecía un error estaba evitando daños. Más personas borradas no es una mejora.
@@ -462,7 +463,54 @@ borrado se tomó por persona nueva. Lo que falta es lo contrario: la gorra de C1
 
 ### 10.6 Qué sigue, en orden
 
+0. FOT-31 (RC-01 y RC-02): la corrección ya probada, en las 317 fotos por tandas.
 1. FOT-25: proteger también los vehículos que vio una sola mirada. Se aplica la regla ya dada («tampoco elimines vehículos»); medir cuántos borrados buenos cuesta.
 2. FOT-29: si lo borrado toca una pieza fina pegada al vehículo, o queda un resto junto a la silueta, conservar la original y marcarla.
 3. FOT-30: control de calidad del relleno, solo si separa los buenos de los malos en estos casos.
 4. Solo después: las 317 fotos por tandas, 10 vehículos y S7. No iniciados.
+
+## 11. Historial de causas raíz
+
+Se consulta **antes** de implementar y se amplía en el mismo commit que resuelve o descarta algo. El método está en CONTEXTO §9.
+Estados: **aplicada** (en el código), **probada** (solo en copia aislada), **abierta**.
+
+### 11.1 Caso de referencia: el borrado era correcto y la validación lo revertía (RC-01)
+
+| | |
+|---|---|
+| **Se observaba** | En C16 y C20, una persona de pie junto al vehículo seguía en la foto |
+| **Se esperaba** | Detectarla, borrarla, comprobar que el vehículo sigue ahí y aceptar el resultado |
+| **Ocurría** | Dos bloqueos seguidos. **1)** En la v0.38, la persona se detecta, pero no se intenta borrar porque su centro cae en la caja del vehículo (`juntoVehiculo`). **2)** Al quitar ese bloqueo en una copia, se borró bien y la validación **deshizo el borrado** con una falsa alarma, `objetoPerdido` |
+| **Etapa del error** | La validación posterior (`validar_borrado`). El primer bloqueo es de la confirmación (`_pasada`) |
+| **Funcionaba bien** | Detección, silueta (calidad 0,92), protección del vehículo (0 píxeles cambiados en su silueta) y borrado |
+| **Fallaba** | La comparación de «¿sigue el vehículo?». Usaba la caja que vio la mirada de cerca, no el vehículo confirmado |
+| **Evidencia** | Antes de borrar, de cerca se veían dos cajas del mismo auto: «auto» y «tren». Después, solo «tren», más grande. El parecido entre «auto» y «tren» dio **0,471 (C16) y 0,467 (C20)**, con un mínimo de 0,5. Frente al vehículo confirmado, esa misma caja da **0,571 y 0,621**. La imagen editada, antes de revertirse, mostraba el vehículo intacto |
+| **Corrección** | Una línea: buscar el **vehículo confirmado** en la foto editada, no la caja anterior. Sin umbrales ni mecanismos nuevos (`silueta3`) |
+| **Comprobación** | 28 fotos: 25 idénticas; en C16, C20 y C21 se borra a la persona que quedaba. Con las cajas medidas: mismo auto con otra etiqueta → se acepta; auto desaparecido, otro objeto en otro sitio o solo un trozo → se sigue rechazando. 119 pruebas del servidor, bien |
+| **Estado** | **Probada, no aplicada** |
+| **Efectos a vigilar** | En C20, la otra persona, que la v0.38 borraba, pasa a «Revisar». Quedan manchas leves en la columna de C16 y C20 |
+| **Falta** | Las 317 fotos por tandas, una prueba permanente con estas cajas y el visto bueno del dueño |
+
+**Lo que enseña.** Parecía falta de detección, y la detección acertaba. La primera solución (`silueta2`) **añadía** una excepción para no mirar los objetos
+restaurados; al buscar el número exacto se vio que la comparación usaba la caja equivocada. Corregirla cuesta una línea, funciona en una foto más y no apaga
+ninguna comprobación. **Preguntar siempre qué etapa dio la primera salida incorrecta y qué valor exacto la produjo.**
+
+### 11.2 Registro
+
+| ID | Problema | Causa raíz | Causas descartadas | Versiones | Solución y prueba | Estado | No repetir |
+|---|---|---|---|---|---|---|---|
+| RC-01 | Persona bien borrada que reaparece | La validación compara con la caja equivocada (§11.1) | Detección, silueta y relleno | La comparación viene de la v0.37 | `silueta3`: 28 fotos, 3 mejoran | Probada | Añadir excepciones a la validación sin ver qué compara |
+| RC-02 | Persona junto a un vehículo que no se intenta borrar | Decide la **caja** del vehículo, que incluye el espacio a su alrededor; nació en la v5F, en silencio, y la v0.38 solo le puso nombre | Detección | v5F a v0.38 | Decidir con la silueta; va junto con RC-01 | Probada | Descartar sin anotar el motivo |
+| RC-03 | Persona vetada porque el mismo vehículo, visto cortado de cerca, cuenta como otro | Cierta, pero el veto también **protege** piezas que la silueta no incluye | | v5F a v0.38 | `mismo`: borra a más, pero elimina una antena (C11) y deja restos (C6) | **Descartada** | Quitar este veto sin proteger antes las piezas finas |
+| RC-04 | Desaparece un auto estacionado detrás de una persona (C11) | Una sola mirada lo ve, así que ni se protege ni se echa en falta | Relleno | v5F a v0.38 | FOT-25 | Abierta | Dar por bueno «0 píxeles cambiados»: se mide con la misma silueta que protege |
+| RC-05 | Rellenos borrosos o cuadriculados (C2, C8) | LaMa no reconstruye rejas y cables en huecos pequeños; nada mide la calidad | Falta de contexto: 384 px da más nitidez, no más fidelidad (error 18,2 → 18,8) | Todas | FOT-30 | Abierta | Elegir por nitidez sin comparar con una foto real conocida |
+| RC-06 | Motos borradas como personas | Se detectaba y borraba sin confirmar | Usar la clase ganadora de YOLOX: no separa | 0.36 | Segunda mirada de cerca; casos reales y COCO | Aplicada 0.37 | Umbrales ajustados a nuestras fotos |
+| RC-07 | Un modelo dañado frenaba todas las fotos | La cola esperaba por todas, no por la que lo necesita | | Rama 0.38 | Espera solo la afectada; fallos reales en el S7 | Aplicada 0.38 (sin publicar) | |
+| RC-08 | Foto cortada que pasaba por buena con el disco lleno | Pillow escribía directo al archivo y la suma se calculaba sobre lo ya cortado | Fallo del disco | 0.37 | Componer en memoria y guardar entera o nada; medido en el S7 | Aplicada 0.38 (sin publicar) | Calcular la suma desde el archivo recién escrito |
+| RC-09 | GitHub en verde sin correr las pruebas de fotos | Se saltaban en silencio (17 en la v0.37; habrían sido 40 de 171 en la v0.38) por faltar una dependencia | Fallo de GitHub (§9.6) | Hasta 0.37 | Falla si falta una dependencia o se salta una obligatoria | Aplicada 0.38 (sin publicar) | Leer «verde» sin mirar las omitidas |
+| RC-10 | La caché se intenta borrar entera si su base está ocupada al abrirse | «Ocupada» se trata como «dañada» | Base dañada: estaba íntegra | Rama 0.38 | SRV-13 | Abierta | |
+
+### 11.3 Plantilla
+
+Problema · qué se esperaba · primera etapa con salida incorrecta · valor o evidencia que lo prueba · causas descartadas y por qué · versiones · solución mínima ·
+pruebas, incluidas las que deben seguir fallando · efectos secundarios · estado · qué no repetir.

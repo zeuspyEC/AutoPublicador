@@ -363,11 +363,37 @@ git push               # despliega solo (GitHub Actions → Pages); el teléfono
 ssh autopublicador "autopublicador revisar"   # el teléfono-servidor (Tailscale); rescate en la Wi-Fi: autopublicador-casa
 ```
 
-**Mapa de la documentación:** `README.md` (uso) · este archivo (todo, empezando por §0) · `docs/AUDITORIA-Y-PLAN.md`
-(auditoría, plan, criterios y cómo medir) · `docs/MEJORAS.md` (mejoras con estado) · `docs/DATOS-Y-KPIS.md` (bitácora de
+**Mapa de la documentación:** `CLAUDE.md` (puerta de entrada para agentes) · `README.md` (uso) · este archivo (todo, empezando por §0) · `docs/AUDITORIA-Y-PLAN.md`
+(auditoría, plan, criterios, cómo medir y, en §11, **historial de causas raíz**) · `docs/MEJORAS.md` (mejoras con estado) · `docs/DATOS-Y-KPIS.md` (bitácora de
 eventos e indicadores) · `docs/AUDITORIA-UX.md` · `docs/REVISION-DUPLICADOS.md` · `servidor-local/LEEME.md` y
 `servidor-local/android/LEEME.md` (servidor y teléfono) · `servidor/README.md` (puerta) · `RECOMENDACIONES.md` (histórico).
 Fuera del repositorio: `Documentos\ServidorMovil` (contexto del teléfono-servidor y su estado).
+
+**Diagnosticar antes de modificar (norma del dueño, 2026-12-10; vale para TODO el proyecto).** Incluye fotos, sincronización, placas, catálogo, caché,
+servidor, tareas, copias, publicación e interfaz. Primero investigar, luego encontrar la causa raíz, corregir lo mínimo y demostrar con pruebas
+reales que quedó resuelto sin romper otra cosa.
+
+1. **Buscar antecedentes:** historial de causas (`docs/AUDITORIA-Y-PLAN.md` §11), `docs/MEJORAS.md` y `git log -S"texto"`. ¿Ya pasó? ¿Ya existe algo
+   equivalente? ¿Es una condición mal configurada o una regresión?
+2. **Ubicar la etapa que falla, con evidencia.** Seguir el dato de una etapa a la siguiente y parar en la primera cuya salida sea incorrecta. Al
+   corregir una, repetir: puede haber otra causa detrás. Ejemplo, «la persona sigue en la foto»:
+
+   | Qué pasó | Dónde se ve | Qué se corrige |
+   |---|---|---|
+   | No se detectó | No está en `detalle` ni como indicio | Detección |
+   | Se detectó y no se intentó | `detalle` con `juntoVehiculo`, `noConfirmadas`, `dudosas`, `tapaOtroVehiculo`… | Esa condición |
+   | La máscara salió mal | Calidad y silueta de SAM sobre la foto | Segmentación o márgenes |
+   | El relleno salió mal | La foto editada, **antes** de validar | Relleno |
+   | Se borró bien y se revirtió | `personaSigue` u `objetoPerdido` con la foto editada correcta | Validación |
+   | Se validó y se guardó otra cosa | El archivo final o su suma no coinciden con lo validado | Guardado o caché |
+   | El archivo está bien y la pantalla no | El archivo final frente a lo que muestra la app | Interfaz |
+
+3. **No compensar una etapa con lógica en otra.** Antes de añadir un detector, filtro, condición, modelo o validación, demostrar que no basta con
+   corregir lo que ya existe.
+4. **Un experimento, una hipótesis,** en una copia aislada. Se anota qué se creyó, qué se cambió, qué mejoró, qué empeoró y la decisión, también
+   cuando sale mal. Mirar el resultado real: un número solo no basta.
+5. **Revisar lo que entra y lo que sale** de la etapa tocada y de sus vecinas, y dejar una prueba que falle si el error vuelve.
+6. **Registrar** la causa en el historial en el mismo commit, diciendo si la solución está aplicada o solo probada.
 
 **Antes de crear un archivo o una función (norma del dueño, 2026-12-10):** buscar si esa función ya existe y, si existe,
 mejorarla ahí; lo que usan varios módulos va en `servidor-local/comun.py` (Python) o `src/servicios`/`src/dominio` (app).
@@ -406,6 +432,7 @@ vale para los demás proyectos (índice general: `Documentos\ProyectoGeneral\PRO
 
 | Fecha | Cambio |
 |---|---|
+| 2026-12-10 | (documentación, **sin cambio de código**) — **Norma «diagnosticar antes de modificar»** (§9) e **historial de causas raíz** con su caso de referencia ([docs/AUDITORIA-Y-PLAN.md §11](docs/AUDITORIA-Y-PLAN.md)); `CLAUDE.md` para que cualquier sesión nueva empiece por ahí. **Caso:** una persona bien borrada volvía a aparecer porque la validación creyó perdido un auto intacto que solo había cambiado de etiqueta (parecido 0,471, mínimo 0,5). Bastó corregir una línea de la comparación en una copia aislada: 28 fotos, 3 cambian y en las 3 se borra a la persona que quedaba; la validación sigue avisando de pérdidas reales. Sustituye a un mecanismo adicional que ya se había escrito. Falta probarla en el catálogo; no está integrada. |
 | 2026-12-10 | (investigación, **sin cambio de código ni de versión**) — **Borrado de personas: v0.37, v5F, v6b y la actual comparadas en 20 fotos difíciles**, más cinco correcciones probadas por separado. Detalle en [docs/AUDITORIA-Y-PLAN.md §10](docs/AUDITORIA-Y-PLAN.md). **Ninguna versión cumple la regla «si no queda limpio, se conserva la original»:** la actual editó 13 fotos y, mirándolas ampliadas, 6 quedaron limpias y 7 con defecto. Fallo grave encontrado: v5F, v6b y la actual borran un auto estacionado detrás de una persona sin que la comprobación lo note. La corrección que más personas borraba se descartó porque eliminó la antena de un vehículo. Queda una candidata en espera (`silueta2`). No se integró nada, no se publicó y no se tocó el S7. |
 | 2026-12-10 | (documentación, sin cambio de código) — **Comparación con OpenSRE** (pedido del dueño): informe, tres categorías y plan en [docs/AUDITORIA-Y-PLAN.md §9](docs/AUDITORIA-Y-PLAN.md). No se trae código ni dependencias. Encontró dos fallos propios que hay que corregir ANTES de publicar la v0.38: GitHub se salta 40 de 171 pruebas (las de fotos) y sale en verde (`PRU-10`), y la tarea de las fotos puede morir sin avisar si falla su arranque (`OBS-07`). Medido en el S7: en una foto normal el 73 % es D-FINE; con borrado, LaMa 39 %. Etapa de 5 vehículos de la validación terminada: 48/48 fotos en 23,5 min, 11 por revisar, producción 13 ms de mediana y 0 caídas. |
 | 2026-12-10 | **v0.38.0 EN VALIDACIÓN (rama `v0.38-validacion`, sin publicar; producción sigue en v0.37.0)** — **Validación integral pedida por el dueño antes de publicar.** **Cambios:** etapas separadas con versión propia (`OPERACIONES`, `REGLAS` en `procesado.py`) y estado guardado tras cada paso; cada valor de la caché y cada foto final llevan su suma y se rehacen si no coincide; app con conteos, pausa en vivo y miniatura mejorada. **Defectos propios encontrados al revisar y corregidos:** un modelo dañado frenaba TODAS las fotos (ahora espera solo la que lo necesita); un valor dañado de la caché dejaba la foto en error para siempre; una final dañada con el mismo tamaño se habría servido; si faltaba uno de los tres modelos se usaba en silencio el método peor; la base de la caché dañada en marcha no se recuperaba hasta reiniciar; las copias optimizadas de los modelos no se comprobaban; `relleno` pedía 800 MB libres cuando solo los modelos ya los ocupan (ahora 1,8 GB). **Duplicados de esta rama, unificados:** ver REVISION-DUPLICADOS. **PC, 317 fotos contra la versión anterior:** 0 decisiones distintas, 0 archivos distintos, 1389 s; al cambiar solo una regla, 120 s y 0 operaciones de modelos. **S7, instalación aparte con copia del catálogo (28 vehículos, 340 fotos, originales idénticas por SHA-256):** `autopublicador actualizar` v0.37 → v0.38 y `autopublicador revertir` en 16 s, sin perder vehículos ni fotos, y v0.37 abre los datos que deja v0.38; los comandos de producción no cambiaron. **Pantalla de punta a punta (PC, Chrome a 390 px, modelos reales, 4 fotos, app cerrada y reabierta a mitad):** bien; mirar la captura mostró lo que la prueba no veía y se corrigió: miniaturas en blanco al pasar a la mejorada (ahora la original queda debajo hasta que la nueva llega) y «Hacer principal» cortado en el teléfono (defecto anterior: ahora caben los cinco botones); la prueba ya comprueba las dos cosas. **Pruebas:** 171 de Python, 488 de la app, comandos del teléfono. **Falta:** terminar la carga por tandas (5, 10 y todo el catálogo), fallos reales en el S7 (cortes, disco, caché, modelos, pedidos a la vez), ver la pausa en la pantalla y el reinicio real del teléfono. |
