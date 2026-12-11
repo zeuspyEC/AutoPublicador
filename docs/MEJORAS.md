@@ -1,6 +1,6 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-211 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+213 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
 [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-11 (v0.38.0 publicada).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
@@ -242,10 +242,12 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | DOC-03 | Respaldos sin guía | «Respaldos y recuperación» en la guía del teléfono | Doc | RES-* | B | Revisión | ✔ 0.22 |
 | DOC-04 | Flujos nuevos sin GIF | GIF del pase, la revisión y el panel (capturas reales con datos inventados) | Doc | — | B | Revisión | ✔ 0.22 |
 | DOC-05 | Bitácora sin la v0.22 | Entrada v0.22.0 en CONTEXTO | Doc | — | B | Revisión | ✔ 0.22 |
+| DOC-06 | El repositorio público no tenía licencia (nadie podía reutilizarlo legalmente) | MIT con titular zeuspyEC; el README aclara dependencias, fuentes, modelo y marcas | Doc | — | B | Licencias de las dependencias revisadas | ✔ 0.38 (docs) |
+| DOC-07 | El GIF del catálogo no mostraba el PDF nuevo | `catalogo-pdf.gif` de la app real: elegir, preparar y ver índice, ficha y fotos | Doc | DOC-04 | B | Revisión de los cuadros | ✔ 0.38 (docs) |
 
 ---
 
-**Resumen (contado de las filas, 2026-12-11, con las de AUD):** 211 mejoras · 160 hechas · 3 quitadas o descartadas · 13 parciales · 9 pendientes de una acción concreta · 26 en plan.
+**Resumen (contado de las filas, 2026-12-11, con las de AUD):** 213 mejoras · 162 hechas · 3 quitadas o descartadas · 13 parciales · 9 pendientes de una acción concreta · 26 en plan.
 
 ## AUD · Auditoría de punta a punta (v0.23)
 
