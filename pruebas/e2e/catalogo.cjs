@@ -4,7 +4,7 @@
 //   node pruebas/e2e/catalogo.cjs [--url https://zeuspyec.github.io/AutoPublicador/]
 const fs = require('fs')
 const path = require('path')
-const { abrirApp, navegador, medirContraste, placa, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, medirContraste, placa, SALIDA, comprobar } = require('./comun.cjs')
 
 const AUTO = placa('MCW0516') // en vivo: un Chevrolet Corsa 2002 real (referencias/privado/placas.json)
 const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-$2')}: $2,800\n${placa('JQ051K')} 1.250\nGSD5678 -> 6.500\nesto no es una placa`
@@ -13,9 +13,8 @@ const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-
   const app = await abrirApp()
   const pagina = app.url.replace(/\/?$/, '/') + 'catalogo/'
   const { b, p, errores } = await navegador(pagina)
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
-  const texto = (s) => p.$eval(s, (e) => e.textContent).catch(() => '')
+  const { exigir, fallar, terminar } = comprobar('catalogo', 45)
+  const texto = (s) => p.$eval(s, (e) => e.textContent)
   const boton = (t) => p.evaluate((t) => { const x = [...document.querySelectorAll('button, a')].find((e) => e.textContent.trim().startsWith(t)); x?.click(); return !!x }, t)
   const sinDesborde = () => p.evaluate(() => Math.max(document.documentElement.scrollWidth, innerWidth) <= 391)
   const foto = (n) => p.screenshot({ path: path.join(SALIDA, `catalogo-${n}.png`), fullPage: true })
@@ -169,13 +168,11 @@ const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-
       .then(() => exigir(true, 'las 4 fotos se conservan al recargar (IndexedDB)'), () => exigir(false, 'las 4 fotos se conservan al recargar (IndexedDB)'))
     exigir(!errores.length, `sin errores de JavaScript${errores.length ? ': ' + errores.join(' | ') : ''}`)
   } catch (e) {
-    fallos.push(e.message)
-    console.log('FALLA', e.message)
+    fallar(e)
     await foto('error').catch(() => {})
   } finally {
     await b.close()
     app.cerrar()
   }
-  console.log(fallos.length ? `\n${fallos.length} FALLA(S)` : '\nCORRECTO')
-  process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()

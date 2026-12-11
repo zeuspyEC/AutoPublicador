@@ -10,11 +10,31 @@
 
 ---
 
-## 0. Dónde estamos (actualizado el 2026-12-07, v0.37.0)
+## 0. Dónde estamos (actualizado el 2026-12-11, v0.38.0)
 
-> **En validación (rama `v0.38-validacion`, sin publicar):** v0.38.0 / servidor 1.10.0. Producción sigue en v0.37.0. Qué trae, qué está
-> medido y qué falta: primera fila de la bitácora (§11). No se publica hasta cumplir todos los criterios del dueño, incluido un
-> reinicio real del teléfono.
+### 0.1 Continuidad: lo que hay que saber para seguir
+
+Esta parte es el **documento maestro de continuidad**: se actualiza al terminar cada fase importante y antes de cerrar una sesión.
+
+| # | Pregunta | Respuesta |
+|---|---|---|
+| 1 | Qué es y cómo está hecho | App React/TypeScript (GitHub Pages) + servidor Python/SQLite en un Galaxy S7 con Termux + puerta en Cloudflare. Detalle en §1 y §3 |
+| 2 | Versiones | En la tabla de abajo, «Qué hay y dónde corre» |
+| 3 | Qué originó la iniciativa de observabilidad | El 2026-12-11 a las 7:03 `catalogo-servidor` falló: dos vehículos agregados no salían en la lista. Al repetirla pasaba. Era un defecto real (RC-20), y también fallaba en la 0.37 publicada |
+| 4 | Por qué las pruebas podían dar un falso «bien» | Salían con 0 si nada fallaba, aunque no hubieran comprobado nada; cada una tenía su copia del criterio; miraban solo el final; y quien actuaba era quien decía si salió bien |
+| 5 | Defectos encontrados | De la app: RC-20 y RC-21 ([AUDITORIA §11](docs/AUDITORIA-Y-PLAN.md)). De las pruebas: [AUDITORIA §14](docs/AUDITORIA-Y-PLAN.md) |
+| 6 | Correcciones | App: solo `src/catalogo/repositorio.ts`. Pruebas: `pruebas/criterio.cjs` (criterio único), `pruebas/verificar.mjs`, las 23 de `pruebas/e2e` y `pruebas/auditoria` (monitor) |
+| 7 | Cómo funciona el monitor | Un proceso aparte mira la red, la pantalla y la base, y lo guarda; otro programa decide leyendo solo ese archivo: [pruebas/auditoria/LEEME.md](pruebas/auditoria/LEEME.md). Solo corre en la PC |
+| 8 | Pruebas y resultados | [AUDITORIA §14.3](docs/AUDITORIA-Y-PLAN.md) |
+| 9 | Qué es preliminar | Todo lo medido antes del monitor, también los 102/102 de las 7:49: usaban un código que todavía tenía RC-21. No se mezcla con lo definitivo |
+| 10 | Qué falta | [AUDITORIA §14.4](docs/AUDITORIA-Y-PLAN.md) y «Pendientes y propuestas», abajo |
+| 11 | Decisiones del dueño | No se publica sin 68/68 al agregar, 34/34 al quitar y la batería completa. INCONCLUSO nunca cuenta como aprobado. Todo lo demás, en §6 |
+| 12 | Autorizado | Publicar la 0.38 y actualizar el S7 si se cumple lo anterior, con copia y reversión listas |
+| 13 | Prohibido sin permiso expreso | Instalar modelos en el S7; borrar copias, evidencias, originales o datos; tocar otros teléfonos; subir placas, precios, claves o fotos al repositorio; bajar las exigencias de una prueba |
+| 14 | Siguiente paso exacto | La primera fila de la bitácora (§11) dice en qué quedó |
+
+**Evidencia** (fuera del repositorio): `Documentos\AutoPublicador-evidencia\cierre\monitor`: `oficial-102` (la medición que vale, con sus cierres y el recuento
+aparte), `provocados-final`, `efecto`, `rc21` y `bateria-final`. La preliminar, en `cierre\objetivo-102`.
 
 > **Para retomar sin más contexto:** lee esta sección, luego las reglas (§6), la arquitectura (§3) y la bitácora (§11,
 > **lo más nuevo arriba**). Cada cambio importante actualiza estas partes en el mismo commit.
@@ -110,7 +130,7 @@ con ajuste manual por foto. Lo que se aprendió por el camino está en §6 («C�
 
 **Cómo se trabaja aquí** (además de §9; lo aprendido a golpes):
 
-- Antes de subir: `npm run verificar` (5 pasos; el gancho pre-push lo corre solo).
+- Antes de subir: `npm run verificar` (6 pasos; el gancho pre-push lo corre solo).
 - **Lo que tiene que ver con el PDF, el rendimiento, las fotos o el trabajo sin conexión se prueba con la app
   COMPILADA (`vite preview` o la publicada) y con el catálogo REAL del servidor por la puerta pública** (procedimiento
   en `docs/AUDITORIA-Y-PLAN.md` §8). En la v0.28 se midió con datos inventados en `npm run dev` y todo parecía rápido:
@@ -335,16 +355,22 @@ plantillas, convierte `{{ubl|…}}`, `{{convert|…}}`/`{{convertir|…}}` y `&n
 
 ## 8. Pruebas
 
-- `npm run verificar` — lo que corre antes de cada subida: tipos, pruebas de la app (500 en la v0.38) y del servidor (191), servidor del
-  teléfono, panel, respaldos, comandos del teléfono y restaurar/importar con datos de prueba.
+- **Criterio único (`pruebas/criterio.cjs`, desde la 0.38).** Cada prueba queda APROBADA, FALLIDA o INCONCLUSA. Solo aprueba si hizo **todas** las
+  comprobaciones que declara (`comprobar('nombre', cantidad)`) y cada una dio `true`. Cero comprobaciones, menos o más de las previstas, un dato ausente,
+  una omisión o una interrupción es INCONCLUSO, y eso detiene la batería igual que un fallo. Para «todos cumplen» se usa `todas(lista, f)`, que no acepta una
+  lista vacía. Al agregar o quitar una comprobación hay que cambiar la cantidad. Una prueba nueva que no esté en `verificar.mjs` también detiene la batería.
+- `npm run verificar` — lo que corre antes de cada subida: el propio criterio, tipos, pruebas de la app (500 en la v0.38) y del servidor (191), servidor del
+  teléfono, panel, respaldos, comandos del teléfono y restaurar/importar con datos de prueba. Con `-- --completa`, además las 21 de punta a punta y el monitor
+  (~25 min). Lo que dijo cada paso queda en `pruebas/e2e/salida/bateria`.
+- **Monitor independiente** de agregar y quitar vehículos: [pruebas/auditoria/LEEME.md](pruebas/auditoria/LEEME.md).
 - `npm test` — pruebas unitarias (analizador con los casos de las publicaciones reales, teléfono, plantillas, fichas
   de Wikipedia, catálogo, PDF, pendientes, sincronización…).
 - `npm run test:integracion` — 3 pruebas contra Wikipedia real (Peugeot 206, año fuera de producción, Chevrolet
   Vitara → Suzuki Vitara).
-- E2E en `pruebas/e2e/*.cjs` (Chrome real a 390 px): `placas`, `apariencia`, `tiempo-real`, `etiquetas`, `etiquetas-fb`, `sugerencias`, `deuda`, `lote`, `carpeta`,
-  `fotos-guardadas`, `fotos-subiendo`, `catalogo-lento`… La lista que corre siempre está en `pruebas/verificar.mjs` (`npm run verificar -- --completa`).
-  **`catalogo-servidor` y `amt-app` consultan la AMT de verdad, que solo atiende de lunes a viernes de 7:00 a 22:00:** fuera de ese horario responde 403
-  y las dos fallan sin que haya un defecto. No se dan por buenas: se repiten dentro del horario.
+- E2E en `pruebas/e2e/*.cjs` (Chrome real a 390 px): `placas`, `apariencia`, `tiempo-real`, `etiquetas`, `etiquetas-fb`, `sugerencias`, `deuda`, `lote` y `puerta` (estas dos, aparte: `verificar.mjs` dice por qué), `carpeta`,
+  `fotos-guardadas`, `fotos-subiendo`, `catalogo-lento`, `catalogo-recarga`… La lista que corre siempre está en `pruebas/verificar.mjs` (`npm run verificar -- --completa`).
+  **`catalogo-servidor`, `amt-app` y `placas` consultan la AMT de verdad, que solo atiende de lunes a viernes de 7:00 a 22:00:** fuera de ese horario responde 403
+  y las tres fallan sin que haya un defecto. No se dan por buenas: se repiten dentro del horario.
   El desbordamiento se mide con `max(scrollWidth, innerWidth) <= 391`: en modo celular Chrome agranda `innerWidth` si algo se sale.
 - Prueba de punta a punta en Chrome a 390 px (celular): perfil con validación, generar, autocompletado desde
   Wikipedia, aplicar un dato, cambiar de plantilla, copiar al portapapeles, historial, recarga con persistencia,
@@ -370,7 +396,7 @@ ssh autopublicador "autopublicador revisar"   # el teléfono-servidor (Tailscale
 **Mapa de la documentación:** `CLAUDE.md` (puerta de entrada para agentes) · `README.md` (uso) · este archivo (todo, empezando por §0) · `docs/AUDITORIA-Y-PLAN.md`
 (auditoría, plan, criterios, cómo medir y, en §11, **historial de causas raíz**) · `docs/MEJORAS.md` (mejoras con estado) · `docs/DATOS-Y-KPIS.md` (bitácora de
 eventos e indicadores) · `docs/AUDITORIA-UX.md` · `docs/REVISION-DUPLICADOS.md` · `servidor-local/LEEME.md` y
-`servidor-local/android/LEEME.md` (servidor y teléfono) · `servidor/README.md` (puerta) · `RECOMENDACIONES.md` (histórico).
+`servidor-local/android/LEEME.md` (servidor y teléfono) · `pruebas/auditoria/LEEME.md` (monitor de las pruebas) · `servidor/README.md` (puerta) · `RECOMENDACIONES.md` (histórico).
 Fuera del repositorio: `Documentos\ServidorMovil` (contexto del teléfono-servidor y su estado).
 
 **Diagnosticar antes de modificar (norma del dueño, 2026-12-10; vale para TODO el proyecto).** Incluye fotos, sincronización, placas, catálogo, caché,
@@ -440,6 +466,7 @@ vale para los demás proyectos (índice general: `Documentos\ProyectoGeneral\PRO
 
 | Fecha | Cambio |
 |---|---|
+| 2026-12-11 | **Monitor independiente, criterio único de las pruebas y RC-21 (v0.38.0, aprobada para publicar)** — Un proceso aparte mira la red, la pantalla y la base mientras se agrega y se quita, y otro programa decide leyendo solo ese registro ([pruebas/auditoria/LEEME.md](pruebas/auditoria/LEEME.md)). Reconoció 32 de 32 fallos provocados y encontró uno que nadie había visto: lo recién quitado volvía a salir ~70-100 ms (RC-21), corregido en `repositorio.ts`. Todas las pruebas pasaron al criterio APROBADO, FALLIDO o INCONCLUSO (`pruebas/criterio.cjs`). **Medición definitiva:** agregar 68 de 68, quitar 34 de 34, 80 de 80 en los momentos difíciles; la 0.37 y la 0.38 sin corregir fallan. **Batería:** 29 de 29; aparte, `puerta` 18 de 18 y `lote` 3 de 3. Detalle: [docs/AUDITORIA-Y-PLAN.md §14](docs/AUDITORIA-Y-PLAN.md). |
 | 2026-12-11 | **v0.38.0 / servidor 1.10.0, cierre (sin publicar todavía)** — **Las fotos quedan guardadas en el teléfono** y no se bajan otra vez al reabrir; «Quitar» y «Hacer principal» valen aunque la foto se esté subiendo; un servidor que no contesta ya no frena la lista; avisa si el teléfono no pudo guardar. Causas y medidas: [docs/AUDITORIA-Y-PLAN.md](docs/AUDITORIA-Y-PLAN.md) §11 (RC-13 a RC-19) y §13. **PDF:** la franja azul entera de cada hoja abre WhatsApp, con el número y el mensaje de siempre (`data-enlace` va en la franja, `Hojas.tsx`). **Ensayo en el S7**, en una instalación aparte con los datos de producción: actualizar 37 s, rehacer las 340 fotos para Marketplace ~7 min, volver tras un corte ~13 s, revertir a la 0.37 17 s; originales y conteos idénticos. |
 | 2026-12-10 | **Incluido en la v0.38.0 en validación (sin publicar)** — **Auditoría integral** (pedido del dueño): estado real, hallazgos y plan en [docs/AUDITORIA-Y-PLAN.md §12](docs/AUDITORIA-Y-PLAN.md). **Corregido:** (1) el flujo de GitHub de la 0.38 no era YAML válido y habría sido rechazado entero (RC-12; `desplegar.yml`); una prueba en `contrato.test.ts` falla si vuelve; (2) la caché de fotos se borraba ante cualquier error de SQLite, también «ocupada» o «sin espacio» (RC-10; `cache_fotos.py`): ahora solo si está dañada, y si no, sigue en memoria y reintenta cada minuto; (3) al empezar otra base quedaban fotos sin control (RC-11); (4) el paso de Wikipedia avisa cuando falla. **Pruebas en la PC:** `npm run verificar` completo, 491 de la app y 191 del servidor, 0 omitidas; las nuevas fallan con el código anterior. **No probado:** S7 ni GitHub. Las 11 fotos que faltan de FOT-31 no se corrieron por falta de memoria en la PC. `ServidorMovil` puesto al día (describía la v0.24.1 y la v0.33). Producción no se tocó: solo se leyó su estado. |
 | 2026-12-10 | (documentación, **sin cambio de código**) — **Norma «diagnosticar antes de modificar»** (§9) e **historial de causas raíz** con su caso de referencia ([docs/AUDITORIA-Y-PLAN.md §11](docs/AUDITORIA-Y-PLAN.md)); `CLAUDE.md` para que cualquier sesión nueva empiece por ahí. **Caso:** una persona bien borrada volvía a aparecer porque la validación creyó perdido un auto intacto que solo había cambiado de etiqueta (parecido 0,471, mínimo 0,5). Bastó corregir una línea de la comparación en una copia aislada: 28 fotos, 3 cambian y en las 3 se borra a la persona que quedaba; la validación sigue avisando de pérdidas reales. Sustituye a un mecanismo adicional que ya se había escrito. Falta probarla en el catálogo; no está integrada. |

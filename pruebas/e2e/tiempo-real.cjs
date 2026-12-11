@@ -1,11 +1,11 @@
 // Todo cambio (texto, campos, perfil, beneficios, historial, otra pestaña) se refleja al instante.   node pruebas/e2e/tiempo-real.cjs [--url ...]
 const path = require('path')
-const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, SALIDA, comprobar } = require('./comun.cjs')
 ;(async () => {
   const app = await abrirApp()
   const { b, p, errores } = await navegador(app.url)
-  const espera = (ms) => new Promise((r) => setTimeout(r, ms)), fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms))
+  const { exigir, fallar, terminar } = comprobar('tiempo-real', 16)
   const vista = async (n) => { await clic(p, 'nav button', n); await espera(250) }
   const campo = async (etq, valor) => { const h = await p.evaluateHandle((e) => [...document.querySelectorAll('label.campo')].find((l) => l.querySelector('span')?.textContent.startsWith(e)).querySelector('input'), etq); await h.evaluate((x) => { x.focus(); x.select() }); await p.keyboard.press('Backspace'); if (valor) await p.keyboard.type(valor); await espera(250) }
   const valor = (etq) => p.evaluate((e) => [...document.querySelectorAll('label.campo')].find((l) => l.querySelector('span')?.textContent.startsWith(e)).querySelector('input').value, etq)
@@ -51,7 +51,7 @@ const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
     await p.evaluate(() => scrollTo(0, 1e6)); await espera(300); await p.screenshot({ path: path.join(SALIDA, 'tiempo-real.png') })
     exigir(await p.evaluate(() => JSON.parse(localStorage.getItem('ap.historial')).length === 1), 'una sola publicación (no se duplica)')
     exigir(!errores.length, 'sin errores ' + errores.join('|'))
-  } catch (e) { fallos.push(e.message); console.log(e) }
+  } catch (e) { fallar(e) }
   await b.close(); app.cerrar?.()
-  console.log(fallos.length ? 'INCORRECTO ' + fallos.join('; ') : 'CORRECTO'); process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()

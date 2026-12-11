@@ -1,15 +1,14 @@
 // Sugerencias de placa: se consultan placas reales (y una inexistente) y luego se digita carácter a carácter.
 //   node pruebas/e2e/sugerencias.cjs [--url ...]
 const path = require('path')
-const { abrirApp, navegador, clic, placa, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, placa, SALIDA, comprobar } = require('./comun.cjs')
 const PCH = placa('PCH7215') // en vivo: la real de referencias/privado/placas.json (comparte «PCH» con PCH0001, que no existe)
 ;(async () => {
   const app = await abrirApp()
   const { b, p, errores } = await navegador(app.url)
   const espera = (ms) => new Promise((r) => setTimeout(r, ms))
   const op = () => p.evaluate(() => [...document.querySelectorAll('.sugerencias li[role=option]')].map((l) => l.querySelector('.chapa').textContent + ' → ' + l.querySelector('.vehiculo').textContent))
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('sugerencias', 12)
   try {
     await clic(p, 'nav button', 'Historial')
     await p.type('textarea[aria-label=Placas]', `${PCH} ${placa('PVR052')} PCH0001`)
@@ -42,6 +41,6 @@ const PCH = placa('PCH7215') // en vivo: la real de referencias/privado/placas.j
     await clic(p, 'nav button', 'Historial'); await espera(200)
     exigir(await p.evaluate(() => document.body.innerText.includes('Sin respuesta:')), 'queda en el historial como sin respuesta')
     exigir(!errores.length, 'sin errores de página ' + errores)
-    console.log(fallos.length ? '\nFALLA' : '\nCORRECTO'); if (fallos.length) process.exitCode = 1
-  } finally { await b.close(); app.cerrar() }
-})().catch((e) => { console.error('FALLO', e.message); process.exit(1) })
+  } catch (e) { fallar(e) } finally { await b.close(); app.cerrar() }
+  terminar()
+})()

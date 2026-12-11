@@ -3,17 +3,17 @@
 // contraste medido, sin desbordamiento en celular e impresión. Con --servidor http://127.0.0.1:8787 (wrangler dev desde
 // Ecuador) también prueba la AMT de Quito: kilometraje, revisiones y defectos.   node pruebas/e2e/placas.cjs [--url ...] [--servidor ...]
 const path = require('path')
-const { abrirApp, navegador, medirContraste, placa, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, medirContraste, placa, SALIDA, comprobar } = require('./comun.cjs')
 const MOTO = placa('JQ051K') // moto con valores pendientes (en vivo: la real de referencias/privado/placas.json)
 
 ;(async () => {
   const app = await abrirApp()
   const pagina = app.url.replace(/\/?$/, '/') + 'placas/'
   const { b, p, errores } = await navegador(pagina)
-  const espera = (ms) => new Promise((r) => setTimeout(r, ms)), fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms))
+  const { exigir, omitir, fallar, terminar } = comprobar('placas', 47)
   const sinDesborde = () => p.evaluate(() => Math.max(document.documentElement.scrollWidth, innerWidth) <= 391)
-  const texto = (s) => p.$eval(s, (e) => e.textContent).catch(() => '')
+  const texto = (s) => p.$eval(s, (e) => e.textContent) // si no está, la prueba se detiene: un texto vacío haría pasar lo que se comprueba por ausencia
   const foto = (n) => p.screenshot({ path: path.join(SALIDA, `placas-${n}.png`), fullPage: true })
   const contraste = async (donde) => {
     const malos = await p.evaluate(medirContraste)
@@ -33,8 +33,8 @@ const MOTO = placa('JQ051K') // moto con valores pendientes (en vivo: la real de
     const normal = placa.toUpperCase().replace(/[^A-Z0-9]/g, '')
     await p.waitForFunction((n) => document.querySelector('.error-consulta') || document.querySelector('.titulo-placa .chapa')?.textContent === n, { timeout: 90000 }, normal)
   }
-  const iS = process.argv.indexOf('--servidor'), servidor = iS > 0 ? process.argv[iS + 1] : ''
-  if (servidor) await p.evaluateOnNewDocument((s) => localStorage.setItem('ap.placas.servidor', s), servidor)
+  const iS = process.argv.indexOf('--servidor'), servidor = iS > 0 ? process.argv[iS + 1] : app.servidor?.base // con el servidor de prueba también se consulta la AMT
+  if (iS > 0) await p.evaluateOnNewDocument((s) => localStorage.setItem('ap.placas.servidor', s), servidor)
   const esperarAmt = () => p.waitForFunction(() => !document.querySelector('#t-amt')?.closest('section')?.getAttribute('aria-busy'), { timeout: 90000 })
   await p.evaluateOnNewDocument(() => { window.__copiado = ''; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copiado = t } } }) })
 
@@ -103,9 +103,7 @@ const MOTO = placa('JQ051K') // moto con valores pendientes (en vivo: la real de
       exigir(anchas === 0, `tablas de la AMT caben (${anchas} no caben)`)
       await contraste('AMT (claro)')
       await foto('amt-claro')
-    } else {
-      exigir((await texto('#t-amt ~ p')).length > 0, 'sección de la AMT informa su estado (sin servidor en Ecuador)')
-    }
+    } else omitir('AMT: hace falta un servidor en Ecuador (--servidor)')
 
     // 4) Copiar informe
     await p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Copiar informe')).click())
@@ -152,7 +150,7 @@ const MOTO = placa('JQ051K') // moto con valores pendientes (en vivo: la real de
 
     // 8) Impresión: sin buscador ni botones
     await p.emulateMediaType('print')
-    const ocultos = await p.evaluate(() => ['.buscador-placa', '.acciones', '.otras-fuentes'].every((s) => { const e = document.querySelector(s); return !e || getComputedStyle(e.closest('.no-imprimir') ?? e).display === 'none' }))
+    const ocultos = await p.evaluate(() => ['.buscador-placa', '.acciones', '.otras-fuentes'].every((s) => { const e = document.querySelector(s); return !!e && getComputedStyle(e.closest('.no-imprimir') ?? e).display === 'none' }))
     exigir(ocultos, 'al imprimir se ocultan buscador, botones y enlaces')
     const marca = await p.evaluate(() => { const m = document.querySelector('.marca-impresion'); return m && getComputedStyle(m).display !== 'none' ? m.textContent : '' })
     exigir(marca.includes('Informe vehicular') && marca.includes('098 765 4321') && !marca.includes('Vendedor de Prueba'), 'al imprimir: cabecera con la marca y el número (sin el nombre del vendedor)')
@@ -160,13 +158,11 @@ const MOTO = placa('JQ051K') // moto con valores pendientes (en vivo: la real de
 
     exigir(!errores.length, `sin errores de JavaScript${errores.length ? ': ' + errores.join(' | ') : ''}`)
   } catch (e) {
-    fallos.push(e.message)
-    console.log('FALLA', e.message)
+    fallar(e)
     await foto('error').catch(() => {})
   } finally {
     await b.close()
     app.cerrar()
   }
-  console.log(fallos.length ? `\n${fallos.length} FALLA(S)` : '\nCORRECTO')
-  process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()

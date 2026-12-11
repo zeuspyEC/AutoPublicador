@@ -1,11 +1,11 @@
 // Etiquetas para el campo «Etiquetas» de Marketplace: se generan, se copian una por una o todas y siguen los cambios.   node pruebas/e2e/etiquetas-fb.cjs [--url ...]
 const path = require('path')
-const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, SALIDA, comprobar } = require('./comun.cjs')
 ;(async () => {
   const app = await abrirApp()
   const { b, p, errores } = await navegador(app.url)
-  const espera = (ms) => new Promise((r) => setTimeout(r, ms)), fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms))
+  const { exigir, fallar, terminar } = comprobar('etiquetas-fb', 13)
   const chips = () => p.$$eval('.etiquetas-fb .chip', (xs) => xs.map((x) => x.textContent))
   const copiado = () => p.evaluate(() => window.__c)
   try {
@@ -46,7 +46,7 @@ const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
     await p.$eval('.etiquetas-fb', (x) => x.scrollIntoView()); await espera(300); await p.screenshot({ path: path.join(SALIDA, 'etiquetas-fb.png') })
     exigir(await p.evaluate(() => Math.max(document.documentElement.scrollWidth, innerWidth) <= 391), 'sin desplazamiento horizontal en el celular')
     exigir(!errores.length, 'sin errores ' + errores.join('|'))
-  } catch (err) { fallos.push(err.message); console.log(err) }
+  } catch (err) { fallar(err) }
   await b.close(); app.cerrar?.()
-  console.log(fallos.length ? 'INCORRECTO ' + fallos.join('; ') : 'CORRECTO'); process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()

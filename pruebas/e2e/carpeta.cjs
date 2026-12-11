@@ -6,7 +6,7 @@
 const { execFileSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
-const { servidorLocal, navegador, fotosDistintas, SALIDA } = require('./comun.cjs')
+const { servidorLocal, navegador, fotosDistintas, SALIDA, comprobar, todas } = require('./comun.cjs')
 
 // Lo que hace el otro equipo: en su propio proceso, por partes y con el nombre temporal de Syncthing
 const OTRO_EQUIPO = `
@@ -19,8 +19,7 @@ const llega = (origen, destino) => execFileSync(process.execPath, ['-e', OTRO_EQ
 ;(async () => {
   const s = await servidorLocal(8796, { AP_MODELO_ENCUADRE: path.resolve(__dirname, '../../servidor-local/modelos/yolox_tiny.onnx'),
     AP_ACTUALIZAR_DIARIO: '0', AP_RELLENO: '0', AP_SEGMENTACION: '0', AP_DETECTOR_PERSONAS: '0' }) // como producción: sin los modelos que borran
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('carpeta', 13)
   const pedir = async (ruta) => (await fetch(s.base + ruta, { headers: { 'X-Clave': s.clave } }))
   const estado = async () => (await pedir('/catalogo/automatizacion')).json()
   const hasta = async (f, ms) => { const fin = Date.now() + ms; while (Date.now() < fin) { try { if (await f()) return true } catch { /* reiniciando */ } await new Promise((r) => setTimeout(r, 500)) } return false }
@@ -54,7 +53,7 @@ const llega = (origen, destino) => execFileSync(process.execPath, ['-e', OTRO_EQ
     const e = await estado()
     exigir(e.entrada.cuentas.recibida === fotos.length && e.entrada.cuentas.repetida === 1, `nada duplicado tras el corte; la copia se reconoce (${JSON.stringify(e.entrada.cuentas)})`)
     exigir(JSON.stringify(e.entrada.problemas.map((x) => x.estado).sort()) === '["formato","sin-placa"]', 'la carpeta sin placa y el HEIC quedan anotados con su motivo')
-    exigir(Object.values(e.tareas).every((t) => t.estado === 'activa') && e.procesamiento.estado === 'alDia', `tareas activas y fotos al día (${e.procesamiento.texto})`)
+    exigir(todas(Object.values(e.tareas), (t) => t.estado === 'activa') && e.procesamiento.estado === 'alDia', `tareas activas y fotos al día (${e.procesamiento.texto})`)
     const zip = await pedir('/fotos/TST1111/marketplace.zip')
     exigir(zip.status === 200 && zip.headers.get('x-fotos-listas') === String(fotos.length) && zip.headers.get('x-fotos-pendientes') === '0', 'el ZIP para Marketplace las trae todas')
     exigir(fs.readdirSync(carpeta).length === fotos.length + 2, 'la carpeta compartida queda como estaba: nada se borró ni se cambió')
@@ -67,7 +66,6 @@ const llega = (origen, destino) => execFileSync(process.execPath, ['-e', OTRO_EQ
     exigir(await p.evaluate(() => Math.max(document.documentElement.scrollWidth, innerWidth) <= 391), 'sin desborde a 390 px')
     await p.screenshot({ path: path.join(SALIDA, 'carpeta.png'), fullPage: true })
     exigir(!errores.length, `sin errores en la página ${errores.slice(0, 2)}`)
-  } catch (ex) { exigir(false, String(ex.stack ?? ex)) } finally { await b.close(); await s.cerrar() }
-  console.log(fallos.length ? `\n✖ ${fallos.length} fallaron` : '\n✔ Carpeta compartida: todo bien')
-  process.exit(fallos.length ? 1 : 0)
+  } catch (ex) { fallar(ex) } finally { await b.close(); await s.cerrar() }
+  terminar()
 })()

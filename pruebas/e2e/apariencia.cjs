@@ -4,15 +4,15 @@
 const fs = require('fs')
 const path = require('path')
 // Nombres reales que nunca deben salir en la app: se leen de un archivo local que NO se sube al repositorio
-// (referencias/privado/nombres.txt, uno por línea). Sin ese archivo, esa comprobación se omite.
+// (referencias/privado/nombres.txt, uno por línea). Sin ese archivo, esa comprobación queda omitida y la prueba, inconclusa.
 const PRIVADOS = (() => { try { return fs.readFileSync(path.join(__dirname, '../../referencias/privado/nombres.txt'), 'utf8').split(/\r?\n/).map((x) => x.trim()).filter(Boolean) } catch { return [] } })()
-const { abrirApp, navegador, clic, medirContraste, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, medirContraste, SALIDA, comprobar } = require('./comun.cjs')
 
 ;(async () => {
   const app = await abrirApp()
   const { b, p, errores } = await navegador(app.url)
-  const espera = (ms) => new Promise((r) => setTimeout(r, ms)), fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms))
+  const { exigir, omitir, fallar, terminar } = comprobar('apariencia', 57)
   const sinDesborde = () => p.evaluate(() => Math.max(document.documentElement.scrollWidth, innerWidth) <= 391)
   const foto = (n) => p.screenshot({ path: path.join(SALIDA, `tema-${n}.png`), fullPage: true })
   const ir = async (v) => { await clic(p, 'nav button', v); await espera(350) }
@@ -26,7 +26,8 @@ const { abrirApp, navegador, clic, medirContraste, SALIDA } = require('./comun.c
     // ---------- bienvenida: nombre de ejemplo neutro ----------
     await p.evaluate(() => localStorage.clear()); await p.reload({ waitUntil: 'networkidle0' })
     exigir(await p.$eval('input[autocomplete="name"]', (x) => x.placeholder) === 'Ej.: Juan Pérez', 'el nombre de ejemplo es genérico')
-    if (PRIVADOS.length) { const html = (await p.content()).toLowerCase(); exigir(!PRIVADOS.some((n) => html.includes(n.toLowerCase())), 'ningún nombre real en la página') }
+    if (!PRIVADOS.length) omitir('nombres reales: falta referencias/privado/nombres.txt')
+    else { const html = (await p.content()).toLowerCase(); exigir(!PRIVADOS.some((n) => html.includes(n.toLowerCase())), 'ningún nombre real en la página') }
     for (const modo of ['light', 'dark']) {
       await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: modo }]); await espera(200)
       await revisar(`la bienvenida (${modo === 'light' ? 'teléfono claro' : 'teléfono oscuro'})`)
@@ -139,7 +140,7 @@ const { abrirApp, navegador, clic, medirContraste, SALIDA } = require('./comun.c
     await ir('Crear'); await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await espera(400)
     exigir(!!(await p.$('.ir-arriba')), 'botón «Ir arriba» al bajar')
     exigir(!errores.length, 'sin errores ' + errores.join('|'))
-  } catch (err) { fallos.push(err.message); console.log(err) }
+  } catch (err) { fallar(err) }
   await b.close(); app.cerrar?.()
-  console.log(fallos.length ? 'INCORRECTO ' + fallos.join('; ') : 'CORRECTO'); process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()

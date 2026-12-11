@@ -141,11 +141,13 @@ const medirContraste = () => {
     return f
   }
   const malos = []
+  let medidos = 0
   for (const el of document.querySelectorAll('body *')) {
     if (!['SCRIPT', 'STYLE'].includes(el.tagName) && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) && el.value) {
       const cs = getComputedStyle(el), r = el.getBoundingClientRect()
       if (!r.width || !r.height || cs.visibility === 'hidden' || el.closest('[disabled], .solo-lectores, option')) continue
       if (/^[\p{Extended_Pictographic}\s️‍]+$/u.test(el.textContent.trim())) continue // solo emojis
+      medidos++
       const t = rgba(cs.color), f = fondo(el)
       const c = mezclar(t, f), L1 = lum(c), L2 = lum(f)
       const ratio = (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05)
@@ -153,7 +155,7 @@ const medirContraste = () => {
       if (ratio < (grande ? 3 : 4.5)) malos.push(`${ratio.toFixed(2)} «${(el.value || el.textContent).trim().slice(0, 40)}» <${el.tagName.toLowerCase()} class="${el.className}">`)
     }
   }
-  return malos
+  return medidos ? malos : ['no había ningún texto que medir']
 }
 
-module.exports = { abrirApp, servidorLocal, navegador, clic, guardar, medirContraste, fotosDistintas, placa, conPlacasReales, SALIDA, CHROME }
+module.exports = { ...require('../criterio.cjs'), abrirApp, servidorLocal, navegador, clic, guardar, medirContraste, fotosDistintas, placa, conPlacasReales, SALIDA, CHROME }

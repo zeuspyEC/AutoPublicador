@@ -7,15 +7,14 @@
 //  7) Si el teléfono no pudo guardar un cambio (sin espacio), se avisa (RC-19).
 // Servidor y Chrome de verdad.   node pruebas/e2e/fotos-guardadas.cjs      Necesita la app compilada (npm run build)
 const fs = require('fs')
-const { servidorLocal, navegador, fotosDistintas } = require('./comun.cjs')
+const { servidorLocal, navegador, fotosDistintas, comprobar, todas } = require('./comun.cjs')
 const VEHICULOS = 8, FOTOS = 5
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
 
 ;(async () => {
   const s = await servidorLocal(8795, { AP_ACTUALIZAR_DIARIO: '0' })
   const h = { 'X-Clave': s.clave, 'Content-Type': 'application/json', Origin: s.base }
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('fotos-guardadas', 16)
   const { b, p, errores } = await navegador(s.base + '/AutoPublicador/catalogo/')
   try {
     const placas = Array.from({ length: VEHICULOS }, (_, i) => `TST100${i + 1}`)
@@ -30,19 +29,19 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
     await red.send('Network.enable')
     const total = VEHICULOS * FOTOS
     const vistas = () => p.evaluate(() => [...document.querySelectorAll('.vista-hojas figure img, .vista-hojas .h-foto img')].filter((i) => i.complete && i.naturalWidth > 0).length)
-    const todas = async (ms) => { for (const fin = Date.now() + ms; Date.now() < fin; await dormir(200)) if (await vistas() === total) return true; return false }
+    const seVenTodas = async (ms) => { for (const fin = Date.now() + ms; Date.now() < fin; await dormir(200)) if (await vistas() === total) return true; return false }
     const copias = () => p.evaluate(async () => (await (await caches.open('ap-fotos')).keys()).map((k) => k.url))
 
     // 1) Guardadas en el teléfono
     await p.reload({ waitUntil: 'networkidle0' })
-    exigir(await todas(60000), `se ven las ${total} fotos de las hojas`)
+    exigir(await seVenTodas(60000), `se ven las ${total} fotos de las hojas`)
     await dormir(1000)
     exigir((await copias()).length >= total, 'quedaron guardadas en el teléfono')
-    exigir((await copias()).every((u) => /[?&]lado=\d+/.test(u) && !/reintento/.test(u)), 'una sola copia por foto y tamaño, sin originales ni reintentos')
+    exigir(todas(await copias(), (u) => /[?&]lado=\d+/.test(u) && !/reintento/.test(u)), 'una sola copia por foto y tamaño, sin originales ni reintentos')
     await red.send('Network.clearBrowserCache')
     await s.apagar()
     await p.reload({ waitUntil: 'domcontentloaded' })
-    exigir(await todas(20000), 'con el servidor apagado y la caché del navegador vacía, se ven todas: no se vuelven a pedir')
+    exigir(await seVenTodas(20000), 'con el servidor apagado y la caché del navegador vacía, se ven todas: no se vuelven a pedir')
     await s.arrancar()
 
     // 2) Foto quitada: su copia se va y las demás siguen
@@ -76,7 +75,7 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
       const bajar = setInterval(() => { const u = [...document.querySelectorAll('.vista-hojas .hoja')].at(-1); if (u?.querySelector('figure img')) { clearInterval(bajar); u.scrollIntoView() } }, 10)
     })
     await p.reload({ waitUntil: 'networkidle0' })
-    exigir(await todas(30000) || await vistas() === total - 1, 'llegan todas')
+    exigir(await seVenTodas(30000) || await vistas() === total - 1, 'llegan todas')
     const orden = await p.evaluate(() => window.orden)
     const ultimas = orden.map((x, puesto) => [x, puesto]).filter(([x]) => x >= total - FOTOS).map(([, puesto]) => puesto) // las de la última hoja
     exigir(ultimas.length >= 4 && Math.max(...ultimas.slice(0, 4)) < 24, `las fotos de la hoja que se mira pasan adelante (puestos ${ultimas.join(', ')} de ${orden.length})`)
@@ -117,7 +116,6 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
     const avisado = await p.waitForFunction((x) => [...document.querySelectorAll('.aviso')].some((e) => e.textContent.includes(`No se guardó ${x}`)), { timeout: 5000 }, placas[2]).then(() => true, () => false)
     exigir(avisado, 'si el cambio no se pudo guardar en el teléfono, se avisa')
     exigir(!errores.length, `sin errores en la página${errores.length ? ': ' + errores[0] : ''}`)
-  } finally { await b.close(); await s.cerrar() }
-  if (fallos.length) { console.log(`\n${fallos.length} comprobaciones fallaron`); process.exit(1) }
-  console.log('\nTodo bien')
-})().catch((e) => { console.error(e); process.exit(1) })
+  } catch (e) { fallar(e) } finally { await b.close(); await s.cerrar() }
+  terminar()
+})()

@@ -6,7 +6,7 @@
 //     por dato. Una foto agregada sin señal se sube una sola vez y queda verificada. B ve todo al instante.
 //   node pruebas/e2e/sin-conexion.cjs
 const puppeteer = require('puppeteer-core')
-const { servidorLocal, fotosDistintas, CHROME } = require('./comun.cjs')
+const { servidorLocal, fotosDistintas, CHROME, comprobar } = require('./comun.cjs')
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -15,8 +15,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
   const CATALOGO = `${s.base}/AutoPublicador/catalogo/`
   const api = async (ruta, init = {}) => (await fetch(s.base + ruta, { ...init, headers: { 'X-Clave': s.clave, 'Content-Type': 'application/json', ...(init.headers ?? {}) } })).json()
   const b = await puppeteer.launch({ executablePath: CHROME, headless: 'new' })
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('sin-conexion', 48)
   const hasta = (p, f, arg, ms = 20000) => p.waitForFunction(f, { timeout: ms, polling: 250 }, arg).then(() => true, () => false)
   const errores = []
   try {
@@ -216,11 +215,10 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
     exigir(!errores.length, `sin errores de página ${errores.join(' | ')}`)
     exigir(Math.max(...await A.evaluate(() => [document.documentElement.scrollWidth, innerWidth])) <= 391, 'sin desborde a 390 px')
   } catch (e) {
-    exigir(false, `la prueba se detuvo: ${e.message}`)
+    fallar(e)
   } finally {
     await b.close()
     await s.cerrar()
   }
-  console.log(fallos.length ? `\n${fallos.length} falla(s)` : '\nTodo bien')
-  process.exitCode = fallos.length ? 1 : 0
+  terminar()
 })()

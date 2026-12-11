@@ -1,13 +1,12 @@
 // Etiquetas en tiempo real con una placa real: marcar/quitar, etiqueta propia, volver a generar y sección Respuestas.
 //   node pruebas/e2e/etiquetas.cjs [--url ...]
 const path = require('path')
-const { abrirApp, navegador, clic, placa, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, placa, SALIDA, comprobar } = require('./comun.cjs')
 ;(async () => {
   const app = await abrirApp()
   const { b, p, errores } = await navegador(app.url)
   const espera = (ms) => new Promise((r) => setTimeout(r, ms))
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, omitir, fallar, terminar } = comprobar('etiquetas', 16)
   const marca = async (n) => { await p.evaluate((n) => [...document.querySelectorAll('.casilla')].find((x) => x.textContent.startsWith(n)).querySelector('input').click(), n); await espera(200) }
   const vista = async (n) => { await clic(p, 'nav button', n); await espera(200) }
   const textos = async () => {
@@ -31,6 +30,7 @@ const { abrirApp, navegador, clic, placa, SALIDA } = require('./comun.cjs')
     await marca('Negociable'); t = await textos()
     exigir(!t.some((x) => /negociable|conversable|descuento/i.test(x)), 'sin «negociable» en ningún texto'); exigir(t.filter((x) => /precio fijo/i.test(x)).length >= 13, 'dice precio fijo')
     if (await p.evaluate(() => !!document.querySelector('.casillas') && /Mencionar la deuda/.test(document.querySelector('.casillas').textContent))) { await marca('Mencionar'); t = await textos(); exigir(!t.some((x) => /negociable/i.test(x)) && t.some((x) => /pendientes de matrícula/.test(x)), 'la deuda no vuelve a poner negociable') }
+    else omitir('deuda: la placa de la prueba ya no tiene valores pendientes en el SRI')
     await marca('Recibe cambio'); t = await textos(); exigir(!t.some((x) => /parte de pago|vendo ?\/\/|se cambia/i.test(x)), 'sin cambio en ningún texto')
     await marca('Cero multas'); await marca('A toda prueba'); await marca('Full equipo'); t = await textos()
     const ds = t.filter((x) => /NO DAMOS FINANCIAMIENTO/.test(x) && x.includes('\n'))
@@ -51,7 +51,7 @@ const { abrirApp, navegador, clic, placa, SALIDA } = require('./comun.cjs')
     exigir(await p.evaluate(() => Math.max(document.documentElement.scrollWidth, innerWidth) <= 391), 'sin desborde horizontal')
     exigir(await p.evaluate(() => [...document.querySelectorAll('header nav button')].at(-1).textContent === 'Respuestas' && [...document.querySelectorAll('header nav button')].at(-1).getBoundingClientRect().right <= innerWidth + 1), 'Respuestas a la derecha y visible')
     exigir(!errores.length, 'sin errores de consola ' + errores.join(' | '))
-  } catch (e) { fallos.push(e.message); console.log(e) }
+  } catch (e) { fallar(e) }
   await b.close(); app.cerrar?.()
-  console.log(fallos.length ? 'INCORRECTO ' + fallos.join('; ') : 'CORRECTO'); process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()

@@ -79,7 +79,7 @@ sigue; luego requisitos, arquitectura, flujo, reglas del dueño y la bitácora (
 ```bash
 npm install
 npm run dev                # http://localhost:5173/AutoPublicador/
-npm run verificar          # lo que se corre ANTES de subir (el gancho pre-push lo hace solo): tipos, pruebas de la app,
+npm run verificar          # lo que se corre ANTES de subir (el gancho pre-push lo hace solo): criterio de aprobación, tipos, pruebas de la app,
                            # servidor del teléfono, panel, respaldos y comandos del teléfono
 npm test                   # solo las pruebas de la app
 npm run test:integracion   # pruebas contra Wikipedia real
