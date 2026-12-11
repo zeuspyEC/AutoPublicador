@@ -2,6 +2,7 @@
   "name": "autopublicador",
   "private": true,
   "version": "0.38.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
