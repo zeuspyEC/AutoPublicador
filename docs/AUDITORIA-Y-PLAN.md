@@ -1,6 +1,6 @@
 # Auditoría, diagnóstico y plan — AutoPublicador / Tu Primer Carro
 
-Producción: 0.37.0 (app) · servidor 1.9.0 · contrato app↔servidor 6 · actualizado: 2026-12-10, §11 (la auditoría original es del
+Producción: 0.37.0 (app) · servidor 1.9.0 · aprobada para publicar: 0.38.0 · servidor 1.10.0 · contrato app↔servidor 6 · actualizado: 2026-12-11, §11 y §14 (la auditoría original es del
 2026-11-30; lo posterior está marcado con su fecha).
 Fases: **Auditoría → Diagnóstico → Plan → Respaldo y reversión → Implementación progresiva → Pruebas → Integración → Documentación**.
 El catálogo de mejoras (más de 100, con estado) está en [MEJORAS.md](MEJORAS.md). Este repositorio es público: aquí solo
@@ -526,6 +526,8 @@ ninguna comprobación. **Preguntar siempre qué etapa dio la primera salida inco
 | RC-17 | «Quitar» se pierde: la foto vuelve sola. Con el mismo hueco, una edición podía perderse y un vehículo quitado, revivir | Entre leer la cola y marcar el cambio para enviarlo, el envío **reescribía** la copia que había leído | Repetir hasta que pase: con 14 momentos no aparecía; hubo que ensanchar la ventana | Todas | Tomar un cambio es un solo paso sobre la cola (`tomarOp`): si ya no está, no se envía; si cambió, sale lo último. Antes: 2 de 12 en el relevo entre fotos; después, 0 de 12 | Aplicada 0.38 (sin publicar) | Leer y luego escribir lo leído, sin comprobar que siga vigente |
 | RC-18 | Si el servidor acepta la conexión pero no contesta, el catálogo tarda **más de 30 s** en aparecer | La lista esperaba la respuesta hasta darla por perdida (30 s), aunque la copia ya estaba en el teléfono. Con el servidor **apagado** el fallo es inmediato y no se notaba | Las fotos, la base del teléfono y el dibujo de las hojas | Todas; medido en la 0.37: 31,9 s | Pasados 2,5 s se ve la copia. La respuesta que llega después no deshace lo que se cambió ni pisa lo que se escribe. `catalogo-lento.cjs`: quitando cualquiera de esas dos protecciones, falla | Aplicada 0.38 (sin publicar) | Probar «sin conexión» solo con el servidor apagado |
 | RC-19 | Si el teléfono no tiene espacio, un cambio se pierde **sin aviso** | La base del teléfono avisa con `abort` y solo se escuchaba `error`: quien guardaba esperaba para siempre | | Todas | Se escuchan los dos y se avisa «No se guardó…». `fotos-guardadas.cjs` provoca ese `abort` (llenar el disco de verdad no se probó) | Aplicada 0.38 (sin publicar) | Esperar una respuesta sin prever que no llegue |
+| RC-20 | Al agregar o quitar un vehículo en el instante en que la app vuelve a dibujar la lista, la pantalla queda con la lista vieja: lo agregado no sale o lo quitado sigue. El servidor queda bien | La lista se armaba leyendo la cola **antes** de que se anotara el cambio recién tocado, y al terminar pisaba la pantalla. Como los avisos de cambios propios no se atienden, nada lo corregía hasta volver a abrir | La AMT: la falla salió en `catalogo-servidor` a la hora de abrir, pero el servidor ya tenía sus datos. Regresión de la 0.38: no, la 0.37 también falla | Todas las medidas (0.37 y 0.38); ventana de unas centésimas de segundo | La lista espera lo que se está anotando y, si algo cambió mientras se armaba, se vuelve a armar (`alDia`, `repositorio.ts`); vale para la del servidor y para la copia del teléfono. `catalogo-recarga.cjs` falla con el código anterior | Aplicada 0.38 (sin publicar) | Dar por pasajera una falla porque al repetir pasa |
+| RC-21 | Lo recién quitado volvía a verse (o lo agregado desaparecía) un instante, unos 70-100 ms, y se corregía solo | Una respuesta del servidor puede ser **más vieja** que algo que el teléfono ya sabe: se pidió la lista, se quitó el vehículo, el servidor lo aceptó (y el cambio salió de la cola) y después llegó la lista anterior. RC-20 solo protegía lo que seguía en la cola. En la sincronización incremental el hueco era igual y ahí nada lo habría corregido | El azar: apareció 1 vez en 34, y las pruebas anteriores no podían verlo porque solo miraban el final, que estaba bien. Lo detectó el monitor independiente (`pruebas/auditoria`), que sigue la pantalla todo el tiempo | Reteniendo la lista hasta que el servidor acepte el cambio: 10 de 10 fallan con el código anterior | Se cuenta cada novedad del servidor (`novedades`, `repositorio.ts`); si hubo alguna mientras se esperaba, se pide solo lo ocurrido desde entonces **antes** de dibujar. 20 de 20 con la corrección | Aplicada 0.38 (sin publicar) | Comprobar solo el estado final de algo que la persona está mirando |
 
 ### 11.3 Plantilla
 
@@ -633,3 +635,54 @@ acortaría para cada teléfono nuevo; cambia producción y lo decide el dueño. 
 S7 no se midió, ni consta que el trabajador sin conexión (del que depende guardar las fotos) se haya comprobado dentro de la app instalada. Si ahí no
 funcionara, la app seguiría como hoy, sin la mejora al reabrir. Que al actualizar se conserven las fotos está probado en la PC. (5) Las
 copias comparten espacio con la cola de cambios: con el catálogo actual son ~50 MB; un teléfono lleno de verdad no se pudo simular.
+
+## 14. Observabilidad y falsos positivos de las pruebas (2026-12-11)
+
+Pedida por el dueño: «Una operación no está demostrada porque la aplicación diga que terminó. Está demostrada cuando podemos reconstruir lo que ocurrió,
+contrastar sus efectos y verificar que el resultado realmente existe.»
+
+### 14.1 Por qué las pruebas podían dar un falso «bien»
+
+| Debilidad | Dónde estaba | Corrección |
+|---|---|---|
+| Salir con 0 aunque no se hubiera comprobado nada, o solo una parte | Las 23 pruebas de punta a punta: cada una tenía su copia del criterio | `pruebas/criterio.cjs`: uno solo, con la cantidad prevista |
+| Cualquier valor «verdadero» aprobaba (un texto, una promesa sin esperar) | `exigir` | Solo `true` aprueba. Al aplicarlo salió enseguida un caso en `fotos-guardadas` |
+| «Todos cumplen» sobre una lista vacía | `catalogo-casos`, `carpeta`, `fotos-guardadas`, `sincronia`, `migracion` | `todas()`, y cantidades exactas |
+| Comprobar que algo **no** está en un texto que no existe | `placas`, `catalogo` | Si el elemento falta, la prueba se detiene |
+| Esperar algo, que no llegue, y seguir como si nada | `amt-app`: sin respuesta de la AMT aprobaba «la AMT no pisa el kilometraje»; `placas-historial`, `catalogo-casos`, `catalogo-servidor`, `catalogo-historial` | La espera fallida detiene la prueba |
+| Comprobaciones que se saltaban sin decirlo | `placas` (toda la AMT, 14 comprobaciones), `apariencia`, `etiquetas` | Se hacen; si falta el archivo o el dato, quedan omitidas y la prueba, inconclusa |
+| Pruebas que nadie corría | `etiquetas`, `etiquetas-fb`, `sugerencias`, `deuda` | Entraron en la batería. `puerta` y `lote` quedan aparte, con su motivo a la vista |
+| Medir el contraste sin ningún texto a la vista | `comun.cjs` | Cuenta los textos: sin ninguno, falla |
+| La batería solo miraba el código de salida | `verificar.mjs` | Lee cuántas se hicieron, exige cero omisiones sin motivo y que la compilación no cambie a mitad de camino |
+| Mirar solo el final | `catalogo-recarga` y las mediciones anteriores | El monitor sigue la pantalla todo el tiempo: así apareció RC-21 |
+
+Las de Python (`pruebas.py`) ya fallaban si se saltaba una obligatoria: no se tocaron.
+
+### 14.2 El monitor
+
+Arquitectura, eventos, etapas, registro y límites: [pruebas/auditoria/LEEME.md](../pruebas/auditoria/LEEME.md). Aprovecha el identificador que cada cambio ya
+llevaba de la cola al servidor (`X-Operacion`), así que **no hizo falta cambiar la app ni el servidor** y nada de esto llega a producción.
+
+### 14.3 Resultados
+
+Código definitivo: `repositorio.ts` con RC-20 y RC-21, huella de la compilación `93a1110da9214f15` (en la PC).
+
+| Qué | Resultado |
+|---|---|
+| Validación del monitor: fallos provocados de verdad y registros manipulados | 32 de 32 reconocidos, cada uno en su etapa |
+| Primera pasada de esa validación | 28 de 30: el veredicto comparaba la base con respuestas posteriores a ella. Corregido y repetida entera |
+| Efecto del monitor (68 casos con él y 68 sin él, alternados) | Del toque a verlo: 119 y 120 ms al agregar, 22 y 20,5 ms al quitar (medianas). 1,7 % de un núcleo, 57 MB |
+| **Agregar** · **quitar**, 17 momentos, toque real, procesador 4 veces más lento | **68 de 68 · 34 de 34**; un recuento aparte, sin usar el veredicto, da lo mismo |
+| Dentro del hueco (RC-20) y con la lista vieja (RC-21) | 40 de 40 · 40 de 40 |
+| Control, 0.38 sin corregir | 24 de 54 fallan |
+| Control, 0.37 publicada | 27 de 54 fallan |
+| Batería completa | 29 de 29 pasos (500 pruebas de la app, 191 del servidor, 21 de punta a punta y 12 casos con el monitor). Aparte: `puerta` 18 de 18, `lote` 3 de 3. La primera pasada dio 26 de 29, por tres errores de las propias pruebas recién endurecidas, ninguno de la app; se corrigieron y se repitió entera |
+
+El momento real de cada toque se guarda junto al previsto: fue de −58 a 149 ms respecto a la llegada de la lista (con el procesador frenado, el toque llega
+más tarde de lo pedido). Por eso se agregó `aceptado`, que cubre lo de antes sin depender del azar.
+
+### 14.4 Límites y lo que falta
+
+- El monitor cubre agregar y quitar vehículos. Llevarlo a fotos, edición y sincronización entre teléfonos es una mejora aparte (PRU-14).
+- Se prueba en Chrome de escritorio con medidas de celular. La app instalada en un teléfono solo la puede confirmar una persona.
+- RC-20 y RC-21 existían en la 0.37: quien no actualice la app los sigue teniendo.

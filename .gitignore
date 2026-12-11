@@ -38,3 +38,4 @@ pruebas/e2e/salida/
 
 # Modelos de IA (se bajan aparte y se comprueba su SHA-256)
 servidor-local/modelos/
+pruebas/auditoria/registros

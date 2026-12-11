@@ -3,7 +3,7 @@
 // quitar todas las fotos y el PDF real.   node pruebas/e2e/catalogo-casos.cjs [--url ...]
 const fs = require('fs')
 const path = require('path')
-const { abrirApp, navegador, fotosDistintas, placa, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, fotosDistintas, placa, SALIDA, comprobar } = require('./comun.cjs')
 const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // en vivo: reales de referencias/privado/placas.json
 
 
@@ -12,8 +12,7 @@ const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // 
   const pagina = app.url.replace(/\/?$/, '/') + 'catalogo/'
   const { b, p, errores } = await navegador(pagina)
   p.on('dialog', (d) => d.accept()) // «¿Quitar esta foto para todo el equipo?»
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('catalogo-casos', 29)
   const esperar = (f, arg, ms = 20000) => p.waitForFunction(f, { timeout: ms, polling: 200 }, arg).then(() => true, () => false)
   const hojas = () => p.$$eval('.hoja', (x) => x.length)
   const hojaDe = (placa) => p.evaluate((pl) => [...document.querySelectorAll('.h-ficha:not(.h-galeria)')].find((h) => h.textContent.includes(pl))?.textContent ?? '', placa)
@@ -72,7 +71,7 @@ const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // 
     const galeria = await p.evaluate(() => { const g = [...document.querySelectorAll('.h-galeria')].find((h) => h.textContent.includes('GSD5678')); return { fotos: g.querySelectorAll('figure').length, texto: g.textContent } })
     exigir(galeria.fotos === 12, '14 fotos: la hoja muestra 12 (la principal está en la ficha)')
     exigir(galeria.texto.includes('pide la otra foto'), '14 fotos: avisa la que no cupo («la otra foto»)')
-    exigir(await esperar(() => [...document.querySelectorAll('.hoja img')].every((i) => i.complete && i.naturalWidth > 0)), 'todas las fotos de las hojas cargaron')
+    exigir(await esperar(() => { const l = [...document.querySelectorAll('.h-foto img, .h-galeria .h-fotos img')]; return l.length === 16 && l.every((i) => i.complete && i.naturalWidth > 0) }), 'las 16 fotos de las hojas cargaron (3 principales, 1 y 12 en las hojas de fotos)')
     const d1 = await sinDesbordes()
     exigir(!d1.length, `nada se sale de ninguna hoja${d1.length ? ` (hojas ${d1.join(', ')})` : ''}`)
 
@@ -96,7 +95,7 @@ const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // 
     await abrir(MOTO)
     for (let i = 0; i < 2; i++) {
       await p.evaluate(() => document.querySelector('.item-inventario.abierta .miniaturas li button[aria-label="Quitar foto"]').click())
-      await esperar((n) => document.querySelectorAll('.item-inventario.abierta .miniaturas li').length === n, 1 - i)
+      if (!await esperar((n) => document.querySelectorAll('.item-inventario.abierta .miniaturas li').length === n, 1 - i)) throw new Error('la foto no se quitó')
     }
     exigir(await esperar(() => document.querySelectorAll('.h-galeria').length === 1), `sin fotos otra vez: ${MOTO} pierde su hoja de fotos`)
     exigir(await p.evaluate((m) => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes(m)).querySelector('.h-foto').classList.contains('sin-foto'), MOTO), 'sin fotos otra vez: vuelve el recuadro de marca y año')
@@ -106,7 +105,7 @@ const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // 
     const carpeta = fs.mkdtempSync(path.join(SALIDA, 'pdf-casos-'))
     await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: carpeta })
     await p.evaluate(() => { navigator.canShare = () => false; [...document.querySelectorAll('button')].find((x) => x.textContent === 'Compartir PDF').click() })
-    await esperar(() => /PDF descargado|No se pudo/.test(document.body.textContent), null, 180000)
+    if (!await esperar(() => /PDF descargado|No se pudo/.test(document.body.textContent), null, 180000)) throw new Error('el PDF no terminó en 3 minutos')
     for (let i = 0; i < 20 && !fs.readdirSync(carpeta).some((f) => f.endsWith('.pdf')); i++) await new Promise((r) => setTimeout(r, 250))
     const archivo = fs.readdirSync(carpeta).find((f) => f.endsWith('.pdf'))
     const txt = archivo ? fs.readFileSync(path.join(carpeta, archivo)).toString('latin1') : ''
@@ -117,13 +116,11 @@ const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // 
     fs.rmSync(carpeta, { recursive: true, force: true })
     exigir(!errores.length, `sin errores de JavaScript${errores.length ? ': ' + errores.join(' | ') : ''}`)
   } catch (e) {
-    fallos.push(e.message)
-    console.log('FALLA', e.message)
+    fallar(e)
     await p.screenshot({ path: path.join(SALIDA, 'casos-error.png'), fullPage: true }).catch(() => {})
   } finally {
     await b.close()
     app.cerrar()
   }
-  console.log(fallos.length ? `\n${fallos.length} FALLA(S)` : '\nCORRECTO')
-  process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()

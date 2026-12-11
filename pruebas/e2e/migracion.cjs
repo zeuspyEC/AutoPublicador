@@ -8,7 +8,7 @@
 const fs = require('fs')
 const path = require('path')
 const puppeteer = require('puppeteer-core')
-const { CHROME, servidorLocal } = require('./comun.cjs')
+const { CHROME, servidorLocal, comprobar, todas } = require('./comun.cjs')
 const { baseDeDatosTelefono } = require('../../src/contrato.json')
 
 const RAIZ = path.resolve(__dirname, '../..')
@@ -64,8 +64,7 @@ async function pasar(p) {
 }
 
 ;(async () => {
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('migracion', 13)
   const s = await servidorLocal(PUERTO, {}, 'ap-migracion-') // el arranque común: espera de verdad y dice por qué falló
   const { datos, clave } = s
   const b = await puppeteer.launch({ executablePath: CHROME, headless: 'new' })
@@ -110,13 +109,12 @@ async function pasar(p) {
     exigir(cat.unidades.length === 3 && cat.unidades.some((u) => u.placa === 'PRB123') && (cat.fotos.PRB123 ?? []).length === 2, 'unión: queda PRB123 (el de más fotos) con sus 2 fotos')
     exigir(fs.readdirSync(path.join(datos, 'seguridad')).some((n) => n.startsWith('antes-de-unir')), 'antes de unir se guardó una copia de la base')
     const historial = await api('/cambios?limite=50')
-    exigir(historial.some((c) => c.tipo === 'union') && historial.some((c) => c.tipo === 'conflicto') && historial.every((c) => !JSON.stringify(c).includes(clave)), 'historial: unión y conflicto anotados, sin la clave')
+    exigir(historial.some((c) => c.tipo === 'union') && historial.some((c) => c.tipo === 'conflicto') && todas(historial, (c) => !JSON.stringify(c).includes(clave)), 'historial: unión y conflicto anotados, sin la clave')
     exigir(Math.max(...await app.evaluate(() => [document.documentElement.scrollWidth, innerWidth])) <= 391, 'sin desborde a 390 px')
   } catch (e) {
-    fallos.push(e.message); console.log('FALLA', e.message)
+    fallar(e)
   } finally {
     await b.close(); await s.cerrar()
   }
-  console.log(fallos.length ? `\n${fallos.length} falla(s)` : '\nTodo bien')
-  process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()

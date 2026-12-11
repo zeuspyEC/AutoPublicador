@@ -1,6 +1,6 @@
 // «Elegir del historial» en el catálogo: se trae UNA publicación (no todas), se traen las elegidas y se borra del historial
 // la que ya no sirve (también una que ya se quitó del catálogo).   node pruebas/e2e/catalogo-historial.cjs [--url ...]
-const { abrirApp, navegador } = require('./comun.cjs')
+const { abrirApp, navegador, comprobar } = require('./comun.cjs')
 
 const pub = (placa, marca, modelo, anio, precio) => ({
   id: `pub-${placa}`, placa, fecha: new Date().toISOString(), titulo: `${marca} ${modelo} ${anio}`, descripcion: '', etiquetas: [],
@@ -13,8 +13,7 @@ const HISTORIAL = [pub('TST4567', 'Kia', 'Rio', '2016', '7500'), pub('PRB0123', 
   const pagina = app.url.replace(/\/?$/, '/') + 'catalogo/'
   const { b, p, errores } = await navegador(pagina)
   p.on('dialog', (d) => d.accept())
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('catalogo-historial', 13)
   const esperar = (f, arg, ms = 30000) => p.waitForFunction(f, { timeout: ms, polling: 200 }, arg).then(() => true, () => false)
   const filas = () => p.$$eval('#del-historial li', (x) => x.map((e) => e.querySelector('.chapa').textContent))
   const enCatalogo = () => p.$$eval('.item-resumen', (x) => x.map((e) => e.textContent))
@@ -48,18 +47,17 @@ const HISTORIAL = [pub('TST4567', 'Kia', 'Rio', '2016', '7500'), pub('PRB0123', 
     exigir(await esperar(() => ![...document.querySelectorAll('#del-historial .chapa')].some((x) => x.textContent === 'PRB0123')), 'y se puede borrar del historial')
 
     // Elegir con la casilla y traer las elegidas
-    await esperar(() => !document.querySelector('progress'), undefined, 120000) // termina la consulta oficial de la anterior
+    if (!await esperar(() => !document.querySelector('progress'), undefined, 120000)) throw new Error('la consulta oficial no terminó') // termina la consulta oficial de la anterior
     await p.evaluate(() => document.querySelector('#del-historial li input[type=checkbox]').click())
     await p.evaluate(() => [...document.querySelectorAll('#del-historial button')].find((x) => x.textContent.startsWith('Traer 1 elegida')).click())
     exigir(await esperar(() => [...document.querySelectorAll('.item-resumen')].some((x) => x.textContent.includes('TST4567'))), 'traer las elegidas con la casilla')
     exigir(await esperar(() => !document.querySelector('#del-historial li')), 'sin pendientes en el historial, la lista queda vacía')
     exigir(!errores.length, `sin errores de JavaScript${errores.length ? ': ' + errores.join(' | ') : ''}`)
   } catch (e) {
-    exigir(false, e.message)
+    fallar(e)
   } finally {
     await b.close()
     await app.cerrar()
-    console.log(fallos.length ? `\n${fallos.length} FALLA(S)` : '\nCORRECTO')
-    process.exit(fallos.length ? 1 : 0)
   }
+  terminar()
 })()

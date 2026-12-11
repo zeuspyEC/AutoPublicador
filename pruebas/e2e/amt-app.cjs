@@ -4,7 +4,7 @@
 //   node pruebas/e2e/amt-app.cjs [--url ...]      (con --url necesita servidor-local encendido: iniciar.bat)
 const fs = require('fs')
 const path = require('path')
-const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, SALIDA, comprobar } = require('./comun.cjs')
 
 
 ;(async () => {
@@ -12,8 +12,7 @@ const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
   const SERVIDOR = app.servidor?.base ?? 'http://localhost:8790'
   const CLAVE = app.servidor?.clave ?? fs.readFileSync(path.resolve(__dirname, '../../servidor-local/datos/clave.txt'), 'utf8').trim()
   const { b, p, errores } = await navegador(app.url)
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('amt-app', 10)
   const valorCampo = (etq) => p.evaluate((etq) => [...document.querySelectorAll('.form-vehiculo label.campo')].find((l) => l.querySelector('span')?.textContent.startsWith(etq))?.querySelector('input')?.value ?? '', etq)
   const etiquetaCampo = (etq) => p.evaluate((etq) => [...document.querySelectorAll('.form-vehiculo label.campo')].find((l) => l.querySelector('span')?.textContent.startsWith(etq))?.textContent ?? '', etq)
   const textos = () => p.evaluate(() => [...document.querySelectorAll('textarea')].map((t) => t.value).join('\n'))
@@ -49,17 +48,16 @@ const { abrirApp, navegador, clic, SALIDA } = require('./comun.cjs')
     await p.keyboard.press('Backspace')
     await p.type('textarea.entrada', 'nissan x-trail 180000 km 12900')
     await clic(p, 'button', 'Generar publicación')
-    await p.waitForFunction(() => document.body.innerText.includes('Revisión técnica (Quito)'), { timeout: 120000 }).catch(() => {})
+    // Sin la respuesta de la AMT esto no demostraría nada: el kilometraje escrito seguiría igual porque nadie intentó cambiarlo
+    await p.waitForFunction(() => document.body.innerText.includes('Revisión técnica (Quito)'), { timeout: 120000 })
     await new Promise((r) => setTimeout(r, 2500))
     exigir((await valorCampo('Kilometraje')) === '180000', 'si el texto trae kilometraje, se respeta (la AMT no lo pisa)')
     exigir(!errores.length, `sin errores de JavaScript${errores.length ? ': ' + errores.join(' | ') : ''}`)
   } catch (e) {
-    fallos.push(e.message)
-    console.log('FALLA', e.message)
+    fallar(e)
   } finally {
     await b.close()
     app.cerrar()
   }
-  console.log(fallos.length ? `\n${fallos.length} FALLA(S)` : '\nCORRECTO')
-  process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()

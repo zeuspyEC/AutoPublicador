@@ -1,15 +1,14 @@
 // El servidor acepta la conexión pero tarda en contestar: el catálogo se ve enseguida con la copia del teléfono, y lo que se
 // cambia mientras tanto no lo deshace la respuesta vieja que llega después. Servidor y Chrome de verdad (RC-18).
 //   node pruebas/e2e/catalogo-lento.cjs      Necesita la app compilada (npm run build)
-const { servidorLocal, navegador } = require('./comun.cjs')
+const { servidorLocal, navegador, comprobar } = require('./comun.cjs')
 const DEMORA = 12000
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
 
 ;(async () => {
   const s = await servidorLocal(8793, { AP_ACTUALIZAR_DIARIO: '0' })
   const h = { 'X-Clave': s.clave, 'Content-Type': 'application/json', Origin: s.base }
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('catalogo-lento', 7)
   const { b, p, errores } = await navegador(s.base + '/AutoPublicador/catalogo/')
   const precioServidor = async (placa) => (await (await fetch(`${s.base}/catalogo`, { headers: h })).json()).unidades.find((u) => u.placa === placa)?.precio
   const poner = (placa, precio) => fetch(`${s.base}/catalogo/${placa}`, { method: 'PUT', headers: h, body: JSON.stringify({ placa, precio, agregado: '2026-12-10' }) })
@@ -64,7 +63,6 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
     await abrir('TST0001')
     exigir(String(await precioServidor('TST0001')) === ultimo && await enPantalla('TST0001') === ultimo, `lo que se escribía al llegar la respuesta queda (${ultimo}; servidor ${await precioServidor('TST0001')}, pantalla ${await enPantalla('TST0001')})`)
     exigir(!errores.length, `sin errores en la página ${errores.slice(0, 2)}`)
-  } catch (ex) { exigir(false, String(ex.stack ?? ex)) } finally { await b.close(); await s.cerrar() }
-  console.log(fallos.length ? `\n✖ ${fallos.length} fallaron` : '\n✔ Servidor que tarda en contestar: todo bien')
-  process.exit(fallos.length ? 1 : 0)
+  } catch (ex) { fallar(ex) } finally { await b.close(); await s.cerrar() }
+  terminar()
 })()

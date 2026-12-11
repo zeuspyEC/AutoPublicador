@@ -4,14 +4,13 @@
 // También: títulos por tipo (todos con precio y número), equipamiento y etiquetas separados por comas, y el bloque de
 // etiquetas separado del precio y de los pagos.      node pruebas/e2e/sincronia.cjs [--url ...]
 const path = require('path')
-const { abrirApp, navegador, clic, placa, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, placa, SALIDA, comprobar, todas } = require('./comun.cjs')
 const AUTO = placa('MCW0516') // en vivo: la real de referencias/privado/placas.json
 
 ;(async () => {
   const app = await abrirApp()
   const { b, p, errores } = await navegador(app.url) // AutoPublicador
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('sincronia', 33)
   const espera = (ms) => new Promise((r) => setTimeout(r, ms))
   const esperar = (pg, f, arg, ms = 20000) => pg.waitForFunction(f, { timeout: ms, polling: 200 }, arg).then(() => true, () => false)
   const valorCampo = (etq) => p.evaluate((etq) => [...document.querySelectorAll('.form-vehiculo label.campo')].find((l) => l.querySelector('span')?.textContent.startsWith(etq))?.querySelector('input')?.value ?? '', etq)
@@ -57,7 +56,7 @@ const AUTO = placa('MCW0516') // en vivo: la real de referencias/privado/placas.
     exigir(await p.evaluate(() => /Bajó de precio: antes \$3\.990 → ahora \$3\.790/.test(document.body.innerText)), 'AutoPublicador: avisa la rebaja junto al formulario')
     const titulos = await p.evaluate(() => [...document.querySelectorAll('.texto-titulo')].map((x) => x.value))
     exigir(titulos.length >= 40, `AutoPublicador: ${titulos.length} títulos`)
-    exigir(titulos.every((t) => t.includes('$3.790') && t.endsWith('0987.654.321')), 'todos los títulos llevan el precio y el número')
+    exigir(todas(titulos, (t) => t.includes('$3.790') && t.endsWith('0987.654.321')), 'todos los títulos llevan el precio y el número')
     exigir(/BAJÓ DE PRECIO.*ANTES \$3\.990.*AHORA \$3\.790/.test(titulos[0]), 'el primer título anuncia la rebaja')
     const grupos = await p.evaluate(() => [...document.querySelectorAll('.grupos-titulo .pestana')].map((x) => x.textContent))
     exigir(grupos.length >= 12 && grupos.some((g) => g.startsWith('Remate')) && grupos.some((g) => g.startsWith('Llévate')), `pestañas por tipo de título: ${grupos.join(' | ')}`)
@@ -89,13 +88,13 @@ const AUTO = placa('MCW0516') // en vivo: la real de referencias/privado/placas.
     await p.keyboard.press('Enter'); await espera(300)
     const casillas = await p.evaluate(() => [...document.querySelectorAll('.casillas .casilla')].filter((c) => c.querySelector('input:checked')).map((c) => c.textContent.replace('✕', '').trim()))
     exigir(casillas.includes('Único dueño') && casillas.includes('Recién pintado'), `dos etiquetas separadas y marcadas: ${casillas.join(' | ')}`)
-    const todas = await p.evaluate(async () => {
+    const descripciones = await p.evaluate(async () => {
       const o = []
       for (const t of document.querySelectorAll('.pestanas:not(.grupos-titulo) .pestana')) { t.click(); await new Promise((r) => setTimeout(r, 60)); o.push(document.querySelector('.descripcion textarea').value) }
       return o
     })
-    const pegadas = todas.filter((d) => { const ls = d.split('\n'); const i = ls.findIndex((l) => l.startsWith('🏷️')); return i > 0 && ls[i - 1] !== '' })
-    exigir(todas.length >= 12 && !pegadas.length, `en las ${todas.length} descripciones las etiquetas van en su propio bloque (separado por una línea en blanco)`)
+    const pegadas = descripciones.filter((d) => { const ls = d.split('\n'); const i = ls.findIndex((l) => l.startsWith('🏷️')); return i > 0 && ls[i - 1] !== '' })
+    exigir(descripciones.length >= 12 && !pegadas.length, `en las ${descripciones.length} descripciones las etiquetas van en su propio bloque (separado por una línea en blanco)`)
     await clic(p, 'nav button', 'Respuestas'); await espera(300)
     const ofrece = await p.evaluate(() => [...document.querySelectorAll('.comentarios li')].find((l) => l.textContent.startsWith('Lo que ofrece'))?.querySelector('p').textContent ?? '')
     exigir(/aros de lujo · sensores de parqueo · alarma/.test(ofrece) && /único dueño · recién pintado/.test(ofrece), 'respuesta «Lo que ofrece» con espacios y separadores entre cada característica')
@@ -159,7 +158,7 @@ const AUTO = placa('MCW0516') // en vivo: la real de referencias/privado/placas.
     for (const [pg, n] of [[p, 'AutoPublicador'], [q, 'catálogo']]) exigir(await pg.evaluate(() => Math.max(document.documentElement.scrollWidth, innerWidth) <= 391), `${n}: sin desborde horizontal en celular`)
     await p.bringToFront(); await p.evaluate(() => document.querySelector('.form-vehiculo').scrollIntoView()); await p.screenshot({ path: path.join(SALIDA, 'sincronia-app.png') })
     exigir(!errores.length, 'sin errores de consola ' + errores.join(' | '))
-  } catch (e) { fallos.push(e.message); console.log(e) }
+  } catch (e) { fallar(e) }
   await b.close(); app.cerrar?.()
-  console.log(fallos.length ? 'INCORRECTO ' + fallos.join('; ') : 'CORRECTO'); process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()

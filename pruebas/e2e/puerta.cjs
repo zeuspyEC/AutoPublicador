@@ -6,6 +6,7 @@ const { spawn } = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { comprobar } = require('./comun.cjs')
 
 const RAIZ = path.resolve(__dirname, '../..')
 const ORIGEN = 'http://127.0.0.1:8798'
@@ -15,8 +16,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
 async function listo(url, n = 120) { for (let i = 0; i < n; i++) { try { if ((await fetch(url, { signal: AbortSignal.timeout(3000) })).ok) return true } catch { /* arrancando */ } await esperar(500) } return false }
 
 ;(async () => {
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('puerta', 18)
   const datos = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-puerta-'))
   const py = path.join(RAIZ, 'servidor-local', '.venv', 'Scripts', 'python.exe')
   let origen = spawn(py, ['servidor.py'], { cwd: path.join(RAIZ, 'servidor-local'), env: { ...process.env, AP_PUERTO: '8798', AP_DATOS: datos, AP_PUERTA_SECRETO: SECRETO }, stdio: 'ignore' })
@@ -59,7 +59,7 @@ async function listo(url, n = 120) { for (let i = 0; i < n; i++) { try { if ((aw
     const jpg = fs.readFileSync(path.join(__dirname, 'fotos', 'prueba-1.jpg'))
     const sub = await fetch(`${PUERTA}/fotos/PBA1234`, { method: 'POST', headers: { 'X-Clave': clave, 'Content-Type': 'image/jpeg' }, body: jpg })
     const foto = sub.ok ? await sub.json() : null
-    exigir(sub.status === 201 && foto?.url, `subir foto por la puerta (${sub.status})`)
+    exigir(sub.status === 201 && /^\/fotos\/PBA1234\/[0-9a-f]{32}\.jpg$/.test(foto?.url ?? ''), `subir foto por la puerta (${sub.status})`)
     if (foto?.url) {
       const ver = await fetch(PUERTA + foto.url)
       exigir(ver.ok && /image\//.test(ver.headers.get('content-type')) && ver.headers.get('x-content-type-options') === 'nosniff', 'ver la foto por la puerta (imagen, nosniff)')
@@ -76,7 +76,7 @@ async function listo(url, n = 120) { for (let i = 0; i < n; i++) { try { if ((aw
     exigir((await registro(SECRETO, ORIGEN, 'DELETE')).status === 200, 'baja del servidor con su secreto')
     exigir((await (await fetch(`${PUERTA}/_puerta/estado`)).json()).conectado === false, 'estado: sin servidor')
   } catch (e) {
-    fallos.push(e.message); console.log('FALLA', e.message)
+    fallar(e)
   } finally {
     try { ws?.close() } catch { /* ya cerrado */ }
     origen?.kill()
@@ -89,6 +89,5 @@ async function listo(url, n = 120) { for (let i = 0; i < n; i++) { try { if ((aw
     await esperar(1500)
     try { fs.rmSync(datos, { recursive: true, force: true }) } catch { /* Windows suelta la base después */ }
   }
-  console.log(fallos.length ? `\n${fallos.length} falla(s)` : '\nTodo bien')
-  process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()

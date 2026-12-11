@@ -2,7 +2,7 @@
 // el historial. Informe de campos completados (con su fuente) en salida/lote.md y los datos en salida/lote.json.
 //   node pruebas/e2e/lote.cjs [--url https://zeuspyec.github.io/AutoPublicador/] [--placas "PBA1234 PCH7215"]
 const path = require('path')
-const { abrirApp, navegador, clic, guardar, placa, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, clic, guardar, placa, SALIDA, comprobar } = require('./comun.cjs')
 
 const PLACAS_PRUEBA = 'PVR052 MCW0516 HAW0518 PUF0729 MBE4172 PCH7215 PJR418 YAK0315 PJT512 JQ051K TBV0284 PCQ5678 GSB1234 HBA1234 IA123B'.split(' ').map(placa).join(' ')
 const i = process.argv.indexOf('--placas')
@@ -12,6 +12,7 @@ const CAMPOS = ['marca', 'modelo', 'version', 'anio', 'motor', 'transmision', 'c
 ;(async () => {
   const app = await abrirApp()
   const { b, p, errores } = await navegador(app.url)
+  const { exigir, fallar, terminar } = comprobar('lote', 3)
   try {
     await clic(p, 'header button, nav button', 'Historial')
     await p.waitForSelector('textarea[aria-label="Placas"]')
@@ -35,9 +36,12 @@ const CAMPOS = ['marca', 'modelo', 'version', 'anio', 'motor', 'transmision', 'c
     const fallos = lote.filter((x) => x.includes('❌'))
     console.log(`\n${lote.length - fallos.length}/${lote.length} placas guardadas · errores de la página: ${errores.length}`)
     console.log(`Informe: ${path.join(SALIDA, 'lote.md')}`)
-    if (errores.length) process.exitCode = 1
-  } finally {
+    exigir(lote.length === total && total > 0, `respondió por las ${total} placas pedidas (${lote.length})`)
+    exigir(!fallos.length, `todas quedaron guardadas${fallos.length ? ': ' + fallos.join(' | ') : ''}`)
+    exigir(!errores.length, `sin errores de la página ${errores.join(' | ')}`)
+  } catch (e) { fallar(e) } finally {
     await b.close()
     app.cerrar()
   }
-})().catch((e) => { console.error('FALLO', e.message); process.exit(1) })
+  terminar()
+})()

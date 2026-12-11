@@ -6,7 +6,7 @@ const { spawn } = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { abrirApp, navegador, placa, SALIDA } = require('./comun.cjs')
+const { abrirApp, navegador, placa, SALIDA, comprobar } = require('./comun.cjs')
 const AUTO = placa('MCW0516') // en vivo: la real de referencias/privado/placas.json
 
 const CARPETA = path.resolve(__dirname, '../../servidor-local')
@@ -29,8 +29,7 @@ const URL_SERVIDOR = `http://localhost:${PUERTO}`
     await s.send('Browser.grantPermissions', { origin: new URL(pagina).origin, permissions: ['loopbackNetwork'], ...(contexto ? { browserContextId: contexto } : {}) })
   }
   await permitirRedLocal()
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('catalogo-servidor', 20)
   const esperar = (pg, f, arg, ms = 15000) => pg.waitForFunction(f, { timeout: ms, polling: 250 }, arg).then(() => true, () => false)
   const conectar = async (pg, conClave) => {
     await pg.evaluate(() => { document.querySelector('.conexion').open = true; document.querySelector('.conexion .avanzado').open = true })
@@ -97,7 +96,7 @@ const URL_SERVIDOR = `http://localhost:${PUERTO}`
     const carpeta = fs.mkdtempSync(path.join(SALIDA, 'pdf-srv-'))
     await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: carpeta })
     await p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent === 'Descargar PDF').click())
-    await esperar(p, () => /PDF descargado|No se pudo/.test(document.body.textContent), null, 180000)
+    if (!await esperar(p, () => /PDF descargado|No se pudo/.test(document.body.textContent), null, 180000)) throw new Error('el PDF no terminó en 3 minutos')
     const resultado = await p.evaluate(() => [...document.querySelectorAll('.exportar .aviso')].map((x) => x.textContent).join(' '))
     exigir(resultado.includes('PDF descargado'), `PDF generado (${resultado})`)
     for (let i = 0; i < 20 && !fs.readdirSync(carpeta).some((f) => f.endsWith('.pdf')); i++) await new Promise((r) => setTimeout(r, 250))
@@ -108,8 +107,7 @@ const URL_SERVIDOR = `http://localhost:${PUERTO}`
     fs.rmSync(carpeta, { recursive: true, force: true })
     exigir(!errores.length, `sin errores de JavaScript${errores.length ? ': ' + errores.join(' | ') : ''}`)
   } catch (e) {
-    fallos.push(e.message)
-    console.log('FALLA', e.message)
+    fallar(e)
     await p.screenshot({ path: path.join(SALIDA, 'servidor-error.png'), fullPage: true }).catch(() => {})
   } finally {
     await b.close()
@@ -118,6 +116,5 @@ const URL_SERVIDOR = `http://localhost:${PUERTO}`
     await new Promise((r) => setTimeout(r, 500))
     fs.rmSync(datos, { recursive: true, force: true })
   }
-  console.log(fallos.length ? `\n${fallos.length} FALLA(S)` : '\nCORRECTO')
-  process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()

@@ -2,7 +2,7 @@
 // foto y «Hacer principal» pone esa y no otra. Al guardarse, la foto cambia de identificador (el de la cola por el del servidor):
 // los toques caen a propósito antes, durante y justo después de ese cambio. Servidor y Chrome de verdad (RC-13, RC-14).
 //   node pruebas/e2e/fotos-subiendo.cjs      Necesita la app compilada (npm run build)
-const { servidorLocal, navegador, fotosDistintas } = require('./comun.cjs')
+const { servidorLocal, navegador, fotosDistintas, comprobar } = require('./comun.cjs')
 const BD = require('../../src/contrato.json').baseDeDatosTelefono.nombre
 const DEMORA = 700 // ms de ida y vuelta
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -10,8 +10,7 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
 ;(async () => {
   const s = await servidorLocal(8794, { AP_ACTUALIZAR_DIARIO: '0' })
   const h = { 'X-Clave': s.clave, 'Content-Type': 'application/json', Origin: s.base }
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('fotos-subiendo', 17)
   const { b, p, errores } = await navegador(s.base + '/AutoPublicador/catalogo/')
   p.on('dialog', (d) => void d.accept())
   // [qué botón, foto que se toca, cuánto después de verla «Subiendo…»]
@@ -65,7 +64,6 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
       exigir(maximo <= 4, `ninguna foto salió dos veces, ni un instante (máximo a la vez: ${maximo})`)
     }
     exigir(!errores.length, `sin errores en la página ${errores.slice(0, 2)}`)
-  } catch (ex) { exigir(false, String(ex.stack ?? ex)) } finally { await b.close(); await s.cerrar() }
-  console.log(fallos.length ? `\n✖ ${fallos.length} fallaron` : '\n✔ Tocar las fotos mientras se suben: todo bien')
-  process.exit(fallos.length ? 1 : 0)
+  } catch (ex) { fallar(ex) } finally { await b.close(); await s.cerrar() }
+  terminar()
 })()

@@ -1,7 +1,7 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-207 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-10 (v0.38.0 en validación).
+211 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-11 (v0.38.0, aprobada para publicar).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
@@ -138,6 +138,8 @@
 | SYN-11 | La carpeta compartida no reconoce una foto recomprimida | Huella visual al recibir, con el umbral medido en fotos reales de WhatsApp | Srv | — | M | Medición + Srv | ◇ |
 | SYN-12 | Con el servidor colgado (no apagado), el catálogo tardaba más de 30 s en verse | A los 2,5 s se trabaja con la copia del teléfono, sin perder lo que se cambia mientras tanto (RC-18) | App | SYN-07 | M | E2E `catalogo-lento` | ◐ 0.38 en validación |
 | SYN-13 | Sin espacio en el teléfono, un cambio se perdía sin aviso | Se avisa «No se guardó…» (RC-19) | App | — | B | E2E `fotos-guardadas` | ◐ 0.38 en validación |
+| SYN-14 | Al agregar o quitar un vehículo justo cuando se redibuja la lista, la pantalla quedaba con la lista vieja | La lista espera el cambio que se está anotando (RC-20) | App | SYN-07 | M | E2E `catalogo-recarga` | ◐ 0.38 en validación |
+| SYN-15 | Lo recién quitado volvía a verse un instante, y lo agregado desaparecía, si llegaba una lista pedida antes | Antes de dibujar una respuesta vieja se le suma lo ocurrido desde entonces (RC-21) | App | SYN-14 | M | `pruebas/auditoria` (`aceptado`) | ◐ 0.38 en validación |
 
 ## UI · Diseño y uso
 
@@ -228,6 +230,8 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | PRU-10 | GitHub publica sin probar las fotos: 17 pruebas saltadas en la v0.37 y 40 en la v0.38 | Mismas versiones que el teléfono y fallo si se salta alguna ([§9](AUDITORIA-Y-PLAN.md)) | Pruebas | — | B | Rama aparte: 0 saltadas | ◐ hecho y comprobado en la PC; falta correrlo en GitHub (rama aparte, con permiso del dueño) |
 | PRU-11 | No se comprueba lo ya publicado | GitHub baja `version.txt` y `app.zip` y los compara con el commit | Pruebas | — | B | Publicación real | ◇ |
 | PRU-12 | Tres pruebas de punta a punta fallaban desde diciembre sin que nadie lo viera (el gancho de `git push` corre solo las rápidas) | Esperaban un texto que el menú «Placas consultadas» cumplía al instante, un campo que pasó a estar tras «Para un cliente» y una dirección de foto que cambia. Además, un defecto real: contraste 4,38 en las marcas verdes | Pruebas, App | — | B | `npm run verificar -- --completa` | ◐ 0.38 |
+| PRU-13 | Una prueba podía aprobar sin comprobar nada, y quien actuaba decidía si salió bien | Criterio único de tres resultados y monitor independiente de agregar y quitar ([§14](AUDITORIA-Y-PLAN.md)) | Pruebas | — | B | 18 y 32 situaciones provocadas | ✔ 0.38 |
+| PRU-14 | El monitor solo cubre agregar y quitar vehículos | Llevarlo a edición, fotos y sincronización entre teléfonos | Pruebas | PRU-13 | B | Fallos provocados | ◇ E |
 
 ## DOC · Documentación
 
@@ -241,7 +245,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 
 ---
 
-**Resumen (contado de las filas, 2026-12-10, con las de AUD):** 207 mejoras · 149 hechas · 3 quitadas o descartadas · 21 parciales · 9 pendientes de una acción concreta · 25 en plan.
+**Resumen (contado de las filas, 2026-12-11, con las de AUD):** 211 mejoras · 150 hechas · 3 quitadas o descartadas · 23 parciales · 9 pendientes de una acción concreta · 26 en plan.
 
 ## AUD · Auditoría de punta a punta (v0.23)
 

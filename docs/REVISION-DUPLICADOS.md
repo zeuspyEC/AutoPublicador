@@ -141,6 +141,9 @@ Al agregar la caché y el borrado por etapas se habían repetido funciones. Inve
 | Bucle de aviso a los teléfonos ×3 | `avisar`, `anunciar_pausa`, `difundir_progreso` en `servidor.py` | `difundir` |
 | Ubicación de cada modelo ×3 (cuerpos idénticos) | `procesado.py` | `ruta_modelo` con la tabla `MODELOS_OPCIONALES` |
 | Animación de espera ×2 (`giro`, `girar`) | `catalogo.css`, `placas.css` | `girar` en `index.css` |
+| Criterio de aprobado ×23 (cada prueba de punta a punta contaba a su manera; 2026-12-11) | `pruebas/e2e/*.cjs` | `pruebas/criterio.cjs` |
+
+El 2026-12-11, con el monitor (`pruebas/auditoria`) ya dentro: 1227 funciones (514 Python) y los mismos 14 pares. Nada nuevo repetido.
 
 **Siguen separados, con motivo:** `avisar_etapa`/`aviso_de`/`en_el_bucle` (una función y sus internas: cruzan del hilo de las fotos al
 bucle del servidor) · `consulta`/`amt` (dos rutas con la misma forma y distinta fuente) · `ruta_procesada`/`ruta_reducida` (una línea,

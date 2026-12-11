@@ -7,7 +7,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { spawn } = require('child_process')
-const { navegador, placa } = require('./comun.cjs')
+const { navegador, placa, comprobar } = require('./comun.cjs')
 
 const PUERTO = 8795
 const BASE = `http://127.0.0.1:${PUERTO}`
@@ -19,8 +19,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
   const datos = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-e2e-'))
   const py = path.join(RAIZ, 'servidor-local', '.venv', 'Scripts', 'python.exe')
   const srv = spawn(py, ['servidor.py'], { cwd: path.join(RAIZ, 'servidor-local'), env: { ...process.env, AP_PUERTO: String(PUERTO), AP_DATOS: datos, AP_APP: path.join(RAIZ, 'dist') }, stdio: 'ignore' })
-  const fallos = []
-  const exigir = (c, m) => { console.log(c ? 'ok   ' : 'FALLA', m); if (!c) fallos.push(m) }
+  const { exigir, fallar, terminar } = comprobar('placas-historial', 14)
   let b
   try {
     for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/salud`)).ok) break } catch { /* aún no */ } await esperar(500) }
@@ -57,6 +56,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
     await p.type('#placa', PLACA)
     await p.click('button[type=submit]')
     await p.waitForFunction(() => !/Consultando/.test(document.querySelector('button[type=submit]')?.textContent ?? ''), { timeout: 120000 })
+    await p.waitForFunction((x) => document.querySelector('.titulo-placa .chapa')?.textContent === x, { timeout: 15000 }, PLACA) // la consulta sí se hizo
     await esperar(3000)
     exigir((await p.evaluate(() => JSON.parse(localStorage.getItem('ap.placas') ?? '[]'))).length === 0, 'apagada: no se guarda nada')
     await p.evaluate(() => localStorage.removeItem('ap.placas.guardarConsultas'))
@@ -67,7 +67,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
     const cfg = await p.evaluate(() => JSON.parse(localStorage.getItem('ap.servidor') ?? 'null'))
     exigir(cfg?.url === BASE && cfg?.clave === clave, 'el enlace guarda el servidor (esta misma dirección) y su clave')
     exigir(!p.url().includes('clave='), `la clave ya no está en la barra (${p.url()})`)
-    await p.waitForFunction(() => /tiempo real/.test(document.querySelector('.estado-conexion')?.textContent ?? ''), { timeout: 15000 }).catch(() => null)
+    await p.waitForFunction(() => /tiempo real/.test(document.querySelector('.estado-conexion')?.textContent ?? ''), { timeout: 15000 })
     exigir(/tiempo real/.test(await p.$eval('.estado-conexion', (e) => e.textContent)), 'el catálogo dice «Servidor del negocio · tiempo real»')
 
     // 5) Sin la clave en el enlace: se sugiere el servidor de esta página
@@ -77,13 +77,12 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
     exigir(/Abriste el catálogo desde el servidor del negocio/.test(await p.evaluate(() => document.querySelector('.conexion')?.textContent ?? '')), 'sin clave: se explica qué escribir')
     exigir(n.errores.length === 0, `sin errores en la consola${n.errores.length ? ': ' + n.errores.join(' | ') : ''}`)
   } catch (e) {
-    fallos.push(e.message); console.log('FALLA', e.message)
+    fallar(e)
   } finally {
     await b?.close()
     srv.kill()
     await esperar(500)
     try { fs.rmSync(datos, { recursive: true, force: true }) } catch { /* Windows puede tardar en soltar la base */ }
   }
-  console.log(fallos.length ? `\n${fallos.length} falla(s)` : '\nTodo bien')
-  process.exit(fallos.length ? 1 : 0)
+  terminar()
 })()
