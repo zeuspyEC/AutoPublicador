@@ -1981,14 +1981,18 @@ async def ver_foto_marketplace(request: web.Request):
     if not ID_FOTO.fullmatch(ident) or not (ruta := alm.ruta_procesada(placa, ident)).exists():
         return json_r({"error": "Esa foto todavía no está lista para Marketplace."}, 404)
     # «?lado=N»: la misma reducción de ver_foto, para las miniaturas. El nombre lleva la versión: si la foto se rehace, es otra
-    if (lado := lado_pedido(request.query.get("lado"))) and (suma := alm.procesado_de(placa, ident).get("suma")):
+    suma = alm.procesado_de(placa, ident).get("suma")
+    if (lado := lado_pedido(request.query.get("lado"))) and suma:
         reducida = alm.ruta_reducida(placa, ident, lado).with_name(f"{ident}.m{suma[:12]}-{lado}.jpg")
         if not reducida.exists():
             for vieja in reducida.parent.glob(f"{ident}.m*-{lado}.jpg"):
                 vieja.unlink(missing_ok=True)
         if reducida.exists() or await reducir_una_vez(ruta, reducida, lado):
             ruta = reducida
-    return web.FileResponse(ruta, headers={"Content-Type": "image/jpeg", "Cache-Control": "no-cache",
+    # Con la versión vigente en la dirección, ese contenido ya no cambia: no hace falta volver a preguntar por él cada vez que se
+    # abre el vehículo. Sin versión, o con una anterior, se pregunta siempre (nunca queda guardada una foto vieja como si fuera la nueva)
+    vigente = bool(suma) and request.query.get("v") == suma[:12]
+    return web.FileResponse(ruta, headers={"Content-Type": "image/jpeg", "Cache-Control": "public, max-age=31536000, immutable" if vigente else "no-cache",
                                            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
 
 

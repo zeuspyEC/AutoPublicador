@@ -36,27 +36,34 @@ async function servidorLocal(puerto = 8797, entorno = {}, prefijo = 'ap-e2e-') {
   const carpeta = fs.mkdtempSync(path.join(os.tmpdir(), prefijo))
   const datos = path.join(carpeta, 'datos')
   const python = path.join(RAIZ, 'servidor-local', process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
-  const srv = spawn(python, ['servidor.py'], { cwd: path.join(RAIZ, 'servidor-local'), env: { ...process.env, PYTHONIOENCODING: 'utf-8', AP_PUERTO: String(puerto), AP_DATOS: datos, AP_APP: path.join(RAIZ, 'dist'), ...entorno }, stdio: ['ignore', 'ignore', 'pipe'] })
-  let errores = ''
-  srv.stderr.on('data', (d) => { errores = (errores + d).slice(-2000) })
-  let salio = null
-  srv.on('exit', (c) => { salio = c })
-  // Hasta 60 s: en una PC ocupada (Chrome abriéndose, antivirus) Python puede tardar en arrancar
-  let listo = false
-  for (let n = 0; n < 120 && !listo && salio === null; n++) {
-    listo = await responde()
-    if (!listo) await new Promise((r) => setTimeout(r, 500))
+  const encender = () => spawn(python, ['servidor.py'], { cwd: path.join(RAIZ, 'servidor-local'), env: { ...process.env, PYTHONIOENCODING: 'utf-8', AP_PUERTO: String(puerto), AP_DATOS: datos, AP_APP: path.join(RAIZ, 'dist'), ...entorno }, stdio: ['ignore', 'ignore', 'pipe'] })
+  let errores = '', salio = null, srv
+  const arrancar = async () => {
+    salio = null
+    srv = encender()
+    srv.stderr.on('data', (d) => { errores = (errores + d).slice(-2000) })
+    srv.on('exit', (c) => { salio = c ?? 'cortado' })
+    // Hasta 60 s: en una PC ocupada (Chrome abriéndose, antivirus) Python puede tardar en arrancar
+    let listo = false
+    for (let n = 0; n < 120 && !listo && salio === null; n++) {
+      listo = await responde()
+      if (!listo) await new Promise((r) => setTimeout(r, 500))
+    }
+    if (!listo || !fs.existsSync(path.join(datos, 'clave.txt'))) {
+      srv.kill()
+      throw new Error(`El servidor de prueba no arrancó (${salio !== null ? `terminó con código ${salio}` : 'no respondió en 60 s'}).\n${errores.trim()}`)
+    }
   }
-  if (!listo || !fs.existsSync(path.join(datos, 'clave.txt'))) {
-    srv.kill()
-    throw new Error(`El servidor de prueba no arrancó (${salio !== null ? `terminó con código ${salio}` : 'no respondió en 60 s'}).\n${errores.trim()}`)
-  }
+  await arrancar()
   const clave = fs.readFileSync(path.join(datos, 'clave.txt'), 'utf8').trim()
+  // Corte de golpe (como si Android cerrara el proceso) y vuelta a encender con los mismos datos
+  const apagar = async () => { srv.kill('SIGKILL'); while (salio === null) await new Promise((r) => setTimeout(r, 50)) }
+  const cortar = async () => { await apagar(); await arrancar() }
   const cerrar = async () => {
     srv.kill(); await new Promise((r) => setTimeout(r, 800))
     try { fs.rmSync(carpeta, { recursive: true, force: true }) } catch { /* Windows suelta la base después */ }
   }
-  return { base, clave, datos, cerrar }
+  return { base, clave, datos, apagar, arrancar, cortar, cerrar }
 }
 
 // Servidor del negocio al que navegador() deja conectada la app (lo levanta abrirApp; con --url no hay).
