@@ -1,7 +1,7 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
 211 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-11 (v0.38.0, aprobada para publicar).
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-11 (v0.38.0 publicada).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
@@ -55,15 +55,15 @@
 | FOT-23 | ¿Encuadrar con la máscara del vehículo en vez de la caja? | Medido en 231 fotos: ningún recorte actual corta el vehículo (ni 0,1 %) | Srv | FOT-21 | B | 231 fotos reales | ✖ no hace falta |
 | FOT-24 | Se detectaba y borraba todo a la vez: falsos positivos y daños en fotos nuevas | Borrado por etapas: escena → segunda mirada de cerca → objetos confirmados por las dos miradas → SAM por objeto → LaMa → comprobación que deshace; ante la duda, no borra | Srv | FOT-21 | A | 26 reales + COCO (130 diseño, 126 reserva nunca vistas): 0 personas a medias sin aviso | ✔ 0.37 |
 | FOT-25 | Vehículo de fondo que una sola mirada detecta puede quedar rehecho tras borrar a una persona | Protegerlo igual (más seguro, ~la mitad de borrados) o dejarlo así | Srv | FOT-24 | M | Fotos reales 03 y 12 | ○ siguiente: confirmado también un auto de fondo BORRADO (AUDITORIA §10, C11); medir el costo de protegerlo |
-| FOT-26 | Cualquier cambio volvía a correr los modelos en todas las fotos | Caché por contenido y por etapa, con suma de comprobación; la misma foto en otro vehículo no se repite | Srv | FOT-24 | M | 317 fotos: 0 diferencias; cambio de regla 1389 → 120 s, 0 operaciones | ◐ 0.38 en validación |
-| FOT-27 | Un corte, un modelo o un archivo dañado podía frenar la cola o dejar una foto mala | Escritura completa o nada, comprobación al arrancar, espera solo la foto afectada, pausa por calor, memoria o espacio | Srv, Cmd | FOT-26 | M | Srv (104) + fallos reales en el S7 | ◐ 0.38 en validación |
-| FOT-28 | No se sabía qué hacía el servidor con las fotos | Conteos, etapa en curso, motivo de la pausa y miniatura mejorada sola | App, Srv | FOT-18 | B | Unitarias + punta a punta | ◐ 0.38 en validación |
+| FOT-26 | Cualquier cambio volvía a correr los modelos en todas las fotos | Caché por contenido y por etapa, con suma de comprobación; la misma foto en otro vehículo no se repite | Srv | FOT-24 | M | 317 fotos: 0 diferencias; cambio de regla 1389 → 120 s, 0 operaciones | ✔ 0.38 (en el S7: las 340 fotos rehechas al publicar, 0 errores) |
+| FOT-27 | Un corte, un modelo o un archivo dañado podía frenar la cola o dejar una foto mala | Escritura completa o nada, comprobación al arrancar, espera solo la foto afectada, pausa por calor, memoria o espacio | Srv, Cmd | FOT-26 | M | Srv (104) + fallos reales en el S7 | ✔ 0.38 |
+| FOT-28 | No se sabía qué hacía el servidor con las fotos | Conteos, etapa en curso, motivo de la pausa y miniatura mejorada sola | App, Srv | FOT-18 | B | Unitarias + punta a punta | ✔ 0.38 (conteos y estado en `estado`, `revisar` y la app) |
 | FOT-29 | Quedan restos (gorra, mano) o se borran piezas finas del vehículo (antena) sin que la comprobación lo note | Detectarlo y conservar la original | Srv | FOT-24 | A | Casos C6, C7, C11 y C13 de AUDITORIA §10 | ○ |
 | FOT-30 | Relleno borroso o cuadriculado aceptado como bueno | Control de calidad: si no queda limpio, original + «Revisar» | Srv | FOT-24 | A | Casos C1, C2, C5 y C8; «falta de detalle» sola no sirve (rechaza buenos) | ○ |
 | FOT-31 | Personas junto al vehículo no se intentan, y si se borran bien la validación lo revierte por una falsa alarma | Decidir con la silueta y comparar con el vehículo confirmado (RC-01 y RC-02, AUDITORIA §11) | Srv | — | M | 35 fotos donde puede actuar: 3 cambian (C20 con reparo), el resto idénticas | ◐ probada en copia, sin integrar |
-| FOT-32 | Al reabrir la app se volvían a bajar las fotos, y tras un corte quedaban rotas | Guardarlas en el teléfono, pedir primero las que se ven y reintentar solo las que fallaron (RC-15 y RC-16, AUDITORIA §13) | App | — | A | Reabrir: 22 → 4 s y 24 → 0 MB; corte de 100 s: 252 rotas → 0. `fotos-guardadas.cjs` | ◐ 0.38 en validación |
-| FOT-33 | Tocar una foto mientras se sube no hacía nada, caía en otra o se perdía | Identificador real, una sola vez cada foto y toma de la cola en un paso (RC-13, RC-14 y RC-17) | App | — | A | `fotos-subiendo.cjs` y barrido de 14 momentos (AUDITORIA §11) | ◐ 0.38 en validación |
-| FOT-34 | Las fotos mejoradas se volvían a consultar al S7 cada vez que se abría la app | Se guardan si la versión de la dirección es la vigente; con otra o sin ella, se pregunta siempre | Srv | — | B | Srv + medición: 1,8 → 0,14 s (AUDITORIA §13) | ◐ 0.38 en validación |
+| FOT-32 | Al reabrir la app se volvían a bajar las fotos, y tras un corte quedaban rotas | Guardarlas en el teléfono, pedir primero las que se ven y reintentar solo las que fallaron (RC-15 y RC-16, AUDITORIA §13) | App | — | A | Reabrir: 22 → 4 s y 24 → 0 MB; corte de 100 s: 252 rotas → 0. `fotos-guardadas.cjs` | ◐ 0.38 publicada: al reabrir baja 0 MB (antes 26 MB, medido en la PC con la app publicada); falta medirla en el celular del dueño |
+| FOT-33 | Tocar una foto mientras se sube no hacía nada, caía en otra o se perdía | Identificador real, una sola vez cada foto y toma de la cola en un paso (RC-13, RC-14 y RC-17) | App | — | A | `fotos-subiendo.cjs` y barrido de 14 momentos (AUDITORIA §11) | ✔ 0.38 |
+| FOT-34 | Las fotos mejoradas se volvían a consultar al S7 cada vez que se abría la app | Se guardan si la versión de la dirección es la vigente; con otra o sin ella, se pregunta siempre | Srv | — | B | Srv + medición: 1,8 → 0,14 s (AUDITORIA §13) | ✔ 0.38 |
 | FOT-12 | Fotos sin archivo o archivos sin registro pasaban inadvertidos | Detectados en la revisión | Srv | — | B | Srv | ✔ 0.22 |
 
 ## RES · Respaldos y recuperación
@@ -119,7 +119,7 @@
 | SRV-10 | El arranque automático no se activó en el último encendido | Termux:Boot abierto una vez y sin restricción de batería | Teléfono | Acción del dueño | B | `revisar` | ○ |
 | SRV-11 | Nadie se entera si la dirección fija cae | Aviso externo | Wkr | — | B | Manual | ◇ F |
 | SRV-12 | El espacio se acaba sin aviso | Aviso con menos de 10 % libre | Pan | — | B | pruebas_admin | ◐ (falta proyección) |
-| SRV-13 | Con la base de la caché ocupada, sin permiso, sin espacio o imposible de abrir, se trataba como dañada y se intentaba borrar entera. Al empezar otra, las fotos guardadas quedaban sin control | Solo se borra si está dañada de verdad; si no, se trabaja en memoria y se reintenta cada minuto. Las fotos sin su fila se quitan | Srv | FOT-26 | B | 5 pruebas con bloqueo real entre dos conexiones; 4 fallan con el código anterior | ◐ hecho en la 0.38, probado en la PC; falta el S7 |
+| SRV-13 | Con la base de la caché ocupada, sin permiso, sin espacio o imposible de abrir, se trataba como dañada y se intentaba borrar entera. Al empezar otra, las fotos guardadas quedaban sin control | Solo se borra si está dañada de verdad; si no, se trabaja en memoria y se reintenta cada minuto. Las fotos sin su fila se quitan | Srv | FOT-26 | B | 5 pruebas con bloqueo real entre dos conexiones; 4 fallan con el código anterior | ◐ en el S7 desde la 0.38; la base de la caché dañada u ocupada solo se probó en la PC |
 
 ## SYN · Sin conexión y sincronización
 
@@ -136,10 +136,10 @@
 | SYN-09 | Una clave cambiada parecía «sin conexión» | Estado «clave del negocio no es correcta» | App | — | B | E2E | ✔ 0.21 |
 | SYN-10 | «Gana el último» en general | Nunca gana el último: conservar e informar | Srv, App | SYN-03/04 | M | E2E | ✔ 0.23 (versión por vehículo y conflicto campo por campo) |
 | SYN-11 | La carpeta compartida no reconoce una foto recomprimida | Huella visual al recibir, con el umbral medido en fotos reales de WhatsApp | Srv | — | M | Medición + Srv | ◇ |
-| SYN-12 | Con el servidor colgado (no apagado), el catálogo tardaba más de 30 s en verse | A los 2,5 s se trabaja con la copia del teléfono, sin perder lo que se cambia mientras tanto (RC-18) | App | SYN-07 | M | E2E `catalogo-lento` | ◐ 0.38 en validación |
-| SYN-13 | Sin espacio en el teléfono, un cambio se perdía sin aviso | Se avisa «No se guardó…» (RC-19) | App | — | B | E2E `fotos-guardadas` | ◐ 0.38 en validación |
-| SYN-14 | Al agregar o quitar un vehículo justo cuando se redibuja la lista, la pantalla quedaba con la lista vieja | La lista espera el cambio que se está anotando (RC-20) | App | SYN-07 | M | E2E `catalogo-recarga` | ◐ 0.38 en validación |
-| SYN-15 | Lo recién quitado volvía a verse un instante, y lo agregado desaparecía, si llegaba una lista pedida antes | Antes de dibujar una respuesta vieja se le suma lo ocurrido desde entonces (RC-21) | App | SYN-14 | M | `pruebas/auditoria` (`aceptado`) | ◐ 0.38 en validación |
+| SYN-12 | Con el servidor colgado (no apagado), el catálogo tardaba más de 30 s en verse | A los 2,5 s se trabaja con la copia del teléfono, sin perder lo que se cambia mientras tanto (RC-18) | App | SYN-07 | M | E2E `catalogo-lento` | ✔ 0.38 |
+| SYN-13 | Sin espacio en el teléfono, un cambio se perdía sin aviso | Se avisa «No se guardó…» (RC-19) | App | — | B | E2E `fotos-guardadas` | ✔ 0.38 |
+| SYN-14 | Al agregar o quitar un vehículo justo cuando se redibuja la lista, la pantalla quedaba con la lista vieja | La lista espera el cambio que se está anotando (RC-20) | App | SYN-07 | M | E2E `catalogo-recarga` | ✔ 0.38 |
+| SYN-15 | Lo recién quitado volvía a verse un instante, y lo agregado desaparecía, si llegaba una lista pedida antes | Antes de dibujar una respuesta vieja se le suma lo ocurrido desde entonces (RC-21) | App | SYN-14 | M | `pruebas/auditoria` (`aceptado`) | ✔ 0.38 |
 
 ## UI · Diseño y uso
 
@@ -210,7 +210,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | OBS-04 | El historial no se ve en la app | Vista de historial | App | OBS-01 | B | E2E | ◇ E |
 | OBS-05 | Los registros no se pueden llevar | Exportar registros desde el panel | Pan | — | B | pruebas_admin | ◇ E |
 | OBS-06 | Fallas sin aviso | Notificaciones en el teléfono-servidor | Cmd | — | B | Teléfono | ✔ 0.20 |
-| OBS-07 | La tarea de las fotos puede terminar sin avisar (0.38, sin publicar) | Un vigilante único para las 4 tareas: causa, aviso, reintento con espera y una sola ejecución (`tareas.py`) | Srv | FOT-27 | B | Fallo provocado en las 4 tareas | ◐ hecho en la 0.38; falta el S7 |
+| OBS-07 | La tarea de las fotos puede terminar sin avisar (0.38, sin publicar) | Un vigilante único para las 4 tareas: causa, aviso, reintento con espera y una sola ejecución (`tareas.py`) | Srv | FOT-27 | B | Fallo provocado en las 4 tareas | ◐ en el S7 desde la 0.38 (las 4 tareas activas); falta ver allí una caída real |
 | OBS-08 | `revisar` no mira las fotos | Pendientes, la más antigua, errores, pausa y tareas vivas | Srv, Cmd | OBS-07 | B | Srv + réplica en el S7 | ◐ estado verdadero y tareas en `estado` y `revisar` (0.38); falta la edad de la más antigua |
 | OBS-09 | No se sabe cuánto tarda cada etapa ni se comparan versiones sin un programa aparte | Tiempo por etapa e informe único | Srv, Cmd | FOT-26 | M | 317 fotos: 0 diferencias | ◇ decide el dueño |
 
@@ -227,7 +227,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | PRU-07 | El panel no tiene E2E en el repositorio | E2E del panel en `pruebas/e2e` | Pan | — | B | E2E | ◇ E |
 | PRU-08 | La restauración completa no se probó en el teléfono real | Ensayo en una carpeta aparte | Cmd, Res | — | M | Manual | ◇ F |
 | PRU-09 | Umbral de huella medido con 125 fotos | Volver a medir con más fotos | App | — | B | Medición | ◇ C |
-| PRU-10 | GitHub publica sin probar las fotos: 17 pruebas saltadas en la v0.37 y 40 en la v0.38 | Mismas versiones que el teléfono y fallo si se salta alguna ([§9](AUDITORIA-Y-PLAN.md)) | Pruebas | — | B | Rama aparte: 0 saltadas | ◐ hecho y comprobado en la PC; falta correrlo en GitHub (rama aparte, con permiso del dueño) |
+| PRU-10 | GitHub publica sin probar las fotos: 17 pruebas saltadas en la v0.37 y 40 en la v0.38 | Mismas versiones que el teléfono y fallo si se salta alguna ([§9](AUDITORIA-Y-PLAN.md)) | Pruebas | — | B | Rama aparte: 0 saltadas | ✔ 0.38 (GitHub, 2026-12-11: 191 del servidor, 0 omitidas) |
 | PRU-11 | No se comprueba lo ya publicado | GitHub baja `version.txt` y `app.zip` y los compara con el commit | Pruebas | — | B | Publicación real | ◇ |
 | PRU-12 | Tres pruebas de punta a punta fallaban desde diciembre sin que nadie lo viera (el gancho de `git push` corre solo las rápidas) | Esperaban un texto que el menú «Placas consultadas» cumplía al instante, un campo que pasó a estar tras «Para un cliente» y una dirección de foto que cambia. Además, un defecto real: contraste 4,38 en las marcas verdes | Pruebas, App | — | B | `npm run verificar -- --completa` | ◐ 0.38 |
 | PRU-13 | Una prueba podía aprobar sin comprobar nada, y quien actuaba decidía si salió bien | Criterio único de tres resultados y monitor independiente de agregar y quitar ([§14](AUDITORIA-Y-PLAN.md)) | Pruebas | — | B | 18 y 32 situaciones provocadas | ✔ 0.38 |
@@ -245,7 +245,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 
 ---
 
-**Resumen (contado de las filas, 2026-12-11, con las de AUD):** 211 mejoras · 150 hechas · 3 quitadas o descartadas · 23 parciales · 9 pendientes de una acción concreta · 26 en plan.
+**Resumen (contado de las filas, 2026-12-11, con las de AUD):** 211 mejoras · 160 hechas · 3 quitadas o descartadas · 13 parciales · 9 pendientes de una acción concreta · 26 en plan.
 
 ## AUD · Auditoría de punta a punta (v0.23)
 
