@@ -10,6 +10,7 @@ import { placasConocidas, sugerir } from '../dominio/sugerencias'
 import { usePlacasEquipo } from '../servicios/placasEquipo'
 import { SERVIDOR_PLACAS } from '../servicios/placa'
 import { configServidor, guardarServidor, probarServidor, servidorDeEstaPagina, usaServidorPropio, type Salud } from '../servicios/servidorPropio'
+import { avisarFotosVigentes } from '../servicios/sinConexion'
 import { aplicarApariencia } from '../servicios/tema'
 import { pedirAmt, pedirConsulta } from '../placas/consulta'
 import { registrarConsulta } from '../servicios/registroPlacas'
@@ -28,11 +29,11 @@ import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbica
 import { entregarArchivo, esCatalogoGeneral, generarPdf, HOJA, hojaLista, nombrePdf, prepararHojas, prepararPdf, puedeEntregar } from './pdf'
 import { alternarEnMiPdf, paraMiPdf, useFotosFuera } from './miSeleccion'
 import { anotarUso } from '../servicios/uso'
-import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado, type Automatizacion, type ProgresoFoto, type Procesamiento, conProgreso, fotosDetenidas, resumenMarketplace } from './repositorio'
+import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type Datos as DatosCatalogo, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado, type Automatizacion, type ProgresoFoto, type Procesamiento, conProgreso, fotosDetenidas, resumenMarketplace } from './repositorio'
 import { migrarAlServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
 import { Datos } from './Datos'
-import { FotoServidor } from './FotoServidor'
+import { FotoServidor, SERVIDOR_CONECTADO } from './FotoServidor'
 import { fecha, kilometraje } from '../placas/informe'
 
 // Miniaturas de la lista y del editor (~120 px en pantalla, hasta 3× en el celular): la foto de 1600 px pesa ~400 KB y
@@ -46,6 +47,9 @@ const CLAVE_SELECCION = 'ap.catalogo.seleccion'
 const COLA_VACIA: EstadoCola = { pendientes: 0, placas: [], conflictos: [], rechazos: [], noAceptados: [] }
 const leerSeleccion = (): string[] => leerJson<string[]>(CLAVE_SELECCION, [])
 const conServidor = usaServidorPropio
+
+/** Más de lo que tarda una respuesta normal del servidor: así, en el uso corriente, la lista se pinta una sola vez. */
+const ESPERA_SERVIDOR = 2500
 
 export function Catalogo() {
   const [repo, setRepo] = useState<Repositorio>(crearRepositorio)
@@ -72,13 +76,21 @@ export function Catalogo() {
   useEffect(() => { aplicarApariencia(almacen.ajustes()) }, [])
   useEffect(() => { guardarJson(CLAVE_SELECCION, seleccion) }, [seleccion])
 
+  // Guardar con una pequeña espera: escribir en un campo no manda una petición por cada tecla
+  const esperas = useRef(new Map<string, { reloj: number; hacer: () => void }>())
+
   // Carga y tiempo real: cada cambio (de esta pestaña, de otra o de otro teléfono) llega aquí
   useEffect(() => {
     let vivo = true
     setCola(COLA_VACIA)
-    const recargar = () => repo.cargar().then((d) => { if (vivo) { setLista(d.unidades); setFotos(d.fotos); setCargado(true) } })
-      .catch((e: Error) => { if (vivo) { setAviso(`No se pudo leer el catálogo: ${e.message}`); setCargado(true) } })
+    // Lo que se está escribiendo (aún en la pausa de guardado) no lo pisa una lista que llega en ese momento
+    const mostrar = (d: DatosCatalogo) => { setLista((l) => d.unidades.map((u) => (esperas.current.has(u.placa) && l.find((x) => x.placa === u.placa)) || u)); setFotos(d.fotos); setCargado(true) }
+    let respondio = false
+    const recargar = () => repo.cargar().then((d) => { respondio = true; if (vivo) mostrar(d) })
+      .catch((e: Error) => { respondio = true; if (vivo) { setAviso(`No se pudo leer el catálogo: ${e.message}`); setCargado(true) } })
     void recargar()
+    // Servidor que no contesta (hasta 30 s para darlo por perdido): mientras tanto se trabaja con la copia del teléfono
+    const lento = window.setTimeout(() => void repo.copia?.().then((d) => { if (vivo && d && !respondio) mostrar(d) }), ESPERA_SERVIDOR)
     const fin = repo.escuchar((e) => {
       if (e.tipo === 'todo') void recargar()
       else if (e.tipo === 'unidad') setLista((l) => (l.some((u) => u.placa === e.unidad.placa) ? l.map((u) => (u.placa === e.unidad.placa ? e.unidad : u)) : [...l, e.unidad]))
@@ -89,11 +101,18 @@ export function Catalogo() {
       else if (e.tipo === 'cola') { setCola(e); if (e.rechazos.length) setAviso(`El servidor no aceptó: ${e.rechazos.join(' · ')}`) }
       else if (e.tipo === 'aviso') setAviso(e.texto)
     }, setConexion)
-    return () => { vivo = false; fin() }
+    return () => { vivo = false; clearTimeout(lento); fin() }
   }, [repo])
 
-  // Guardar con una pequeña espera: escribir en un campo no manda una petición por cada tecla
-  const esperas = useRef(new Map<string, { reloj: number; hacer: () => void }>())
+  // Las fotos que fallaron mientras el servidor no respondía se vuelven a pedir cuando responde
+  useEffect(() => { if (conexion === 'conectado') dispatchEvent(new Event(SERVIDOR_CONECTADO)) }, [conexion])
+  // Las copias guardadas en el teléfono siguen al catálogo: si una foto se quitó, su copia también (un rato después, sin apuro)
+  useEffect(() => {
+    if (conexion !== 'conectado' || !cargado) return
+    const t = window.setTimeout(() => avisarFotosVigentes(Object.values(fotos).flat().map((f) => f.url)), 5000)
+    return () => clearTimeout(t)
+  }, [fotos, cargado, conexion])
+
   const guardar = useCallback((u: Unidad, inmediato = false) => {
     clearTimeout(esperas.current.get(u.placa)?.reloj)
     const hacer = () => {

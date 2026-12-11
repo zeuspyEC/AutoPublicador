@@ -50,8 +50,8 @@ con ajuste manual por foto. Lo que se aprendió por el camino está en §6 («C�
    ajustan para no desbordarse: el título del cliente se achica, la nota de la portada se recorta, los motivos de la
    ficha se reducen.
 2. Las fotos las pone `src/catalogo/FotoServidor.tsx`: mide su recuadro y pide al servidor `?lado=` = 2 × su lado
-   mayor (los mismos píxeles que se dibujan), de a 8 a la vez en el orden de la página (el túnel rechaza más de ~200
-   pedidos a la vez) y con reintentos a los 2, 4 y 8 s. Las miniaturas piden `?lado=360`.
+   mayor (los mismos píxeles que se dibujan), de a 8 a la vez (el túnel rechaza más de ~200 pedidos a la vez) y con
+   reintentos a los 2, 4 y 8 s. Desde la 0.38, primero las que se están viendo, y cada una queda guardada en el teléfono (AUDITORIA §13). Las miniaturas piden `?lado=360`.
 2b. **Encuadre del vehículo** (v0.31; solo automático desde v0.33): el servidor analiza cada foto en segundo plano con YOLOX-tiny (Megvii, Apache-2.0)
    en ONNX Runtime, en el propio S7 (0,55 s por foto; `servidor-local/encuadre.py`), y guarda en `fotos.encuadre` el
    rectángulo del vehículo protagonista con margen. Criterio medido foto por foto con las 302 fotos reales (v0.33,
@@ -335,13 +335,16 @@ plantillas, convierte `{{ubl|…}}`, `{{convert|…}}`/`{{convertir|…}}` y `&n
 
 ## 8. Pruebas
 
-- `npm run verificar` — lo que corre antes de cada subida: tipos, pruebas de la app (491 en la v0.38) y del servidor (191), servidor del
+- `npm run verificar` — lo que corre antes de cada subida: tipos, pruebas de la app (500 en la v0.38) y del servidor (191), servidor del
   teléfono, panel, respaldos, comandos del teléfono y restaurar/importar con datos de prueba.
 - `npm test` — pruebas unitarias (analizador con los casos de las publicaciones reales, teléfono, plantillas, fichas
   de Wikipedia, catálogo, PDF, pendientes, sincronización…).
 - `npm run test:integracion` — 3 pruebas contra Wikipedia real (Peugeot 206, año fuera de producción, Chevrolet
   Vitara → Suzuki Vitara).
-- E2E en `pruebas/e2e/*.cjs` (Chrome real a 390 px): `placas`, `apariencia`, `tiempo-real`, `etiquetas`, `etiquetas-fb`, `sugerencias`, `deuda`, `lote`.
+- E2E en `pruebas/e2e/*.cjs` (Chrome real a 390 px): `placas`, `apariencia`, `tiempo-real`, `etiquetas`, `etiquetas-fb`, `sugerencias`, `deuda`, `lote`, `carpeta`,
+  `fotos-guardadas`, `fotos-subiendo`, `catalogo-lento`… La lista que corre siempre está en `pruebas/verificar.mjs` (`npm run verificar -- --completa`).
+  **`catalogo-servidor` y `amt-app` consultan la AMT de verdad, que solo atiende de lunes a viernes de 7:00 a 22:00:** fuera de ese horario responde 403
+  y las dos fallan sin que haya un defecto. No se dan por buenas: se repiten dentro del horario.
   El desbordamiento se mide con `max(scrollWidth, innerWidth) <= 391`: en modo celular Chrome agranda `innerWidth` si algo se sale.
 - Prueba de punta a punta en Chrome a 390 px (celular): perfil con validación, generar, autocompletado desde
   Wikipedia, aplicar un dato, cambiar de plantilla, copiar al portapapeles, historial, recarga con persistencia,

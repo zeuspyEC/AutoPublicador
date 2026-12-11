@@ -1,6 +1,6 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-200 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+206 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
 [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-10 (v0.38.0 en validación).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
@@ -60,7 +60,10 @@
 | FOT-28 | No se sabía qué hacía el servidor con las fotos | Conteos, etapa en curso, motivo de la pausa y miniatura mejorada sola | App, Srv | FOT-18 | B | Unitarias + punta a punta | ◐ 0.38 en validación |
 | FOT-29 | Quedan restos (gorra, mano) o se borran piezas finas del vehículo (antena) sin que la comprobación lo note | Detectarlo y conservar la original | Srv | FOT-24 | A | Casos C6, C7, C11 y C13 de AUDITORIA §10 | ○ |
 | FOT-30 | Relleno borroso o cuadriculado aceptado como bueno | Control de calidad: si no queda limpio, original + «Revisar» | Srv | FOT-24 | A | Casos C1, C2, C5 y C8; «falta de detalle» sola no sirve (rechaza buenos) | ○ |
-| FOT-31 | Personas junto al vehículo no se intentan, y si se borran bien la validación lo revierte por una falsa alarma | Decidir con la silueta y comparar con el vehículo confirmado (RC-01 y RC-02, AUDITORIA §11) | Srv | — | M | 28 fotos: 3 mejoran, 25 idénticas; faltan las 317 | ◐ probada en copia, sin integrar |
+| FOT-31 | Personas junto al vehículo no se intentan, y si se borran bien la validación lo revierte por una falsa alarma | Decidir con la silueta y comparar con el vehículo confirmado (RC-01 y RC-02, AUDITORIA §11) | Srv | — | M | 35 fotos donde puede actuar: 3 cambian (C20 con reparo), el resto idénticas | ◐ probada en copia, sin integrar |
+| FOT-32 | Al reabrir la app se volvían a bajar las fotos, y tras un corte quedaban rotas | Guardarlas en el teléfono, pedir primero las que se ven y reintentar solo las que fallaron (RC-15 y RC-16, AUDITORIA §13) | App | — | A | Reabrir: 22 → 4 s y 24 → 0 MB; corte de 100 s: 252 rotas → 0. `fotos-guardadas.cjs` | ◐ 0.38 en validación |
+| FOT-33 | Tocar una foto mientras se sube no hacía nada, caía en otra o se perdía | Identificador real, una sola vez cada foto y toma de la cola en un paso (RC-13, RC-14 y RC-17) | App | — | A | `fotos-subiendo.cjs` y barrido de 14 momentos (AUDITORIA §11) | ◐ 0.38 en validación |
+| FOT-34 | Las fotos mejoradas se volvían a consultar al S7 cada vez que se abría la app | Se guardan si la versión de la dirección es la vigente; con otra o sin ella, se pregunta siempre | Srv | — | B | Srv + medición: 1,8 → 0,14 s (AUDITORIA §13) | ◐ 0.38 en validación |
 | FOT-12 | Fotos sin archivo o archivos sin registro pasaban inadvertidos | Detectados en la revisión | Srv | — | B | Srv | ✔ 0.22 |
 
 ## RES · Respaldos y recuperación
@@ -133,6 +136,8 @@
 | SYN-09 | Una clave cambiada parecía «sin conexión» | Estado «clave del negocio no es correcta» | App | — | B | E2E | ✔ 0.21 |
 | SYN-10 | «Gana el último» en general | Nunca gana el último: conservar e informar | Srv, App | SYN-03/04 | M | E2E | ✔ 0.23 (versión por vehículo y conflicto campo por campo) |
 | SYN-11 | La carpeta compartida no reconoce una foto recomprimida | Huella visual al recibir, con el umbral medido en fotos reales de WhatsApp | Srv | — | M | Medición + Srv | ◇ |
+| SYN-12 | Con el servidor colgado (no apagado), el catálogo tardaba más de 30 s en verse | A los 2,5 s se trabaja con la copia del teléfono, sin perder lo que se cambia mientras tanto (RC-18) | App | SYN-07 | M | E2E `catalogo-lento` | ◐ 0.38 en validación |
+| SYN-13 | Sin espacio en el teléfono, un cambio se perdía sin aviso | Se avisa «No se guardó…» (RC-19) | App | — | B | E2E `fotos-guardadas` | ◐ 0.38 en validación |
 
 ## UI · Diseño y uso
 
@@ -183,7 +188,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | PDF-08 | El dibujo rápido fallaba SIEMPRE en producción (CSS compilado con «<») | CSS en CDATA y aviso en la consola si se usa el lento | Cat | — | B | App compilada + catálogo real | ✔ 0.29 |
 | PDF-09 | Fotos de 1600 px por internet para el PDF y las miniaturas | `?lado=N` en el servidor (Pillow, caché fuera de `datos`) | Srv, Cat, Cmd | — | M | Srv (foto real) + medición | ✔ 0.29 |
 | PDF-10 | Fotos que fallaban quedaban rotas en el PDF | Reintentos a los 2, 4 y 8 s | Cat | — | B | Medición (0 rotas) | ✔ 0.29 |
-| PDF-11 | ~290 fotos pedidas a la vez; el túnel rechaza más de ~200 | De a 8 en el orden de la página (`FotoServidor.tsx`) | Cat | — | B | Medición (0 rotas) | ✔ 0.30 |
+| PDF-11 | ~290 fotos pedidas a la vez; el túnel rechaza más de ~200 | De a 8, en el orden de la página (desde la 0.38, primero las que se ven: FOT-32) (`FotoServidor.tsx`) | Cat | — | B | Medición (0 rotas) | ✔ 0.30 |
 | PDF-12 | Fotos como base64 dentro del SVG (~3,3 s por hoja de fotos en celular) | Recortadas con `createImageBitmap` fuera del hilo principal y pintadas encima | Cat | — | M | Traza + comparación con la foto original | ✔ 0.30 |
 | PDF-13 | Compresión JPEG en el hilo principal | Trabajador en otro núcleo; lienzo entregado sin copiar | Cat | — | M | Traza | ✔ 0.30 |
 | PDF-14 | Armar el PDF tardaba más que la ventana de Chrome para compartir | PDF completo armado por adelantado; si tarda, «PDF listo: tocar para compartir» | Cat | PDF-06 | B | Medición (0,4 s) | ✔ 0.28 |
@@ -235,7 +240,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 
 ---
 
-**Resumen (contado de las filas, 2026-12-10, con las de AUD):** 200 mejoras · 148 hechas · 3 quitadas o descartadas · 16 parciales · 8 pendientes de una acción concreta · 25 en plan.
+**Resumen (contado de las filas, 2026-12-10, con las de AUD):** 206 mejoras · 148 hechas · 3 quitadas o descartadas · 21 parciales · 9 pendientes de una acción concreta · 25 en plan.
 
 ## AUD · Auditoría de punta a punta (v0.23)
 
@@ -280,3 +285,4 @@ Hallazgos de las cuatro revisiones de §0 de [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-P
 | AUD-35 | Fotos del PDF que no llegaban salían como recuadro gris sin reintentar | Reintento solo, el PDF las espera y avisa si faltan | Cat | — | M | Vivo con servidor local | ✔ 0.32 |
 | AUD-36 | Botones de la cola y conflictos fallaban sin decir nada | El error se ve junto al botón | Cat | — | B | Revisión React + vivo | ✔ 0.32 |
 | AUD-37 | Encuadre con el servidor caído: diálogo congelado ~20 s | Sin efecto: el diálogo se quitó en 0.33 (FOT-15) | Cat | AUD-36 | B | — | ✖ quitado 0.33 |
+| AUD-38 | Fuera de su horario (lunes a viernes, 7:00 a 22:00) la AMT responde 403 y la app dice que «no respondió» | Decir «la AMT está cerrada; abre a las 7:00» y que la actualización diaria espere a esa hora | Srv, App | — | B | Unitaria con la respuesta real | ○ |

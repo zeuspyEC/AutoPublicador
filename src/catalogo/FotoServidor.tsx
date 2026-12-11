@@ -1,10 +1,12 @@
 // Foto del servidor del negocio, pedida con cuidado. Medido el 2026-12-05 con el catálogo real (302 fotos) por la puerta:
 //  · La vista previa pedía ~290 fotos A LA VEZ. El túnel rápido de Cloudflare admite unas 200 en curso: el resto se
-//    rechazaba y quedaba rota. Aquí se piden de a FOTOS_A_LA_VEZ, en el orden de la página (las hojas se completan de la
-//    portada hacia el final, que es el orden en que se dibujan para el PDF).
+//    rechazaba y quedaba rota. Aquí se piden de a FOTOS_A_LA_VEZ: primero la más cercana a lo que se está viendo y, a igual
+//    distancia, en el orden de la página. Antes era siempre de la portada al final: quien bajaba a una hoja esperaba a que
+//    llegaran las fotos de TODAS las anteriores.
+//  · Lo que ya se bajó queda guardado en el teléfono (public/sw.js): al volver a abrir no se pide otra vez.
 //  · Se pide el tamaño que se muestra (`?lado=`), no la foto de 1600 px; con encuadre, el vehículo entero y centrado.
 //  · Si no llega (servidor reiniciándose, señal mala) se vuelve a pedir sola: a los 2, 4 y 8 s, y otra vez cuando vuelve
-//    la conexión. Un pedido colgado suelta su turno a los 20 s (si no, 8 colgados frenaban todas las fotos).
+//    la conexión del teléfono o la del servidor. Un pedido colgado suelta su turno a los 20 s (si no, 8 colgados frenaban todas las fotos).
 //  · Mientras la foto no llegó (o espera un reintento), la <img> lleva data-espera: el PDF la espera en vez de dibujar un
 //    recuadro gris.
 // Revisado en la auditoría del 2026-12-05 (revisores independientes de React y de fallas silenciosas).
@@ -15,14 +17,34 @@ const FOTOS_A_LA_VEZ = 8
 const TURNO_MAXIMO_MS = 20000
 const REINTENTOS = 3
 let enCurso = 0
-const esperando: (() => void)[] = []
-function pedirTurno(): Promise<void> {
+let esperando: { el: Element | null; seguir: () => void }[] = []
+/** El catálogo avisa con este evento que volvió a hablar con el servidor: las fotos que fallaron se piden otra vez. */
+export const SERVIDOR_CONECTADO = 'ap-servidor-conectado'
+
+/** Distancia (px) del recuadro a la pantalla: 0 si se ve. Lo que no ocupa lugar (oculto, ya quitado) va al final. */
+export function distanciaAPantalla(r: { top: number; bottom: number; width: number } | undefined, alto: number): number {
+  return !r || !r.width ? Infinity : Math.max(0, r.top - alto, -r.bottom)
+}
+/** La fila de la más cercana a la más lejana; a igual distancia, como estaban. Cada distancia se mide una sola vez. */
+export function porCercania<T>(fila: T[], distancia: (x: T) => number): T[] {
+  return fila.map((x) => ({ x, d: distancia(x) })).sort((a, b) => (a.d === b.d ? 0 : a.d < b.d ? -1 : 1)).map(({ x }) => x)
+}
+// Medir obliga al navegador a recalcular la página: hacerlo por cada foto que termina duplicaba la espera con 600 fotos
+const REORDENAR_MS = 250
+let ordenada = -Infinity
+function pedirTurno(el: Element | null): Promise<void> {
   if (enCurso < FOTOS_A_LA_VEZ) { enCurso++; return Promise.resolve() }
-  return new Promise((ok) => esperando.push(() => { enCurso++; ok() }))
+  return new Promise((ok) => esperando.push({ el, seguir: () => { enCurso++; ok() } }))
 }
 function soltarTurno() {
   enCurso = Math.max(0, enCurso - 1)
-  esperando.shift()?.()
+  if (!esperando.length) return
+  if (performance.now() - ordenada > REORDENAR_MS) {
+    // El recuadro y no la <img>: con encuadre, la imagen es más grande que lo que se ve
+    esperando = porCercania(esperando, (x) => distanciaAPantalla(x.el?.parentElement?.getBoundingClientRect(), innerHeight))
+    ordenada = performance.now()
+  }
+  esperando.shift()!.seguir()
 }
 
 /**
@@ -83,7 +105,7 @@ export function FotoServidor({ src, alt, lado, escala = 2, perezosa = false, enc
   useEffect(() => {
     if (!conCola || !url) return
     let vivo = true
-    void pedirTurno().then(() => {
+    void pedirTurno(ref.current).then(() => {
       if (!vivo) { soltarTurno(); return }
       turno.current = true
       setTurnoDe(url)
@@ -94,11 +116,13 @@ export function FotoServidor({ src, alt, lado, escala = 2, perezosa = false, enc
 
   useEffect(() => { setIntento(0); setEstado('cargando') }, [src])
   useEffect(() => () => clearTimeout(reintento.current), [])
-  // Al volver la conexión, las que fallaron se piden otra vez (antes quedaban rotas hasta recargar)
+  // Al volver la conexión del teléfono o la del servidor, las que fallaron (solo esas) se piden otra vez. Un corte del
+  // servidor o del túnel no cambia la señal del teléfono: sin su aviso quedaban rotas hasta recargar.
   useEffect(() => {
     const alVolver = () => setEstado((e) => { if (e === 'fallo') { setIntento((x) => x + 1); return 'reintentando' } return e })
     window.addEventListener('online', alVolver)
-    return () => window.removeEventListener('online', alVolver)
+    window.addEventListener(SERVIDOR_CONECTADO, alVolver)
+    return () => { window.removeEventListener('online', alVolver); window.removeEventListener(SERVIDOR_CONECTADO, alVolver) }
   }, [])
 
   const mostrar = !conCola ? url : turnoDe === url ? url : ''

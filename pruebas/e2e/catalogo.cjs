@@ -58,11 +58,22 @@ const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-
     await subir.uploadFile(...[1, 2, 3, 4].map((i) => path.resolve(__dirname, `fotos/prueba-${i}.jpg`)))
     await p.waitForFunction(() => document.querySelectorAll('.miniaturas li').length === 4, { timeout: 20000 })
     exigir((await texto('.miniaturas li.principal')).includes('Principal'), '4 fotos a la vez: la primera es la principal')
-    // Por su identificador: la dirección cambia sola cuando llega la foto mejorada
-    const tercera = await p.$eval('.miniaturas li:nth-child(3) img', (i) => /[0-9a-f]{32}/.exec(i.src)?.[0] ?? i.src)
+    // Por su CONTENIDO (SHA-256): mientras se sube, la foto pasa de ser un archivo del teléfono a tener el identificador del
+    // servidor, y comparar por identificador daba por distinta a la misma foto según el momento del toque
+    const huellaDe = (selector) => p.evaluate(async (sel, placa) => {
+      const src = document.querySelector(sel)?.src ?? ''
+      const id = /\/fotos\/[A-Z0-9]+\/([0-9a-f]{32})/.exec(src)?.[1]
+      const c = JSON.parse(localStorage.getItem('ap.servidor'))
+      if (id) return (await (await fetch(`${c.url}/fotos/${placa}`, { headers: { 'X-Clave': c.clave } })).json()).find((f) => f.id === id)?.sha256 ?? ''
+      if (!src) return ''
+      return [...new Uint8Array(await crypto.subtle.digest('SHA-256', await (await fetch(src)).arrayBuffer()))].map((x) => x.toString(16).padStart(2, '0')).join('')
+    }, selector, AUTO).catch(() => '')
+    const tercera = await huellaDe('.miniaturas li:nth-child(3) img')
+    exigir(/^[0-9a-f]{64}$/.test(tercera), 'se identifica la tercera foto por su contenido')
     await p.evaluate(() => document.querySelectorAll('.miniaturas li')[2].querySelector('button[aria-label="Hacer principal"]').click())
-    await p.waitForFunction((s) => document.querySelector('.miniaturas li.principal img')?.src.includes(s), { timeout: 5000 }, tercera)
-      .then(() => exigir(true, '«Hacer principal» cambia la foto de la ficha'), () => exigir(false, '«Hacer principal» cambia la foto de la ficha'))
+    let principal = ''
+    for (const fin = Date.now() + 5000; principal !== tercera && Date.now() < fin;) { principal = await huellaDe('.miniaturas li.principal img'); if (principal !== tercera) await new Promise((r) => setTimeout(r, 100)) }
+    exigir(principal === tercera, '«Hacer principal» cambia la foto de la ficha')
     await p.waitForFunction(() => document.querySelector('.h-foto:not(.sin-foto) img') && document.querySelector('.h-galeria'), { timeout: 15000 })
     exigir((await p.$$('.h-galeria .h-fotos figure')).length === 3, 'hoja de fotos con las otras 3 (detrás de su ficha)')
     exigir((await p.evaluate((a) => [...document.querySelectorAll('.h-ficha')].find((h) => h.textContent.includes(a)).textContent, AUTO)).includes('+3 fotos en la hoja siguiente'), 'la ficha avisa que hay más fotos')

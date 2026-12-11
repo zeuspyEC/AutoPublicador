@@ -17,7 +17,7 @@ const python = [join(RAIZ, 'servidor-local/.venv/Scripts/python.exe'), join(RAIZ
 // Pruebas de punta a punta con un servidor de prueba en esta misma computadora. Las de placas y catálogo consultan el SRI,
 // la ATM y la AMT de verdad: si esas páginas no responden, fallan.
 const E2E = ['catalogo-servidor', 'sincronia', 'migracion', 'catalogo', 'catalogo-casos', 'catalogo-historial', 'placas', 'placas-historial', 'tiempo-real',
-  'amt-app', 'apariencia', 'sin-conexion']
+  'amt-app', 'apariencia', 'sin-conexion', 'carpeta', 'fotos-guardadas', 'fotos-subiendo', 'catalogo-lento']
 
 const pasos = [
   ['Tipos (TypeScript)', 'npx', ['tsc', '-b']],

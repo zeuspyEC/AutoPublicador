@@ -1819,6 +1819,10 @@ class Automatizacion(AioHTTPTestCase):
         r = await self.client.get(url + "&lado=120")
         self.assertEqual(r.status, 200)
         self.assertLess(len(await r.read()), alm.ruta_procesada("ABC1234", con_persona["id"]).stat().st_size)
+        # Solo la versión vigente se puede guardar sin volver a preguntar; sin versión o con otra, nunca
+        self.assertIn("immutable", r.headers["Cache-Control"])
+        for otra_version in (url.split("?")[0], url.split("?")[0] + "?v=000000000000", url.split("?")[0] + "?v="):
+            self.assertEqual((await self.client.get(otra_version)).headers["Cache-Control"], "no-cache")
 
     async def test_memoria_del_telefono(self):
         """Sin trabajo se sueltan todos los modelos; con poca memoria no se empieza una foto; en la PC no cambia nada."""

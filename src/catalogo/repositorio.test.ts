@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { UNIDAD_VACIA, type Unidad } from './inventario'
-import { camposDistintos, combinar, conProgreso, fotosDetenidas, type Procesamiento, resumenMarketplace, type Foto } from './repositorio'
+import { aplicarCambioFotos, camposDistintos, combinar, conProgreso, fotosDetenidas, type Procesamiento, resumenMarketplace, type Foto } from './repositorio'
 
 const u = (cambios: Partial<Unidad> = {}): Unidad => ({ ...UNIDAD_VACIA, placa: 'TST4567', precio: 5000, agregado: '2026-11-29T00:00:00Z', ...cambios })
 
@@ -71,6 +71,27 @@ describe('fotos para Marketplace (v0.35): solo cuentan como listas las que el se
     expect(con[1]).toBe(fotos[1])
     expect(conProgreso(fotos, 'c', paso)).toBe(fotos)
     expect(conProgreso(fotos, 'no-existe', paso)).toBe(fotos)
+  })
+})
+
+describe('fotos en la cola que el servidor ya guardó (RC-13)', () => {
+  const servidor = (id: string, sha256: string): Foto => ({ id, placa: 'TST4567', orden: 0, url: `/${id}`, sha256, estado: 'verificada' })
+  const enCola = (id: string, sha256: string): { tipo: 'foto'; foto: Foto } => ({ tipo: 'foto', foto: { id, placa: 'TST4567', orden: 999, url: 'blob:x', sha256, estado: 'subiendo' } })
+  const ver = (del: Foto[], ...cambios: Parameters<typeof aplicarCambioFotos>[1][]) => {
+    const ya = new Map<string, string>()
+    return cambios.reduce((l, c) => aplicarCambioFotos(l, c, ya), del).map((f) => f.id)
+  }
+  it('el aviso del servidor llega antes que el fin de la subida: la foto sale una sola vez y las demás no se corren', () => {
+    expect(ver([servidor('s1', 'A')], enCola('c1', 'A'), enCola('c2', 'B'), enCola('c3', 'C'))).toEqual(['s1', 'c2', 'c3'])
+  })
+  it('«Hacer principal» y «Quitar» pedidos con el identificador de la cola valen para la foto ya guardada', () => {
+    const dos = [servidor('s1', 'A'), servidor('s2', 'B')]
+    expect(ver(dos, enCola('c2', 'B'), { tipo: 'ordenar', ids: ['c2', 's1'] })).toEqual(['s2', 's1'])
+    expect(ver(dos, enCola('c2', 'B'), { tipo: 'borrarFoto', id: 'c2' })).toEqual(['s1'])
+  })
+  it('fotos distintas, o sin huella para compararlas, nunca se esconden', () => {
+    expect(ver([servidor('s1', 'A')], enCola('c1', 'Z'), enCola('c2', ''))).toEqual(['s1', 'c1', 'c2'])
+    expect(ver([], enCola('c1', 'A'), enCola('c2', 'A'))).toEqual(['c1', 'c2'])
   })
 })
 

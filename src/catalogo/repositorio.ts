@@ -76,6 +76,8 @@ export interface Datos { unidades: Unidad[]; fotos: Record<string, Foto[]> }
 export interface Repositorio {
   tipo: 'local' | 'servidor'
   cargar(): Promise<Datos>
+  /** Solo con servidor: la copia de este teléfono, sin esperar a la red (null = todavía no hay). */
+  copia?(): Promise<Datos | null>
   guardar(u: Unidad): Promise<void>
   borrar(placa: string): Promise<void>
   subirFotos(placa: string, archivos: Blob[]): Promise<Foto[]>
@@ -171,7 +173,8 @@ async function enAlmacen<T>(almacen: string, modo: IDBTransactionMode, f: (s: ID
     const t = db.transaction(almacen, modo)
     const r = f(t.objectStore(almacen))
     t.oncomplete = () => { ok((r ? r.result : undefined) as T); db.close() }
-    t.onerror = () => { mal(t.error); db.close() }
+    // «abort» también: sin espacio al confirmar no hay «error», y quien guardaba esperaba para siempre sin avisar (RC-19)
+    t.onerror = t.onabort = () => { mal(t.error ?? new Error('El teléfono no pudo guardar el cambio')); db.close() }
   })
 }
 const enBase = <T,>(modo: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest | void) => enAlmacen<T>(IMAGENES, modo, f)
@@ -307,6 +310,22 @@ const ordenarSegun = (fotos: Foto[], ids: string[]) =>
   [...fotos].sort((a, b) => (ids.indexOf(a.id) < 0 ? 999 : ids.indexOf(a.id)) - (ids.indexOf(b.id) < 0 ? 999 : ids.indexOf(b.id)))
 let secuencia = 0
 
+/** Un cambio de fotos que espera en la cola de este teléfono. */
+export type CambioFotos = { tipo: 'foto'; foto: Foto } | { tipo: 'borrarFoto'; id: string } | { tipo: 'ordenar'; ids: string[] }
+
+/** Las fotos de un vehículo como las ve este teléfono: las del servidor con un cambio de la cola encima. «ya» recuerda, entre un
+ *  cambio y otro, las fotos de la cola que el servidor YA guardó: su aviso llega antes de que la cola se entere, y sin esto la misma
+ *  foto salía dos veces por un instante, las demás se corrían y un toque caía en otra (RC-13). */
+export function aplicarCambioFotos(fotos: Foto[], c: CambioFotos, ya: Map<string, string>): Foto[] {
+  const deVerdad = (id: string) => ya.get(id) ?? id
+  if (c.tipo === 'borrarFoto') return fotos.filter((f) => f.id !== deVerdad(c.id))
+  if (c.tipo === 'ordenar') return ordenarSegun(fotos, c.ids.map(deVerdad))
+  const guardada = c.foto.sha256 ? fotos.find((f) => f.estado === 'verificada' && f.sha256 === c.foto.sha256) : undefined
+  if (!guardada) return [...fotos, c.foto]
+  ya.set(c.foto.id, guardada.id)
+  return fotos
+}
+
 export function repositorioServidor(c: ConfigServidor): Repositorio {
   const base = c.url.replace(/\/+$/, '')
   const cliente = crypto.randomUUID()
@@ -316,6 +335,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   let alEstadoUI: ((e: EstadoConexion) => void) | null = null
   let espejo: Espejo | null = null
   let procesando = false, otraVez = false, enVuelo: string | null = null
+  let enviados = 0 // cambios de la cola que el servidor ya aceptó en esta sesión
   let estado: EstadoConexion = 'conectando'
   // El servidor del teléfono tiene un contrato ANTERIOR al de esta app (p. ej., se publicó la app y el servidor aún no se
   // actualizó): la cola espera guardada en el teléfono en vez de mandar algo que ese servidor no entiende
@@ -349,27 +369,48 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   async function fijarFotos(placa: string, fotos: Foto[]) { const e = await espejoActual(); e.fotos[placa] = fotos; await escribirEspejo(e) }
 
   // ── cola ──
+  // Fotos que este teléfono subió: identificador en la cola → en el servidor. La pantalla puede mostrar el de la cola un momento
+  // más, y un toque en ese momento («Quitar», «Hacer principal») tiene que valer para la foto ya guardada (RC-14)
+  const guardadas = new Map<string, string>()
+  const idReal = (id: string) => guardadas.get(id) ?? id
   // También lo que quedó en cola con la dirección ANTERIOR de la misma puerta (la app la renombra sola): no queda varado
   const deEsteServidor = (o: Operacion) => o.servidor === base || mismaPuertaConOtroNombre(o.servidor)
   const opsDe = async () => (await enAlmacen<Operacion[]>(COLA, 'readonly', (s) => s.getAll()).catch(() => [] as Operacion[]))
     .filter(deEsteServidor).map((o) => (o.servidor === base ? o : { ...o, servidor: base })).sort((a, b) => a.orden - b.orden)
   const ponerOp = (o: Operacion) => enAlmacen(COLA, 'readwrite', (s) => s.put(o))
   const quitarOp = (id: string) => enAlmacen(COLA, 'readwrite', (s) => s.delete(id))
+  /** Toma un cambio para enviarlo: en UN solo paso lee el que está AHORA en la cola y lo marca (desde ahí su contenido ya no
+   *  cambia). Entre leer la lista y enviar, la persona pudo quitarlo o cambiarlo: si ya no está, no se envía; si cambió, sale lo
+   *  último. Antes se volvía a escribir la copia leída: una foto recién quitada se subía igual y una edición se perdía (RC-17). */
+  async function tomarOp(id: string): Promise<Operacion | undefined> {
+    let tomada: Operacion | undefined
+    await enAlmacen(COLA, 'readwrite', (s) => {
+      const r = s.get(id) as IDBRequest<Operacion | undefined>
+      r.onsuccess = () => {
+        if (!r.result) return
+        tomada = { ...r.result, servidor: base, enviada: true }
+        s.put(tomada)
+      }
+    })
+    return tomada
+  }
   const nueva = (placa: string) => ({ id: crypto.randomUUID(), servidor: base, placa, orden: Date.now() * 1000 + (secuencia++ % 1000), intentos: 0 })
 
   /** El catálogo como lo ve este teléfono: lo del servidor con los cambios aún en la cola encima. */
   async function superponer(e: Espejo, ops?: Operacion[]): Promise<Datos> {
     const unidades = new Map(e.unidades.map((u) => [u.placa, u]))
     const fotos: Record<string, Foto[]> = Object.fromEntries(Object.entries(e.fotos).map(([p, l]) => [p, l.map((f) => ({ ...absoluta(f), estado: 'verificada' as const }))]))
+    const ya = new Map<string, string>()
+    const cambiar = (placa: string, c: CambioFotos) => { fotos[placa] = aplicarCambioFotos(fotos[placa] ?? [], c, ya) }
     for (const o of ops ?? await opsDe()) {
       if (o.rechazo) continue // no aceptado: se ve lo del servidor; el cambio espera en «No aceptados»
       if (o.tipo === 'guardar') { if (!o.conflicto) unidades.set(o.placa, o.unidad) }
       else if (o.tipo === 'borrar') { unidades.delete(o.placa); delete fotos[o.placa] }
       else if (o.tipo === 'foto') {
-        ;(fotos[o.placa] ??= []).push({ id: o.id, placa: o.placa, orden: 999, url: urlDeFoto(o.id, o.blob), sha256: o.sha256, huella: o.huella, estado: enVuelo === o.id ? 'subiendo' : 'pendiente' })
-      } else if (o.tipo === 'borrarFoto') fotos[o.placa] = (fotos[o.placa] ?? []).filter((f) => f.id !== o.foto)
+        cambiar(o.placa, { tipo: 'foto', foto: { id: o.id, placa: o.placa, orden: 999, url: urlDeFoto(o.id, o.blob), sha256: o.sha256, huella: o.huella, estado: enVuelo === o.id ? 'subiendo' : 'pendiente' } })
+      } else if (o.tipo === 'borrarFoto') cambiar(o.placa, { tipo: 'borrarFoto', id: o.foto })
       else if (o.tipo === 'encuadre') continue
-      else fotos[o.placa] = ordenarSegun(fotos[o.placa] ?? [], o.ids)
+      else cambiar(o.placa, { tipo: 'ordenar', ids: o.ids })
     }
     return { unidades: [...unidades.values()].map(normalizarUnidad), fotos }
   }
@@ -392,10 +433,13 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     }
   }
 
-  /** Una foto de la cola ya está en el servidor: en los cambios de orden en cola, su identificador pasa a ser el del servidor. */
-  async function ajustarOrden(placa: string, idCola: string, idServidor: string) {
+  /** Una foto de la cola ya está en el servidor: en los cambios que la nombran (orden, quitarla) pasa a llevar el identificador del servidor. */
+  async function ajustarIdFoto(placa: string, idCola: string, idServidor: string) {
+    guardadas.set(idCola, idServidor)
     for (const q of await opsDe()) {
-      if (q.tipo === 'ordenar' && q.placa === placa && q.ids.includes(idCola)) await ponerOp({ ...q, ids: q.ids.map((i) => (i === idCola ? idServidor : i)) })
+      if (q.placa !== placa) continue
+      if (q.tipo === 'ordenar' && q.ids.includes(idCola)) await ponerOp({ ...q, ids: q.ids.map(idReal) })
+      else if (q.tipo === 'borrarFoto' && q.foto === idCola) await ponerOp({ ...q, foto: idServidor })
     }
   }
 
@@ -469,7 +513,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       }
       await comprobar(r)
       const subida = await r.clone().json().catch(() => null)
-      if (subida?.id) { await ajustarQuitar(o.placa, { foto: String(subida.id) }); await ajustarOrden(o.placa, o.id, String(subida.id)) }
+      if (subida?.id) { await ajustarQuitar(o.placa, { foto: String(subida.id) }); await ajustarIdFoto(o.placa, o.id, String(subida.id)) }
     } else if (o.tipo === 'borrarFoto') {
       const r = await pedirCrudo(`/fotos/${o.placa}/${o.foto}`, { method: 'DELETE', headers: cab })
       await comprobar(r, true)
@@ -526,13 +570,15 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       for (;;) {
         const ops = await opsDe()
         const enConflicto = new Set(ops.filter((o) => o.tipo === 'guardar' && o.conflicto).map((o) => o.placa))
-        const o = ops.find((x) => !x.rechazo && !enConflicto.has(x.placa) && !saltar.has(x.placa))
-        if (!o) break
-        enVuelo = o.id
-        if (!o.enviada) await ponerOp({ ...o, enviada: true }) // desde aquí su contenido ya no cambia
+        const siguiente = ops.find((x) => !x.rechazo && !enConflicto.has(x.placa) && !saltar.has(x.placa))
+        if (!siguiente) break
+        enVuelo = siguiente.id
+        const o = await tomarOp(siguiente.id).catch((e: Error) => { enVuelo = null; throw e })
+        if (!o) { enVuelo = null; continue } // se quitó mientras tanto
         if (o.tipo === 'foto') alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
         try {
           await enviar(o)
+          enviados++
           if (estado === 'sin-conexion') fijarEstado('conectado') // la red volvió aunque el tiempo real no se haya cortado
         } catch (e) {
           if (e instanceof ErrorRed) { fijarEstado('sin-conexion'); break }
@@ -584,7 +630,14 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
 
   return {
     tipo: 'servidor',
+    async copia() {
+      const m = espejo ?? await leerEspejo()
+      if (!m) return null
+      espejo ??= m // si la respuesta del servidor llegó mientras se leía, manda ella
+      return superponer(espejo)
+    },
     async cargar() {
+      const antes = enviados
       try {
         const d = await pedir<{ unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta?: number; generacion?: string }>('/catalogo')
         espejo = { clave: base, unidades: d.unidades, fotos: d.fotos, hasta: d.hasta ?? 0, guardado: '', generacion: d.generacion }
@@ -598,7 +651,9 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         fijarEstado(e instanceof ErrorReintentable && (e.estado === 401 || e.estado === 429) ? 'clave-incorrecta' : 'sin-conexion')
       }
       const datos = await superponer(espejo)
-      void procesar()
+      // Si un cambio de este teléfono llegó al servidor mientras se esperaba la respuesta, ella puede ser anterior a ese cambio
+      // y lo mostraría deshecho (los avisos de cambios propios no se atienden): se pide lo ocurrido desde entonces
+      void (enviados === antes ? procesar() : sincronizar())
       return datos
     },
     async guardar(u) {
@@ -633,14 +688,14 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     async borrarFoto(placa, id) {
       const enCola = (await opsDe()).find((o) => o.tipo === 'foto' && o.id === id)
       if (enCola && enCola.id !== enVuelo) { await quitarOp(id); soltarFoto(id) }
-      else await ponerOp({ ...nueva(placa), tipo: 'borrarFoto', foto: id })
+      else await ponerOp({ ...nueva(placa), tipo: 'borrarFoto', foto: idReal(id) })
       await procesar()
       return fotosVista(placa)
     },
     async ordenarFotos(placa, ids) {
       // También las fotos que aún se están subiendo (p. ej., «Hacer principal» de una recién agregada): al subirse cada
-      // una, su identificador de la cola se cambia por el del servidor en este orden (ajustarOrden)
-      await ponerOp({ ...nueva(placa), tipo: 'ordenar', ids })
+      // una, su identificador de la cola se cambia por el del servidor en este orden (ajustarIdFoto)
+      await ponerOp({ ...nueva(placa), tipo: 'ordenar', ids: ids.map(idReal) })
       await procesar()
       return fotosVista(placa)
     },

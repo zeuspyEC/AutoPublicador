@@ -67,6 +67,9 @@ GitHub no publica si fallan las pruebas del servidor.
 | **Servidor del negocio** (teléfono-servidor) | Vehículos (`unidades`), fotos (`fotos`, con `sha256`, `huella` y `origen`), historial de cambios (`cambios`), caché de consultas; archivos de fotos; clave de la app; ajustes; usuarios del panel (hash scrypt); secreto de la puerta; respaldos | SQLite `autopublicador.db` + `datos/fotos/<placa>/<id>.jpg` + `clave.txt` (600) + `ajustes.conf` + `admin/usuarios.json` + `puerta.conf` (600) + `respaldos/` | Solo con los respaldos (ver §5) |
 | **Puerta** (Worker de Cloudflare) | La dirección del túnel vigente y el secreto de registro. **No** guarda vehículos, fotos ni la clave de la app | KV + secreto del Worker | Nada del negocio vive ahí |
 
+**Además (desde v0.38):** cada teléfono guarda las fotos del catálogo al tamaño que muestra (almacén `ap-fotos` del trabajador sin conexión, hasta 1500;
+RC-15); se borran solas al quitarlas del catálogo.
+
 **Además (desde v0.28):** cada navegador guarda las hojas del PDF ya dibujadas en IndexedDB (`ap.pdf`, hasta 200, por la
 huella de su HTML); se pueden borrar sin perder nada (se vuelven a dibujar). El servidor guarda las versiones reducidas de
 las fotos en `~/autopublicador/fotos-reducidas/` (fuera de `datos`: no entran en respaldos; se regeneran solas).
@@ -443,7 +446,7 @@ Defectos de la versión actual:
 | `region` | LaMa ve al menos 384 px | Más nítido, no más fiel: con 40 huecos de verdad conocida el error pasa de 18,2 a 18,8 | No |
 | `silueta` | Junto a un vehículo decide la silueta y no la caja | Sola no borra a nadie más y pierde un borrado en C20: la comprobación cree perdido un vehículo intacto | No |
 | `silueta2` | Lo anterior, sin dar por perdido un objeto cuya silueta se restauró byte a byte | En 28 fotos (incluidas las 12 del catálogo donde podía cambiar algo) cambian 2: C16 borra a una persona más; en C20 borra a una y deja de borrar a otra. Quedan manchas leves en la columna | Sustituida por `silueta3` |
-| `silueta3` | `silueta`, comparando en la validación con el vehículo confirmado (RC-01, §11) | 28 fotos: cambian 3 (C16, C20 y C21) y en las 3 se borra a la persona que quedaba. En C20 se deja de borrar a otra | **Candidata principal**; faltan las 317 por tandas |
+| `silueta3` | `silueta`, comparando en la validación con el vehículo confirmado (RC-01, §11) | 28 fotos: cambian 3 (C16, C20 y C21) y en las 3 se borra a la persona que quedaba. En C20 se deja de borrar a otra | **Candidata principal**, sin integrar: las 11 que faltaban salieron idénticas (§10.6) |
 | `mismo` | El vehículo protegido, visto cortado de cerca, no cuenta como otro vehículo | Borra a más personas, pero **elimina la antena del vehículo en C11** y deja una mano y tela en C6 | **Descartada** |
 
 Lo que enseñó `mismo`: el veto que parecía un error estaba evitando daños. Más personas borradas no es una mejora.
@@ -464,8 +467,11 @@ borrado se tomó por persona nueva. Lo que falta es lo contrario: la gorra de C1
 ### 10.6 Qué sigue, en orden
 
 0. FOT-31 (RC-01 y RC-02): **no hace falta repetir las 317.** El cambio solo actúa en dos sitios: la persona `juntoVehiculo` y la validación tras un
-   borrado. Según el registro de las 317, eso ocurre en 35 fotos; 24 ya están probadas (entre ellas las 12 con `juntoVehiculo`) y faltan 11. El
-   2026-12-10 no se pudieron correr: la PC tenía 1,3-1,5 GB libres y el banco exige 1,9. Se retoma con `tanda.py` y `pendientes-silueta3.txt`.
+   borrado. Según el registro de las 317, eso ocurre en 35 fotos. Las 24 primeras incluyen las 12 con `juntoVehiculo`; las 11 restantes se corrieron el
+   2026-12-10 con las dos versiones, una vez con la caché del banco y otra desde cero: **0 píxeles distintos y las mismas decisiones en las 11**, miradas
+   una por una. Ninguna queda peor. Falta que el dueño decida sobre C20 (borra a una persona y deja a otra) antes de integrar.
+   Defecto visto en las dos versiones: en C22 hay dos personas juntas, se borra una y queda la pierna de la otra. Cae fuera del encuadre, así que no
+   sale en la foto final, pero el registro la cuenta como bien borrada: es el tipo de resto que debe atrapar FOT-29.
 1. FOT-25: proteger también los vehículos que vio una sola mirada. Se aplica la regla ya dada («tampoco elimines vehículos»); medir cuántos borrados buenos cuesta.
 2. FOT-29: si lo borrado toca una pieza fina pegada al vehículo, o queda un resto junto a la silueta, conservar la original y marcarla.
 3. FOT-30: control de calidad del relleno, solo si separa los buenos de los malos en estos casos.
@@ -501,7 +507,7 @@ ninguna comprobación. **Preguntar siempre qué etapa dio la primera salida inco
 
 | ID | Problema | Causa raíz | Causas descartadas | Versiones | Solución y prueba | Estado | No repetir |
 |---|---|---|---|---|---|---|---|
-| RC-01 | Persona bien borrada que reaparece | La validación compara con la caja equivocada (§11.1) | Detección, silueta y relleno | La comparación viene de la v0.37 | `silueta3`: 28 fotos, 3 mejoran | Probada | Añadir excepciones a la validación sin ver qué compara |
+| RC-01 | Persona bien borrada que reaparece | La validación compara con la caja equivocada (§11.1) | Detección, silueta y relleno | La comparación viene de la v0.37 | `silueta3`: en las 35 fotos donde actúa, 3 cambian y mejoran (C20 con reparo) | Probada, sin integrar | Añadir excepciones a la validación sin ver qué compara |
 | RC-02 | Persona junto a un vehículo que no se intenta borrar | Decide la **caja** del vehículo, que incluye el espacio a su alrededor; nació en la v5F, en silencio, y la v0.38 solo le puso nombre | Detección | v5F a v0.38 | Decidir con la silueta; va junto con RC-01 | Probada | Descartar sin anotar el motivo |
 | RC-03 | Persona vetada porque el mismo vehículo, visto cortado de cerca, cuenta como otro | Cierta, pero el veto también **protege** piezas que la silueta no incluye | | v5F a v0.38 | `mismo`: borra a más, pero elimina una antena (C11) y deja restos (C6) | **Descartada** | Quitar este veto sin proteger antes las piezas finas |
 | RC-04 | Desaparece un auto estacionado detrás de una persona (C11) | Una sola mirada lo ve, así que ni se protege ni se echa en falta | Relleno | v5F a v0.38 | FOT-25 | Abierta | Dar por bueno «0 píxeles cambiados»: se mide con la misma silueta que protege |
@@ -513,6 +519,13 @@ ninguna comprobación. **Preguntar siempre qué etapa dio la primera salida inco
 | RC-10 | La caché se intentaba borrar entera si su base no se podía abrir | `CacheFotos` atrapaba `sqlite3.DatabaseError`, la familia de **todos** los errores de SQLite: ocupada, solo lectura, sin espacio o sin permiso contaban como «dañada». Windows impedía el borrado; Android y Linux no lo impiden | Base dañada: estaba íntegra | Rama 0.38 (la 0.37 no tiene caché) | Decide el código del error (`SQLITE_CORRUPT`, `SQLITE_NOTADB`). 5 pruebas con bloqueo real; 4 fallan con el código anterior | Aplicada 0.38 (sin publicar); falta el S7 | Atrapar la familia entera de errores y actuar como si fuera uno solo |
 | RC-11 | Fotos finales de la caché que nadie controla | Al empezar otra base se borraban sus filas y no los JPEG: no contaban en el límite de 600 MB ni se iban al quitar la foto del catálogo | | Rama 0.38 | Al abrir la base se quitan las que no tienen fila; la foto del vehículo no se toca. Con prueba | Aplicada 0.38 (sin publicar); falta el S7 | Borrar el índice sin lo que el índice controla |
 | RC-12 | El flujo de GitHub de la 0.38 no era YAML válido: GitHub lo habría rechazado entero, sin probar ni publicar | `--only-binary=:all: -r` sin comillas: «: » abre otra clave. Entró con el arreglo de RC-09 y no se notó porque nada se ha subido | | Rama 0.38 (el de producción es válido, comprobado) | Comillas, lectura con un analizador de YAML y una prueba en `contrato.test.ts` que falla si vuelve | Aplicada 0.38 (sin publicar); falta correrlo en GitHub | Dar por bueno un flujo que ningún programa ha leído |
+| RC-13 | Al subir varias fotos, una sale dos veces por 60-150 ms, las demás se corren y un toque cae en otra | El aviso del servidor llega antes de que la cola del teléfono sepa que esa foto ya se guardó | Prueba mal escrita: 2 de 5 corridas fallaban con la app de verdad | Todas, también la 0.37 | La foto de la cola con el mismo contenido (SHA-256) que una ya guardada no se suma. 3 unitarias y `fotos-subiendo.cjs` | Aplicada 0.38 (sin publicar) | Juntar dos listas sin preguntar si hablan de lo mismo |
+| RC-14 | «Quitar» y «Hacer principal» sobre una foto que se está subiendo no hacían nada | El toque llevaba el identificador de la cola y al guardarse la foto pasa a tener el del servidor | | Todas | El cambio en cola se traduce al identificador real. `fotos-subiendo.cjs`: 8 de 8 comprobaciones fallaban antes | Aplicada 0.38 (sin publicar) | Guardar un identificador que va a cambiar |
+| RC-15 | Al reabrir la app se vuelven a bajar las fotos, y otra vez al preparar el PDF (§13) | La app no guardaba sus fotos: dependía de la caché de Android, que en la app instalada puede ser de 20 MB. El catálogo pesa 43 | La 0.38, la caché SQLite y el procesado automático: la 0.37 mide lo mismo. Tiempo de render: 0,5 s | Siempre; se volvió grave con la **v0.31.0** (encuadre): 32 → 43 MB | El trabajador sin conexión guarda cada foto al tamaño mostrado. `fotos-guardadas.cjs` falla con la app anterior | Aplicada 0.38 (sin publicar); falta medirla en el celular del dueño | Confiar en una caché ajena sin saber cuánto le cabe |
+| RC-16 | Tras un corte del servidor o del túnel, las fotos quedan rotas hasta recargar; y quien baja a una hoja espera las de todas las anteriores (§13) | Agotados los 3 reintentos, solo se reintentaba si volvía la señal **del teléfono**. Y los turnos se daban de la portada al final | | Desde la v0.29.0 (reintentos) y la v0.30.0 (turnos) | Al volver a hablar con el servidor se piden solo las que fallaron; el turno es de la foto más cercana a la pantalla | Aplicada 0.38 (sin publicar) | Suponer que el único corte posible es el del teléfono |
+| RC-17 | «Quitar» se pierde: la foto vuelve sola. Con el mismo hueco, una edición podía perderse y un vehículo quitado, revivir | Entre leer la cola y marcar el cambio para enviarlo, el envío **reescribía** la copia que había leído | Repetir hasta que pase: con 14 momentos no aparecía; hubo que ensanchar la ventana | Todas | Tomar un cambio es un solo paso sobre la cola (`tomarOp`): si ya no está, no se envía; si cambió, sale lo último. Antes: 2 de 12 en el relevo entre fotos; después, 0 de 12 | Aplicada 0.38 (sin publicar) | Leer y luego escribir lo leído, sin comprobar que siga vigente |
+| RC-18 | Si el servidor acepta la conexión pero no contesta, el catálogo tarda **más de 30 s** en aparecer | La lista esperaba la respuesta hasta darla por perdida (30 s), aunque la copia ya estaba en el teléfono. Con el servidor **apagado** el fallo es inmediato y no se notaba | Las fotos, la base del teléfono y el dibujo de las hojas | Todas; medido en la 0.37: 31,9 s | Pasados 2,5 s se ve la copia. La respuesta que llega después no deshace lo que se cambió ni pisa lo que se escribe. `catalogo-lento.cjs`: quitando cualquiera de esas dos protecciones, falla | Aplicada 0.38 (sin publicar) | Probar «sin conexión» solo con el servidor apagado |
+| RC-19 | Si el teléfono no tiene espacio, un cambio se pierde **sin aviso** | La base del teléfono avisa con `abort` y solo se escuchaba `error`: quien guardaba esperaba para siempre | | Todas | Se escuchan los dos y se avisa «No se guardó…». `fotos-guardadas.cjs` provoca ese `abort` (llenar el disco de verdad no se probó) | Aplicada 0.38 (sin publicar) | Esperar una respuesta sin prever que no llegue |
 
 ### 11.3 Plantilla
 
@@ -531,7 +544,7 @@ GitHub y la coherencia de versiones. La app, la sincronización y el PDF se cubr
 |---|---|---|
 | App | 0.37.0 (`a7707db`) | 0.38.0 |
 | Servidor | 1.9.0, conectado | 1.10.0 |
-| Contrato | 6 | 6: compatible en los dos sentidos |
+| Contrato | 6 | 6, el mismo: en la instalación aparte del S7 se actualizó de 0.37 a 0.38 y se volvió atrás sin perder datos |
 | Flujo de GitHub | Válido, pero se salta las pruebas de fotos (RC-09) | No era válido (RC-12); corregido |
 
 ### 12.2 Hallazgos
@@ -549,7 +562,8 @@ GitHub y la coherencia de versiones. La app, la sincronización y el PDF se cubr
 
 | # | Tarea | Depende de | Se acepta cuando |
 |---|---|---|---|
-| 1 | FOT-31: las 11 fotos que faltan | 1,9 GB de memoria libre en la PC | Miradas una por una, ninguna queda peor |
+| 0 | Medir la carga de fotos corregida (§13) en el celular del dueño | Publicar la 0.38 (6) | Reabrir sin bajar fotos; ninguna rota tras un corte |
+| 1 | ~~FOT-31: las 11 fotos que faltaban~~ ✔ corridas. Queda decidir si se integra `silueta3` | Decisión del dueño sobre C20 | Integrada con sus pruebas, o descartada con el motivo |
 | 2 | FOT-25: proteger vehículos que vio una sola mirada | 1 | El auto de C11 no desaparece; se sabe cuántos borrados buenos cuesta |
 | 3 | FOT-29 y FOT-30: restos, piezas finas y calidad del relleno | 2 | C2, C6, C7, C8 y C13 quedan limpias o conservan la original |
 | 4 | Flujo nuevo en una rama aparte de GitHub (PRU-10, RC-12) | Visto bueno para subir la rama | 0 pruebas obligatorias omitidas y nada publicado |
@@ -559,3 +573,63 @@ GitHub y la coherencia de versiones. La app, la sincronización y el PDF se cubr
 
 La 0.38 puede publicarse sin 1, 2 y 3: los modelos que borran personas no están instalados en producción y esas fotos quedan en «Revisar».
 **Instalar esos modelos sí debe esperar a 1, 2 y 3:** hoy ninguna versión cumple la regla de conservar la original si el borrado no queda limpio (§10.2).
+
+## 13. Carga de las fotos del catálogo (2026-12-10)
+
+El dueño mandó 8 capturas: hojas con fotos a medias, íconos de imagen rota y, al cerrar y reabrir, todo desde cero. Son de la app instalada con la
+**v0.37.0**, la publicada: no lo trajo la 0.38, que nunca se publicó.
+
+**Cómo se midió.** Las dos versiones completas, cada una con su servidor y las mismas 317 fotos reales de 26 vehículos (placas inventadas), detrás de una
+puerta local con la demora medida en producción (~1 s por foto), las fotos en otro origen y la caché limitada a 20 MB. Chrome de verdad con medidas de
+celular. Las descargas se cuentan en el servidor. Programas y resultados, fuera del repositorio: `AutoPublicador-evidencia/banco-fotos`.
+
+**Causas, por orden de daño:** RC-15 (no se guardaban las fotos) y RC-16 (rotas tras un corte; turnos sin mirar la pantalla), en §11.
+
+| Situación | v0.37.0 | Corregida |
+|---|---|---|
+| Primera apertura: primera foto · mitad · todas | 4,2 · 24,2 · 46,8 s | 2,1 · 22,9 · 45,8 s |
+| Primera apertura, bajando a una hoja del final: lo que se ve está listo en | 44,7 s | **5,9 s** |
+| Cerrar y reabrir: todas | 22,4 s y 24,4 MB otra vez | **4,1 s y 0 MB** |
+| Reabrir y dejar que prepare el PDF (60 s) | 44,6 MB; 44 de 54 hojas | **0 MB; todas** |
+| Catálogo con 2 fotos nuevas: se baja | 108 imágenes, 24,7 MB | **5 imágenes, 1,1 MB** |
+| Corte del servidor de 100 s mientras cargan | **252 de 300 rotas**, para siempre | **0 rotas**, se piden solas al volver |
+| Fotos que no terminan (sin corte) · pedidos repetidos | 0 · 0 | 0 · 0 |
+| Ocupación del procesador de la página · memoria de la app | 0,5-1 s · 7-14 MB | 0,5-1 s · 9-14 MB |
+
+**Qué cambio lo introdujo.** Dependencia de la caché de Android: desde que hay fotos en el servidor. Se volvió grave con la **v0.31.0**: el encuadre
+pide más resolución para acercar el vehículo; el mismo catálogo pasó de 32,1 a 42,9 MB y al reabrir se bajaba el doble (12,3 → 24,4 MB). El
+límite de WebView sale del código de Chromium (`net_helpers.cc`): 10 % de lo que Android reserva a la app, mínimo 20 MB.
+
+**Al revisarlo se encontró y corrigió** (2026-12-10, antes de publicar):
+
+| Situación | Antes | Después |
+|---|---|---|
+| Reabrir con 600 fotos en 60 vehículos (CPU 4 veces más lenta) | 17,5 s: la primera corrección medía **todos** los recuadros por cada foto que llegaba | 13,6 s (la 0.37, con la caché ilimitada de la PC, 14,2 s). La fila se ordena como mucho 4 veces por segundo |
+| Abrir un vehículo tras reabrir la app: fotos mejoradas | 1,8 s; 8 consultas al servidor para oír «no cambió» | 0,14 s; 0. El servidor deja guardar la mejorada **solo** si la versión de la dirección es la vigente |
+| Servidor que acepta la conexión y no contesta: se ve la lista | 31,8 s | 5,0 s (RC-18) |
+
+Memoria de la app con todo cargado: 8,3 MB y 30 MB del PDF preparado, igual que la 0.37. Tras 150 aperturas de vehículos y un minuto de reposo vuelve al
+valor inicial: no hay fuga. Con la app quieta, 0,3 s de procesador en 30 s y ningún pedido.
+
+**«Quitar» y «Hacer principal» con la foto en plena subida.** Barrido de 420 casos (PC, 11 de diciembre de 2026, de madrugada): cada acción en 14
+momentos, 5 veces por momento, mirando en cada caso 5 cosas: que la acción llegue al servidor, el orden, que cada foto siga siendo la misma, que la cola
+quede vacía y que todo siga igual al recargar.
+
+| Versión | Quitar | Hacer principal | Qué falla |
+|---|---|---|---|
+| v0.37.0 (la publicada) | 0 de 70 | 0 de 70 | Quitar: la foto vuelve, en los 14 momentos. Hacer principal: la foto cambia de identificador y, entre 1350 y 1420 ms, en 9 de 10 casos se pierde el cambio |
+| Corregida | **70 de 70** | **70 de 70** | — |
+| Corregida, con la foto esperando su turno | **70 de 70** | **70 de 70** | — |
+
+`catalogo.cjs`, la que fallaba a veces, 10 de 10 seguidas.
+
+**Reglas que quedan.** La visualización no espera a la IA (pide la foto original reducida). Una foto guardada no puede quedar vieja: su identificador
+nunca cambia de contenido. Si se quita del catálogo, su copia se borra. Hasta 1500 copias (~200 MB). Los originales del servidor no se tocan.
+
+**Lo que no se demostró.** (1) El límite exacto en el celular del dueño: no se puede leer desde fuera; el mecanismo se reprodujo en la PC. (2) Qué pasó
+a las 14:50: la puerta registró un túnel nuevo a las 14:56, lo que encaja con un corte, pero no se entró al teléfono a ver su registro. (3) La primera
+apertura sigue tardando ~46 s con todo: la pone el S7 y su conexión (~0,15 s por foto, en fila), no la app. Guardar copias en la puerta de Cloudflare la
+acortaría para cada teléfono nuevo; cambia producción y lo decide el dueño. (4) Todo lo anterior es Chrome en la PC: en la app instalada (WebView) y en el
+S7 no se midió, ni consta que el trabajador sin conexión (del que depende guardar las fotos) se haya comprobado dentro de la app instalada. Si ahí no
+funcionara, la app seguiría como hoy, sin la mejora al reabrir. Que al actualizar se conserven las fotos está probado en la PC. (5) Las
+copias comparten espacio con la cola de cambios: con el catálogo actual son ~50 MB; un teléfono lleno de verdad no se pudo simular.
