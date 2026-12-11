@@ -335,7 +335,13 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   let alEstadoUI: ((e: EstadoConexion) => void) | null = null
   let espejo: Espejo | null = null
   let procesando = false, otraVez = false, enVuelo: string | null = null
-  let enviados = 0 // cambios de la cola que el servidor ya aceptó en esta sesión
+  // Veces que este teléfono supo algo del servidor: un cambio propio que aceptó o el aviso de otro teléfono. Si cambia mientras se
+  // espera una respuesta, esa respuesta puede ser anterior y mostraría deshecho lo que ya se sabía (RC-21)
+  let novedades = 0
+  // Cambios que se están anotando en la cola: una lista que se arma en ese instante los espera; si no, salía sin ellos y
+  // borraba de la pantalla lo recién agregado (los avisos de cambios propios no se atienden, así que nada lo corregía) (RC-20)
+  let cambios = 0, anotado: Promise<unknown> = Promise.resolve()
+  const anotar = <T,>(f: () => Promise<T>): Promise<T> => { cambios++; const p = f(); anotado = Promise.allSettled([anotado, p]); return p }
   let estado: EstadoConexion = 'conectando'
   // El servidor del teléfono tiene un contrato ANTERIOR al de esta app (p. ej., se publicó la app y el servidor aún no se
   // actualizó): la cola espera guardada en el teléfono en vez de mandar algo que ese servidor no entiende
@@ -364,9 +370,9 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   async function espejoActual(): Promise<Espejo> {
     return (espejo ??= (await leerEspejo()) ?? { clave: base, unidades: [], fotos: {}, hasta: 0, guardado: '' })
   }
-  async function fijarUnidad(u: Unidad) { const e = await espejoActual(); e.unidades = [...e.unidades.filter((x) => x.placa !== u.placa), u]; await escribirEspejo(e) }
-  async function quitarUnidad(placa: string) { const e = await espejoActual(); e.unidades = e.unidades.filter((x) => x.placa !== placa); delete e.fotos[placa]; await escribirEspejo(e) }
-  async function fijarFotos(placa: string, fotos: Foto[]) { const e = await espejoActual(); e.fotos[placa] = fotos; await escribirEspejo(e) }
+  async function fijarUnidad(u: Unidad) { novedades++; const e = await espejoActual(); e.unidades = [...e.unidades.filter((x) => x.placa !== u.placa), u]; await escribirEspejo(e) }
+  async function quitarUnidad(placa: string) { novedades++; const e = await espejoActual(); e.unidades = e.unidades.filter((x) => x.placa !== placa); delete e.fotos[placa]; await escribirEspejo(e) }
+  async function fijarFotos(placa: string, fotos: Foto[]) { novedades++; const e = await espejoActual(); e.fotos[placa] = fotos; await escribirEspejo(e) }
 
   // ── cola ──
   // Fotos que este teléfono subió: identificador en la cola → en el servidor. La pantalla puede mostrar el de la cola un momento
@@ -398,11 +404,12 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
 
   /** El catálogo como lo ve este teléfono: lo del servidor con los cambios aún en la cola encima. */
   async function superponer(e: Espejo, ops?: Operacion[]): Promise<Datos> {
+    ops ??= await opsDe() // antes que las unidades: lo que sale de la cola ya está en ellas
     const unidades = new Map(e.unidades.map((u) => [u.placa, u]))
     const fotos: Record<string, Foto[]> = Object.fromEntries(Object.entries(e.fotos).map(([p, l]) => [p, l.map((f) => ({ ...absoluta(f), estado: 'verificada' as const }))]))
     const ya = new Map<string, string>()
     const cambiar = (placa: string, c: CambioFotos) => { fotos[placa] = aplicarCambioFotos(fotos[placa] ?? [], c, ya) }
-    for (const o of ops ?? await opsDe()) {
+    for (const o of ops) {
       if (o.rechazo) continue // no aceptado: se ve lo del servidor; el cambio espera en «No aceptados»
       if (o.tipo === 'guardar') { if (!o.conflicto) unidades.set(o.placa, o.unidad) }
       else if (o.tipo === 'borrar') { unidades.delete(o.placa); delete fotos[o.placa] }
@@ -413,6 +420,15 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       else cambiar(o.placa, { tipo: 'ordenar', ids: o.ids })
     }
     return { unidades: [...unidades.values()].map(normalizarUnidad), fotos }
+  }
+  /** El catálogo para dibujarlo entero: si mientras se armaba la persona tocó algo, se vuelve a armar con ese cambio (RC-20). */
+  async function alDia(): Promise<Datos> {
+    for (;;) {
+      const vistos = cambios
+      await anotado
+      const datos = await superponer(await espejoActual())
+      if (vistos === cambios) return datos
+    }
   }
   const fotosVista = async (placa: string) => (await superponer(await espejoActual())).fotos[placa] ?? []
 
@@ -523,6 +539,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       const r = await pedirCrudo(`/fotos/${o.placa}/orden`, { method: 'PUT', body: JSON.stringify({ ids: o.ids }), headers: { ...cab, 'Content-Type': 'application/json' } })
       await comprobar(r)
     }
+    novedades++ // aceptado: lo que se hubiera pedido antes puede no traerlo
     await quitarOp(o.id)
     if (o.tipo !== 'borrar') {
       await fijarFotos(o.placa, await pedir<Foto[]>(`/fotos/${o.placa}`))
@@ -578,7 +595,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         if (o.tipo === 'foto') alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
         try {
           await enviar(o)
-          enviados++
+          novedades++
           if (estado === 'sin-conexion') fijarEstado('conectado') // la red volvió aunque el tiempo real no se haya cortado
         } catch (e) {
           if (e instanceof ErrorRed) { fijarEstado('sin-conexion'); break }
@@ -604,13 +621,17 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     }
   }
 
+  type Cambios = { completo?: boolean; hasta: number; generacion?: string; unidades?: Unidad[]; borradas?: string[]; fotos?: Record<string, Foto[]> }
+  const pedirCambios = (desde: number) => pedir<Cambios>(`/catalogo/cambios?desde=${desde}`)
+
   /** Al reconectar: primero se envía lo pendiente y luego se trae SOLO lo que cambió (sincronización incremental). */
   async function sincronizar() {
     await procesar()
     const e = await espejoActual()
     if (!e.hasta) { alCambiarUI?.({ tipo: 'todo' }); return }
     try {
-      const d = await pedir<{ completo?: boolean; hasta: number; generacion?: string; unidades?: Unidad[]; borradas?: string[]; fotos?: Record<string, Foto[]> }>(`/catalogo/cambios?desde=${e.hasta}`)
+      let antes = novedades, d = await pedirCambios(e.hasta)
+      for (let n = 0; n < 3 && novedades !== antes; n++) { antes = novedades; d = await pedirCambios(e.hasta) } // respuesta vieja (RC-21)
       // El servidor se restauró a un punto (otra generación): lo de este teléfono puede tener vehículos que ya no existen
       if (d.completo || (d.generacion && e.generacion && d.generacion !== e.generacion)) { alCambiarUI?.({ tipo: 'todo' }); return }
       if (d.generacion) e.generacion = d.generacion
@@ -634,13 +655,27 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       const m = espejo ?? await leerEspejo()
       if (!m) return null
       espejo ??= m // si la respuesta del servidor llegó mientras se leía, manda ella
-      return superponer(espejo)
+      return alDia()
     },
     async cargar() {
-      const antes = enviados
+      let antes = novedades
+      const enviando = enVuelo !== null
       try {
         const d = await pedir<{ unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta?: number; generacion?: string }>('/catalogo')
-        espejo = { clave: base, unidades: d.unidades, fotos: d.fotos, hasta: d.hasta ?? 0, guardado: '', generacion: d.generacion }
+        const nuevo: Espejo = { clave: base, unidades: d.unidades, fotos: d.fotos, hasta: d.hasta ?? 0, guardado: '', generacion: d.generacion }
+        // Respuesta vieja (RC-21): antes de mostrarla se le suma solo lo ocurrido desde que el servidor la armó. Si no, lo recién
+        // quitado volvía a verse (y lo agregado desaparecía) hasta la siguiente sincronización
+        for (let n = 0; n < 3 && nuevo.hasta && novedades !== antes; n++) {
+          antes = novedades
+          const c = await pedirCambios(nuevo.hasta)
+          if (c.completo || c.generacion !== nuevo.generacion) break
+          const tocadas = new Set([...(c.unidades ?? []).map((u) => u.placa), ...(c.borradas ?? [])])
+          nuevo.unidades = [...nuevo.unidades.filter((u) => !tocadas.has(u.placa)), ...(c.unidades ?? [])]
+          for (const p of c.borradas ?? []) delete nuevo.fotos[p]
+          Object.assign(nuevo.fotos, c.fotos)
+          nuevo.hasta = c.hasta
+        }
+        espejo = nuevo
         await escribirEspejo(espejo)
       } catch (e) {
         // Sin red, servidor caído, reiniciándose o clave cambiada: se trabaja con la copia guardada (si la hay)
@@ -650,28 +685,32 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         espejo = m
         fijarEstado(e instanceof ErrorReintentable && (e.estado === 401 || e.estado === 429) ? 'clave-incorrecta' : 'sin-conexion')
       }
-      const datos = await superponer(espejo)
+      const datos = await alDia()
       // Si un cambio de este teléfono llegó al servidor mientras se esperaba la respuesta, ella puede ser anterior a ese cambio
       // y lo mostraría deshecho (los avisos de cambios propios no se atienden): se pide lo ocurrido desde entonces
-      void (enviados === antes ? procesar() : sincronizar())
+      void (novedades === antes && !enviando && enVuelo === null ? procesar() : sincronizar())
       return datos
     },
     async guardar(u) {
-      const ops = await opsDe()
-      // Varios cambios seguidos del mismo vehículo que aún NO salieron del teléfono se juntan en uno (con la versión sobre la
-      // que se empezó); si ya se intentó enviar, va una operación nueva. Uno en conflicto guarda lo último para elegir.
-      const previa = [...ops].reverse().find((o) => o.tipo === 'guardar' && o.placa === u.placa && o.id !== enVuelo && (!o.enviada || !!o.conflicto))
-      if (previa?.tipo === 'guardar') await ponerOp({ ...previa, unidad: u })
-      else {
-        const original = (await espejoActual()).unidades.find((x) => x.placa === u.placa) ?? null
-        await ponerOp({ ...nueva(u.placa), tipo: 'guardar', unidad: u, base: Number(original?.edicion ?? 0), original })
-      }
+      await anotar(async () => {
+        const ops = await opsDe()
+        // Varios cambios seguidos del mismo vehículo que aún NO salieron del teléfono se juntan en uno (con la versión sobre la
+        // que se empezó); si ya se intentó enviar, va una operación nueva. Uno en conflicto guarda lo último para elegir.
+        const previa = [...ops].reverse().find((o) => o.tipo === 'guardar' && o.placa === u.placa && o.id !== enVuelo && (!o.enviada || !!o.conflicto))
+        if (previa?.tipo === 'guardar') await ponerOp({ ...previa, unidad: u })
+        else {
+          const original = (await espejoActual()).unidades.find((x) => x.placa === u.placa) ?? null
+          await ponerOp({ ...nueva(u.placa), tipo: 'guardar', unidad: u, base: Number(original?.edicion ?? 0), original })
+        }
+      })
       await procesar()
     },
     async borrar(placa) {
-      for (const o of await opsDe()) if (o.placa === placa && o.id !== enVuelo) await quitarOp(o.id) // lo pendiente de ese vehículo ya no hace falta
-      const e = await espejoActual()
-      await ponerOp({ ...nueva(placa), tipo: 'borrar', base: Number(e.unidades.find((x) => x.placa === placa)?.edicion ?? 0), fotos: (e.fotos[placa] ?? []).map((f) => f.id) })
+      await anotar(async () => {
+        for (const o of await opsDe()) if (o.placa === placa && o.id !== enVuelo) await quitarOp(o.id) // lo pendiente de ese vehículo ya no hace falta
+        const e = await espejoActual()
+        await ponerOp({ ...nueva(placa), tipo: 'borrar', base: Number(e.unidades.find((x) => x.placa === placa)?.edicion ?? 0), fotos: (e.fotos[placa] ?? []).map((f) => f.id) })
+      })
       await procesar()
     },
     async subirFotos(placa, archivos) {
@@ -686,16 +725,18 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       return fotosVista(placa)
     },
     async borrarFoto(placa, id) {
-      const enCola = (await opsDe()).find((o) => o.tipo === 'foto' && o.id === id)
-      if (enCola && enCola.id !== enVuelo) { await quitarOp(id); soltarFoto(id) }
-      else await ponerOp({ ...nueva(placa), tipo: 'borrarFoto', foto: idReal(id) })
+      await anotar(async () => {
+        const enCola = (await opsDe()).find((o) => o.tipo === 'foto' && o.id === id)
+        if (enCola && enCola.id !== enVuelo) { await quitarOp(id); soltarFoto(id) }
+        else await ponerOp({ ...nueva(placa), tipo: 'borrarFoto', foto: idReal(id) })
+      })
       await procesar()
       return fotosVista(placa)
     },
     async ordenarFotos(placa, ids) {
       // También las fotos que aún se están subiendo (p. ej., «Hacer principal» de una recién agregada): al subirse cada
       // una, su identificador de la cola se cambia por el del servidor en este orden (ajustarIdFoto)
-      await ponerOp({ ...nueva(placa), tipo: 'ordenar', ids: ids.map(idReal) })
+      await anotar(() => ponerOp({ ...nueva(placa), tipo: 'ordenar', ids: ids.map(idReal) }))
       await procesar()
       return fotosVista(placa)
     },
