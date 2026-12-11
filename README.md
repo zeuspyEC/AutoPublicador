@@ -5,6 +5,8 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
 
 **Usar ahora:** https://zeuspyec.github.io/AutoPublicador/ (pensada para el celular)
 
+![Versión](https://img.shields.io/badge/app-0.38.0-0b1f5c) ![Servidor del teléfono](https://img.shields.io/badge/servidor-1.10.0-0b1f5c) ![Contrato](https://img.shields.io/badge/contrato-6-0b1f5c) ![Licencia MIT](https://img.shields.io/badge/licencia-MIT-ffd400)
+
 | Publicar en segundos | Consulta de placas | Catálogo: carros y motos | Sin señal, sin perder nada |
 |---|---|---|---|
 | ![Texto libre a títulos (en su propia caja) y descripciones](docs/media/publicar.gif) | ![Consulta SRI, ATM y AMT](docs/media/placas.gif) | ![Catálogo con carros y motos por separado y PDF](docs/media/catalogo.gif) | ![Sin conexión: el cambio queda por subir y se envía solo al volver](docs/media/sin-conexion.gif) |
@@ -37,6 +39,10 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
    miras la vista previa, así que al tocar «Compartir» sale al instante. Cada hoja lleva tu número con un mensaje de
    WhatsApp ya escrito (qué vehículo y qué placa) y solo el **sector** del patio, nunca la dirección exacta: el cliente
    te escribe para agendar la visita. También puedes copiar la lista para WhatsApp.
+
+   ![Elegir vehículos, preparar el PDF y ver sus hojas: índice, ficha y fotos](docs/media/catalogo-pdf.gif)
+
+   *Grabado de la app real compilada con un servidor de prueba y datos inventados (placas que no existen, fotos ilustradas).*
 4. Con el servidor del negocio, **sin señal se sigue trabajando**: lo cambiado queda «por subir» y se envía solo al volver;
    si otro teléfono cambió lo mismo, eliges dato por dato. Lo quitado del catálogo queda 30 días en «Quitados».
 
@@ -58,6 +64,57 @@ configurar nada.
    confirmas (antes se guarda una copia); de dos fotos casi iguales quitas la que sobra.
 3. El servidor guarda **puntos de restauración** a las 03, 13 y 20 h; desde el panel se vuelve todo o un solo vehículo.
 
+## Arquitectura
+
+```mermaid
+flowchart LR
+  subgraph Celulares["Celulares del equipo"]
+    App["App web (React + TypeScript)<br/>publicar · placas · catálogo · PDF<br/>funciona sin señal"]
+  end
+  Pages["GitHub Pages<br/>app compilada + version.txt"]
+  Puerta["Cloudflare Worker<br/>servidor/ · placas y puerta fija"]
+  subgraph S7["Teléfono-servidor 24/7 (Termux)"]
+    Srv["servidor-local/servidor.py<br/>catálogo SQLite · fotos · tiempo real"]
+    Panel["Panel de administración<br/>solo por Tailscale"]
+    Resp["Respaldos y puntos de restauración"]
+  end
+  Fuentes["Fuentes oficiales<br/>SRI · ATM · AMT Quito"]
+  Pages -->|carga la app| App
+  App -->|https| Puerta
+  Puerta -->|túnel de salida| Srv
+  App -. sin servidor, solo placas .-> Puerta
+  Srv --> Fuentes
+  Puerta --> Fuentes
+  Srv --- Resp
+  Panel --- Srv
+  Pages -. version.txt, se actualiza solo .-> Srv
+```
+
+El **contrato** entre la app, el servidor y la puerta vive en un solo archivo, [`src/contrato.json`](src/contrato.json); una
+prueba falla si alguna copia se desfasa. Cómo corre el servidor en el teléfono (Termux, Tailscale, arranque, vigilantes) lo
+documenta [ServidorMovil](https://github.com/zeuspyEC/ServidorMovil); este repositorio documenta la app, el servidor y sus datos.
+
+## Estado
+
+| Pieza | Versión | Dónde corre |
+|---|---|---|
+| App | 0.38.0 (`package.json`) | GitHub Pages; `version.txt` dice qué commit está publicado |
+| Servidor del negocio | 1.10.0 (`servidor-local/servidor.py`) · contrato 6 | Galaxy S7 (Termux), detrás de la puerta de Cloudflare |
+| Puerta y consulta de placas | `servidor/` | Cloudflare Workers |
+
+Qué se comprobó, qué falta y en qué quedó cada trabajo: [`CONTEXTO.md` §0](CONTEXTO.md) y la bitácora (§11).
+
+## Estructura
+
+```text
+src/              app (React + TypeScript): publicar, placas/, catalogo/ (catálogo, PDF, sincronización), servicios/
+src/contrato.json contrato único app ↔ servidor ↔ puerta
+servidor/         Cloudflare Worker: consulta de placas y puerta fija del negocio
+servidor-local/   servidor del negocio (Python + SQLite), panel, respaldos, procesado de fotos y comando del teléfono (android/)
+pruebas/          batería (verificar.mjs), criterio único, pruebas de punta a punta en Chrome (e2e/) y monitor (auditoria/)
+docs/             auditoría y plan, mejoras, datos y KPIs, revisión de duplicados; media/ con los GIF de este README
+```
+
 ## Documentación
 
 **Empieza por [`CONTEXTO.md`](CONTEXTO.md)**: su sección 0 dice en qué punto está el proyecto, qué corre dónde y qué
@@ -75,6 +132,9 @@ sigue; luego requisitos, arquitectura, flujo, reglas del dueño y la bitácora (
 | [`RECOMENDACIONES.md`](RECOMENDACIONES.md) | Lista inicial de 100 ideas con el servidor propio (histórica) |
 
 ## Desarrollo
+
+Requisitos: Node.js 22 y Chrome (pruebas de punta a punta). Para el servidor del negocio: Python 3.14 con el entorno de
+`servidor-local/requisitos.txt` (ver [`servidor-local/LEEME.md`](servidor-local/LEEME.md)).
 
 ```bash
 npm install
@@ -94,3 +154,11 @@ se actualiza solo a esa versión cuando nadie está usando la app.
 en desarrollo y fallaba siempre en la versión publicada. Lo que tiene que ver con el PDF, el rendimiento o el trabajo sin
 conexión se prueba con la app compilada (`vite preview`) y con el catálogo real del servidor por la puerta pública.
 Los GIF de este README se graban de la app real con Chrome a tamaño celular (perfil de prueba, número `0987654321`).
+
+## Licencia
+
+[MIT](LICENSE) © 2026 zeuspyEC. Se aplica al código y la documentación de este repositorio. Las dependencias conservan sus
+licencias (todas permisivas: MIT, ISC, BSD, Apache-2.0, PSF; dompurify MPL-2.0 o Apache-2.0), igual que las fuentes Barlow
+(SIL OFL 1.1, incluidas en la app compilada) y el modelo YOLOX-tiny (Apache-2.0, Megvii), que no está en el repositorio: el
+teléfono lo descarga y comprueba su SHA-256. La licencia no concede el uso de nombres ni logotipos de negocios
+(`src/catalogo/marca/`) como marca.

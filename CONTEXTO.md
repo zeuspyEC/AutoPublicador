@@ -126,7 +126,6 @@ con ajuste manual por foto. Lo que se aprendió por el camino está en §6 («C�
 - Túnel con nombre (dominio propio) para quitar el límite de pedidos del túnel gratuito (PDF-18).
 - Tapar la clave en `autopublicador estado`, alertas del servidor, una clave por vendedor, versiones publicadas de
   ServidorMovil.
-- Regrabar el GIF del catálogo del README (`docs/media/catalogo.gif`) con la pantalla nueva del PDF (perfil de prueba).
 - CRM, respuestas rápidas y precio sugerido (§10).
 
 **Cómo se trabaja aquí** (además de §9; lo aprendido a golpes):
@@ -436,10 +435,15 @@ Al terminar, correr `node herramientas/duplicados/analizar.cjs` y unificar lo nu
 `docs/REVISION-DUPLICADOS.md`. Cada cambio actualiza en el mismo commit los `.md` que le tocan (mapa de arriba).
 
 Normas del autor: commits por etapas con mensajes en español, sin atribución de IA; no subir capturas con datos
-de terceros, `.env` ni claves; mantener este archivo al día (sección 11).
+de terceros, `.env` ni claves; mantener este archivo al día (sección 11). **Licencia:** MIT (`LICENSE`, titular «zeuspyEC», el
+mismo en todos los proyectos propios); el README dice qué no cubre (dependencias, fuentes, modelo YOLOX, marcas). Un commit
+que **solo** toca documentación se sube con `[skip ci]` en el mensaje: así no se vuelve a publicar la app ni se mueve
+`version.txt`, y el teléfono no se actualiza.
 
 **Presentación:** el `README.md` lleva pasos claros y **GIFs grabados de la app real** (`docs/media/`, Chrome a 390 px,
-perfil de prueba con `0987654321`, sin datos personales). Cuando cambie algo visible, se vuelven a grabar. Lo mismo
+perfil de prueba con `0987654321`, sin datos personales). Cuando cambie algo visible, se vuelven a grabar. El del PDF
+(`catalogo-pdf.gif`) lo graba `AutoPublicador-evidencia\gif-2026-12-11\grabar-catalogo-pdf.cjs` (fuera del repositorio): app
+compilada, servidor de prueba con su propia clave, placas que empiezan con D (ninguna provincia las usa) y las fotos ilustradas de `pruebas/e2e/fotos`. Lo mismo
 vale para los demás proyectos (índice general: `Documentos\ProyectoGeneral\PROYECTOS.md`, solo local).
 
 ## 10. Hoja de ruta (propuesta)
@@ -467,6 +471,7 @@ vale para los demás proyectos (índice general: `Documentos\ProyectoGeneral\PRO
 
 | Fecha | Cambio |
 |---|---|
+| 2026-12-11 | (documentación, sin cambio de versión; subido con `[skip ci]`, así que no se publicó la app ni se tocó el S7) — **Licencia MIT, README y revisión de toda la documentación de los proyectos.** `LICENSE` MIT (titular zeuspyEC, decisión del dueño) y `"license": "MIT"` en `package.json`; dependencias revisadas: todas permisivas (MIT, ISC, BSD, Apache-2.0, PSF, OFL-1.1 de las fuentes; dompurify MPL-2.0 o Apache-2.0). README: diagrama de arquitectura, estado con versiones comprobadas (Pages `fde7457 0.38.0`, S7 `/salud` 1.10.0 contrato 6), estructura, requisitos, licencia y el GIF nuevo del PDF (`docs/media/catalogo-pdf.gif`, de la app real con datos inventados). Enlaces de todos los `.md` comprobados con un programa (0 rotos). **Sin subir:** `a5aea89` (espejo de respaldos, rama `v0.38-validacion`), que es código y espera el visto bueno del dueño. |
 | 2026-12-11 | **v0.38.0 / servidor 1.10.0 PUBLICADA (`5082273`)** — La compilación de GitHub (40 archivos) es idéntica byte a byte a la aprobada, y lo publicado en Pages también. **S7:** respaldo previo comprobado (`autopublicador-2026-12-11_134815.tar.gz`, 375 archivos, sha256 `50d74a2f…`); `actualizar` en 81 s sin nadie conectado; los datos, iguales (28 vehículos, 340 fotos, papelera 8, cambios 453, base íntegra); las 340 fotos, rehechas para Marketplace en ~8 min, 0 errores; `revisar`: todo en orden (el panel tardó en levantar tras el reinicio y `revisar` lo encendió). **Producción, con el vehículo de prueba TST0038** (agregado y quitado; queda en la papelera, que lo borra a los 30 días): agregar se ve en 503 ms y en el otro teléfono en 1,5 s; foto subida y verificada en 1 s; precio en el otro teléfono en 0,7 s; quitar en 360 ms; los 28 vehículos reales, sin cambios. **PDF:** 58 hojas; las 56 de vehículos abren WhatsApp con número y mensaje, el índice solo con el número. La primera pasada dio 18 de 19 porque mi comprobación usaba un navegador sin número de vendedor (la app avisa «Escribe tu número…»): no era un defecto. **Rendimiento, antes → después:** reabrir baja 26 MB → **0 MB** y todas las fotos se ven en 18-22 s → 14-17 s; abrir un vehículo, 750 → 615-641 ms. **En contra:** la primera apertura, con todo por bajar, 28-30 s → 33-35 s. Medido en la PC (Chrome con CPU 4× lenta): la app instalada en el celular la confirma el dueño. **En GitHub**, las pruebas contra Wikipedia fallan desde sus servidores (5 de 8) y pasan 8 de 8 desde la PC (§9.6 de AUDITORIA, no bloquea). **Quedan en el S7** copias de ensayos ya sin uso (~3 GB, `~/ap-*`), que solo borra el dueño. |
 | 2026-12-11 | **Monitor independiente, criterio único de las pruebas y RC-21 (v0.38.0, aprobada para publicar)** — Un proceso aparte mira la red, la pantalla y la base mientras se agrega y se quita, y otro programa decide leyendo solo ese registro ([pruebas/auditoria/LEEME.md](pruebas/auditoria/LEEME.md)). Reconoció 32 de 32 fallos provocados y encontró uno que nadie había visto: lo recién quitado volvía a salir ~70-100 ms (RC-21), corregido en `repositorio.ts`. Todas las pruebas pasaron al criterio APROBADO, FALLIDO o INCONCLUSO (`pruebas/criterio.cjs`). **Medición definitiva:** agregar 68 de 68, quitar 34 de 34, 80 de 80 en los momentos difíciles; la 0.37 y la 0.38 sin corregir fallan. **Batería:** 29 de 29; aparte, `puerta` 18 de 18 y `lote` 3 de 3. Detalle: [docs/AUDITORIA-Y-PLAN.md §14](docs/AUDITORIA-Y-PLAN.md). |
 | 2026-12-11 | **v0.38.0 / servidor 1.10.0, cierre (sin publicar todavía)** — **Las fotos quedan guardadas en el teléfono** y no se bajan otra vez al reabrir; «Quitar» y «Hacer principal» valen aunque la foto se esté subiendo; un servidor que no contesta ya no frena la lista; avisa si el teléfono no pudo guardar. Causas y medidas: [docs/AUDITORIA-Y-PLAN.md](docs/AUDITORIA-Y-PLAN.md) §11 (RC-13 a RC-19) y §13. **PDF:** la franja azul entera de cada hoja abre WhatsApp, con el número y el mensaje de siempre (`data-enlace` va en la franja, `Hojas.tsx`). **Ensayo en el S7**, en una instalación aparte con los datos de producción: actualizar 37 s, rehacer las 340 fotos para Marketplace ~7 min, volver tras un corte ~13 s, revertir a la 0.37 17 s; originales y conteos idénticos. |
