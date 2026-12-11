@@ -138,6 +138,25 @@ const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-
     exigir(txt.startsWith('%PDF-'), `PDF válido (${archivo}, ${(pdf.length / 1048576).toFixed(1)} MB)`)
     exigir((txt.match(/\/Type \/Page\b/g) ?? []).length === 6, 'el PDF tiene las 6 hojas de la vista previa')
     exigir(txt.includes('wa.me/593987654321') && txt.includes('srienlinea.sri.gob.ec'), 'enlaces tocables a WhatsApp y al SRI dentro del PDF')
+    // La franja azul de abajo, ENTERA, abre WhatsApp: en cada hoja un solo enlace la cubre de lado a lado y ningún otro la pisa
+    const franjas = await p.$$eval('.hoja', (hs) => hs.map((h) => {
+      const c = h.getBoundingClientRect(), r = h.querySelector('.h-pie, .h-llamada').getBoundingClientRect()
+      return { x1: (r.left - c.left) / c.width, x2: (r.right - c.left) / c.width, y1: (c.bottom - r.bottom) / c.height, y2: (c.bottom - r.top) / c.height } // desde abajo, como el PDF
+    }))
+    const enlacesDe = txt.split(/\/Type \/Page\b/).slice(1).map((t) => [...t.matchAll(/\/Rect \[([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+)[^\]]*\][^]*?\/URI \(((?:\\.|[^)\\])*)\)/g)].map((m) => {
+      const [x1, y1, x2, y2] = m.slice(1, 5).map(Number)
+      return { x1: Math.min(x1, x2) / 595.28, x2: Math.max(x1, x2) / 595.28, y1: Math.min(y1, y2) / 841.89, y2: Math.max(y1, y2) / 841.89, url: decodeURIComponent(m[5].replace(/\\(.)/g, '$1')) }
+    }))
+    const T = 0.001 // 0,2 mm de ancho y 0,3 mm de alto
+    const malas = franjas.map((f, i) => {
+      const tocan = enlacesDe[i].filter((e) => e.x1 < f.x2 - T && e.x2 > f.x1 + T && e.y1 < f.y2 - T && e.y2 > f.y1 + T)
+      const entera = f.x1 < T && f.x2 > 1 - T && f.y1 < T // la franja llega a los tres bordes de la hoja
+      const cubre = tocan.length === 1 && tocan[0].x1 < f.x1 + T && tocan[0].x2 > f.x2 - T && tocan[0].y1 < f.y1 + T && tocan[0].y2 > f.y2 - T
+      return entera && cubre && /^https:\/\/wa\.me\/593987654321(\?text=Hola.+)?$/.test(tocan[0].url) ? '' : `hoja ${i + 1}: ${JSON.stringify({ f, tocan })}`
+    }).filter(Boolean)
+    exigir(enlacesDe.length === 6 && !malas.length, `toda la franja azul de cada hoja abre WhatsApp, con un solo enlace${malas.length ? ':\n      ' + malas.join('\n      ') : ''}`)
+    exigir(/^https:\/\/wa\.me\/593987654321\?text=Hola.*Vi el catálogo que me enviaste/.test(enlacesDe[0].at(-1)?.url ?? ''), 'la portada conserva su mensaje')
+    exigir(enlacesDe.some((l) => l.some((e) => e.url.includes('(placa '))), 'las fichas conservan el mensaje con su vehículo')
     fs.rmSync(carpeta, { recursive: true, force: true })
     for (const [i, h] of (await p.$$('.hoja')).entries()) await h.screenshot({ path: path.join(SALIDA, `catalogo-hoja-${i + 1}.png`) })
 

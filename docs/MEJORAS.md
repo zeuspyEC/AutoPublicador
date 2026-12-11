@@ -1,6 +1,6 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-206 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+207 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
 [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-10 (v0.38.0 en validación).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
@@ -196,6 +196,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | PDF-16 | Página abierta antes de publicar: «Failed to fetch … jspdf» | El trabajador sin conexión guarda todos los archivos y conserva la versión anterior; recarga si falta uno | App | — | B | Compilación + manual | ✔ 0.29 |
 | PDF-17 | Cifras medidas en PC (con CPU 4× lenta), no en el celular del dueño | Medir en su teléfono con el catálogo real | Cat | Acción del dueño | B | Manual | ○ |
 | PDF-18 | El túnel gratuito limita los pedidos simultáneos y no tiene garantía | Túnel con nombre (dominio propio) | Wkr, Cmd | Acción del dueño (dominio) | M | Producción | ◇ F |
+| PDF-19 | En el PDF solo el número abría WhatsApp (25-35 % del ancho de la franja azul) | La franja entera de cada hoja es el enlace: el mismo número y el mismo mensaje, sin cambiar el diseño | Cat | — | B | E2E catalogo (mide la zona en el PDF) + catálogo real: 0 de 103 680 puntos sin enlace, páginas idénticas píxel a píxel | ✔ 0.38 |
 
 ## OBS · Registros y auditoría
 
@@ -240,7 +241,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 
 ---
 
-**Resumen (contado de las filas, 2026-12-10, con las de AUD):** 206 mejoras · 148 hechas · 3 quitadas o descartadas · 21 parciales · 9 pendientes de una acción concreta · 25 en plan.
+**Resumen (contado de las filas, 2026-12-10, con las de AUD):** 207 mejoras · 149 hechas · 3 quitadas o descartadas · 21 parciales · 9 pendientes de una acción concreta · 25 en plan.
 
 ## AUD · Auditoría de punta a punta (v0.23)
 

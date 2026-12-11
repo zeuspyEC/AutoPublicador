@@ -20,15 +20,16 @@ const Icono = {
   escudo: <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Zm-1.3 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.9-4.9 1.4 1.4-6.3 6.3Z" /></svg>,
 }
 
+// El enlace va en la franja entera, no en el número: en el PDF se puede tocar en cualquier punto de ella
 function Hoja({ clase, n, total, contacto, fecha, children, sinPie, mensaje }: { clase: string; n: number; total: number; contacto: Contacto; fecha: string; children: ReactNode; sinPie?: boolean; mensaje?: string }) {
   return (
     <section className={`hoja ${clase}`} aria-label={`Hoja ${n} de ${total}`}>
       <img className="h-agua" src={LOGO} alt="" aria-hidden="true" />
       {children}
-      {!sinPie && <footer className="h-pie">
+      {!sinPie && <footer className="h-pie" data-enlace={whatsappCon(contacto, mensaje)}>
         <div className="h-pie-contacto">
           {contacto.telefono && (
-            <span className="h-pie-tel" data-enlace={whatsappCon(contacto, mensaje)}>{Icono.telefono}<span><small>{mensaje ? 'Escríbeme por este vehículo' : 'WhatsApp y llamadas'}</small>{contacto.telefono}</span></span>
+            <span className="h-pie-tel">{Icono.telefono}<span><small>{mensaje ? 'Escríbeme por este vehículo' : 'WhatsApp y llamadas'}</small>{contacto.telefono}</span></span>
           )}
           {(contacto.ubicacion || contacto.telefono) && (
             <span className="h-pie-cita">{Icono.lugar}<span>{contacto.ubicacion && <b>{contacto.ubicacion}</b>}{contacto.telefono && <small>Agenda tu visita por WhatsApp</small>}</span></span>
@@ -101,8 +102,8 @@ export function Portada({ unidades, indice, para, comun, total }: { unidades: Un
         {comun.ventajas.length > 0 && recorte < 2 && <ul className="h-ventajas">{comun.ventajas.slice(0, 4).map((v) => <li key={v}>{Icono.check}{v}</li>)}</ul>}
         {recorte < 1 && <p>Cada vehículo tiene su ficha con los datos técnicos, los valores pendientes en el SRI y el total para tenerlo al día, consultados en fuentes oficiales: puedes verificarlos con la placa.</p>}
       </div>
-      <div className="h-llamada">
-        {contacto.telefono && <span className="h-llamada-tel" data-enlace={whatsappCon(contacto, mensajePortada(para))}>{Icono.telefono}<span><small>Agenda tu visita por WhatsApp</small>{contacto.telefono}</span></span>}
+      <div className="h-llamada" data-enlace={whatsappCon(contacto, mensajePortada(para))}>
+        {contacto.telefono && <span className="h-llamada-tel">{Icono.telefono}<span><small>Agenda tu visita por WhatsApp</small>{contacto.telefono}</span></span>}
         <span className="h-llamada-datos">
           {contacto.ubicacion && <em>{Icono.lugar}{contacto.ubicacion}</em>}
           {contacto.horario && <em>{Icono.reloj}{contacto.horario}</em>}
