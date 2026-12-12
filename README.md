@@ -82,12 +82,12 @@ flowchart LR
   Pages -->|carga la app| App
   App -->|https| Puerta
   Puerta -->|túnel de salida| Srv
-  App -. sin servidor, solo placas .-> Puerta
+  App -.->|"sin servidor: solo placas"| Puerta
   Srv --> Fuentes
   Puerta --> Fuentes
   Srv --- Resp
   Panel --- Srv
-  Pages -. version.txt, se actualiza solo .-> Srv
+  Pages -.->|"version.txt: se actualiza solo"| Srv
 ```
 
 El **contrato** entre la app, el servidor y la puerta vive en un solo archivo, [`src/contrato.json`](src/contrato.json); una
