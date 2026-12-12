@@ -160,5 +160,6 @@ Los GIF de este README se graban de la app real con Chrome a tamaño celular (pe
 [MIT](LICENSE) © 2026 zeuspyEC. Se aplica al código y la documentación de este repositorio. Las dependencias conservan sus
 licencias (todas permisivas: MIT, ISC, BSD, Apache-2.0, PSF; dompurify MPL-2.0 o Apache-2.0), igual que las fuentes Barlow
 (SIL OFL 1.1, incluidas en la app compilada) y el modelo YOLOX-tiny (Apache-2.0, Megvii), que no está en el repositorio: el
-teléfono lo descarga y comprueba su SHA-256. La licencia no concede el uso de nombres ni logotipos de negocios
-(`src/catalogo/marca/`) como marca.
+teléfono lo descarga y comprueba su SHA-256. **Quedan fuera de la licencia** el logotipo del negocio
+(`src/catalogo/marca/logo.png`, que el repositorio no puede acreditar quién diseñó) y el nombre «Tu Primer Carro»: no se
+conceden ni como obra ni como marca. Los íconos de la app (`public/`) son dibujos propios del proyecto y sí son MIT.
