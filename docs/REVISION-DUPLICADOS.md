@@ -175,3 +175,5 @@ Inventario: 1240 funciones (521 Python); los mismos 14 pares parecidos de la rev
 - «No se presentó» sale de una sola regla, `resumenRtv().pendiente` (con `plazoVencido`): la usan el informe, los avisos, la ficha y las alertas del catálogo, que antes miraban la primera fila cada uno por su lado.
 - Los límites de los datos viven en `src/contrato.json` → `limites`; `servidor.py` tiene su copia y `contrato.test.ts` falla si se desfasan.
 - Las pruebas nuevas entraron en archivos que ya existían (`catalogo-recarga.cjs`, `migracion.cjs`, `servidorPropio.test.ts`, `informe.test.ts`, `pruebas_servidor.py`).
+
+Cierre de la v0.39 (noche): 1243 funciones (521 Python), los mismos 14 pares. El registro de errores (OBS-10) usa la bitácora de uso que ya existía (`anotarUso` → `/catalogo/uso` → `eventos`, tipo nuevo `error`) y el registro en vivo del panel; la relectura de ajustes (RC-28) reutiliza `leer_ajustes` en `tareas_del_minuto`, y su prueba entró en `pruebas_comando.sh`.
