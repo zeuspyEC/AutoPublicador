@@ -102,8 +102,8 @@
 | SEG-11 | La dirección de servicio muestra un nombre personal | Subdominio neutro del negocio | Wkr | Acción del dueño en Cloudflare | B | Producción | ○ |
 | SEG-12 | La clave del negocio no caduca | Rotación programada con aviso | Cmd | SEG-10 | M | Manual | ◇ C |
 | SEG-13 | Intentos fallidos poco visibles | Resumen en el panel | Pan | — | B | pruebas_admin | ◐ (auditoría del panel) |
-| SEG-14 | El servidor aceptaba placas fuera de formato, textos sin límite, precios absurdos y valores inventados | Validación con lista blanca y límites del contrato, igual en la app | Srv, App | — | B | Srv (`Proteccion`) + pentest | ◐ sin publicar |
-| SEG-15 | La app servida por el S7 sin CSP ni protección contra marcos; `Server` con versiones | Cabeceras de seguridad en todas las respuestas | Srv | — | B | Srv (`CspDeLaApp`) + E2E | ◐ sin publicar |
+| SEG-14 | El servidor aceptaba placas fuera de formato, textos sin límite, precios absurdos y valores inventados | Validación con lista blanca y límites del contrato, igual en la app | Srv, App | — | B | Srv (`Proteccion`) + pentest | ✔ 0.39 |
+| SEG-15 | La app servida por el S7 sin CSP ni protección contra marcos; `Server` con versiones | Cabeceras de seguridad en todas las respuestas | Srv | — | B | Srv (`CspDeLaApp`) + E2E | ✔ 0.39 |
 | SEG-16 | Nada impedía publicar con una vulnerabilidad conocida o una clave en el repositorio | Trabajo `seguridad` en GitHub (Bandit, pip-audit, npm audit, búsqueda de claves) | CI | — | B | Flujo de GitHub | ◐ sin correr en GitHub |
 | SEG-17 | `puppeteer-core` 24 (solo pruebas) con 9 avisos altos | Pasar a la 26 | Pruebas | — | M | Batería completa | ○ |
 
@@ -176,7 +176,7 @@
 | CAT-05 | Elegir qué va al PDF es lento | Filtros rápidos (disponibles, con fotos) | Cat | — | B | E2E | ◇ D |
 | CAT-06 | El PDF no muestra la rebaja | Precio anterior tachado (ahora que el servidor lo guarda) | Cat | MIG-08 | B | E2E | ✔ 0.23 |
 | CAT-07 | Un vehículo con datos de consulta incompletos (p. ej., guardado por una versión anterior) dejaba en blanco todo el catálogo | Se normaliza al leerlo del teléfono, del servidor y del tiempo real: la fuente que falte cuenta como «no encontrada» | App (inventario.ts, repositorio.ts) | — | B | inventario.test + captura real | ✔ 0.22 |
-| CAT-08 | El catálogo abría en «Todos» (pedido del dueño, 2026-12-16) | Abre en «Carros» (`FILTRO_INICIAL`); «Quitar filtros» vuelve a «Carros»; ir a un vehículo oculto muestra «Todos» | Cat | — | B | inventario.test + E2E catalogo y catalogo-casos | ◐ sin publicar |
+| CAT-08 | El catálogo abría en «Todos» (pedido del dueño, 2026-12-16) | Abre en «Carros» (`FILTRO_INICIAL`); «Quitar filtros» vuelve a «Carros»; ir a un vehículo oculto muestra «Todos» | Cat | — | B | inventario.test + E2E catalogo y catalogo-casos | ✔ 0.39 |
 | CAT-09 | No se registra cómo ingresó cada vehículo (pedido del dueño, 2026-12-16; se hace después del cierre en curso) | Forma de ingreso interna (nunca en el PDF ni en el anuncio) para carros, camionetas y motos: **compra** (del patio), **consignación** (comisión fija de hasta $300 sobre el valor final, adelanto opcional, pago al dueño a los 40 días de la venta con recordatorio) o **parte de pago** (placa del vehículo por el que se cambió y diferencia pagada; en lo descargado solo la placa y una etiqueta «parte de pago»); casilla **devolución** combinable con consignación o parte de pago. Traspaso de papeles: $150 que paga el comprador. Todo queda en la bitácora para indicadores; más adelante se enlaza con la página de Tu Primer Carro | Contrato, Srv, App, Cat | — | M | Contrato + Srv + E2E + S7 real | ○ diseño acordado |
 
 ## PDF · Rendimiento y calidad del PDF del catálogo (v0.26 a v0.30)
@@ -219,7 +219,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | OBS-07 | La tarea de las fotos puede terminar sin avisar (0.38, sin publicar) | Un vigilante único para las 4 tareas: causa, aviso, reintento con espera y una sola ejecución (`tareas.py`) | Srv | FOT-27 | B | Fallo provocado en las 4 tareas | ◐ en el S7 desde la 0.38 (las 4 tareas activas); falta ver allí una caída real |
 | OBS-08 | `revisar` no mira las fotos | Pendientes, la más antigua, errores, pausa y tareas vivas | Srv, Cmd | OBS-07 | B | Srv + réplica en el S7 | ◐ estado verdadero y tareas en `estado` y `revisar` (0.38); falta la edad de la más antigua |
 | OBS-09 | No se sabe cuánto tarda cada etapa ni se comparan versiones sin un programa aparte | Tiempo por etapa e informe único | Srv, Cmd | FOT-26 | M | 317 fotos: 0 diferencias | ◇ decide el dueño |
-| OBS-10 | Los errores que la app le muestra al vendedor («Failed to fetch», «jsPDF.scale»…) solo se veían en su pantalla (pedido del dueño, 2026-12-16) | Cada aviso de falla y cada error sin atrapar llega al servidor como evento `error` (sin la clave, sin repetirse en 30 s, con la cola sin conexión) y se escribe en el registro en vivo del panel | App (`servicios/uso.ts`), Srv (`datos.py`, `servidor.py`) | OBS-02 | B | `uso.test.ts` + `pruebas_datos` + Chrome real + S7 | ◐ sin publicar |
+| OBS-10 | Los errores que la app le muestra al vendedor («Failed to fetch», «jsPDF.scale»…) solo se veían en su pantalla (pedido del dueño, 2026-12-16) | Cada aviso de falla y cada error sin atrapar llega al servidor como evento `error` (sin la clave, sin repetirse en 30 s, con la cola sin conexión) y se escribe en el registro en vivo del panel | App (`servicios/uso.ts`), Srv (`datos.py`, `servidor.py`) | OBS-02 | B | `uso.test.ts` + `pruebas_datos` + Chrome real + S7 | ✔ 0.39 (falta ver un error real en el registro del S7) |
 
 ## PRU · Pruebas y calidad
 
