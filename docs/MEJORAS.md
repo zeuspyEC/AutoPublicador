@@ -104,7 +104,7 @@
 | SEG-13 | Intentos fallidos poco visibles | Resumen en el panel | Pan | — | B | pruebas_admin | ◐ (auditoría del panel) |
 | SEG-14 | El servidor aceptaba placas fuera de formato, textos sin límite, precios absurdos y valores inventados | Validación con lista blanca y límites del contrato, igual en la app | Srv, App | — | B | Srv (`Proteccion`) + pentest | ✔ 0.39 |
 | SEG-15 | La app servida por el S7 sin CSP ni protección contra marcos; `Server` con versiones | Cabeceras de seguridad en todas las respuestas | Srv | — | B | Srv (`CspDeLaApp`) + E2E | ✔ 0.39 |
-| SEG-16 | Nada impedía publicar con una vulnerabilidad conocida o una clave en el repositorio | Trabajo `seguridad` en GitHub (Bandit, pip-audit, npm audit, búsqueda de claves) | CI | — | B | Flujo de GitHub | ◐ sin correr en GitHub |
+| SEG-16 | Nada impedía publicar con una vulnerabilidad conocida o una clave en el repositorio | Trabajo `seguridad` en GitHub (Bandit, pip-audit, npm audit, búsqueda de claves) | CI | — | B | Flujo de GitHub | ✔ 0.39 (corridas 49972084871 y 49981539585) |
 | SEG-17 | `puppeteer-core` 24 (solo pruebas) con 9 avisos altos | Pasar a la 26 | Pruebas | — | M | Batería completa | ○ |
 
 ## SRV · Servidor, operación y portabilidad
@@ -239,6 +239,8 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | PRU-12 | Tres pruebas de punta a punta fallaban desde diciembre sin que nadie lo viera (el gancho de `git push` corre solo las rápidas) | Esperaban un texto que el menú «Placas consultadas» cumplía al instante, un campo que pasó a estar tras «Para un cliente» y una dirección de foto que cambia. Además, un defecto real: contraste 4,38 en las marcas verdes | Pruebas, App | — | B | `npm run verificar -- --completa` | ◐ 0.38 |
 | PRU-13 | Una prueba podía aprobar sin comprobar nada, y quien actuaba decidía si salió bien | Criterio único de tres resultados y monitor independiente de agregar y quitar ([§14](AUDITORIA-Y-PLAN.md)) | Pruebas | — | B | 18 y 32 situaciones provocadas | ✔ 0.38 |
 | PRU-14 | El monitor solo cubre agregar y quitar vehículos | Llevarlo a edición, fotos y sincronización entre teléfonos | Pruebas | PRU-13 | B | Fallos provocados | ◇ E |
+| PRU-15 | «Pruebas contra Wikipedia real» falla en GitHub (5 de 8) y pasa en la PC (8 de 8); el registro no guarda la respuesta HTTP | Anotar código y cuerpo de la respuesta, y con eso decidir | Pruebas | — | B | Flujo de GitHub | ○ |
+| PRU-16 | Las acciones de GitHub usan Node 20, en retiro | Pasar a las versiones con Node vigente | CI | — | B | Flujo de GitHub | ○ |
 
 ## DOC · Documentación
 
