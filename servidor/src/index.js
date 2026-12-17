@@ -71,7 +71,7 @@ export async function consultarPlaca(placa, pedir = fetch) {
   const codigo = base.datos.codigoVehiculo
   const incompleto = [] // lo que NO se pudo consultar: nunca se informa como «no hay»
   const opcional = (url, ms, nombre) => pedirSri(url, ms, pedir)
-    .then((r) => { if (nombre && r.estado !== 200 && r.estado !== 404) incompleto.push(nombre); return lista(r.datos) })
+    .then((r) => { if (nombre && ![200, 204, 404].includes(r.estado)) incompleto.push(nombre); return lista(r.datos) }) // 204: consultado y sin datos (RC-29)
     .catch(() => { if (nombre) incompleto.push(nombre); return [] })
   const [rubros, pagos, plan] = await Promise.all([
     opcional(`${SRI}/ConsultaRubros/obtenerPorCodigoVehiculo?codigoVehiculo=${codigo}`, 15000, 'rubros'),

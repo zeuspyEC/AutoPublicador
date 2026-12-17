@@ -41,6 +41,12 @@ class Sri(unittest.TestCase):
         self.assertTrue(r["encontrada"])
         self.assertEqual(sorted(r["incompleto"]), ["planExcepcional", "rubros"])
 
+    def test_sin_contenido_es_una_respuesta_completa(self):
+        """RC-29: el SRI contesta 204 cuando consultó y no hay nada. Tomarlo por falla frenaba la actualización diaria."""
+        r = self.consultar({"BaseVehiculo": BASE, "ConsultaRubros": (204, None), "consultaPagos": (200, []), "CuotasImpAmbiental": (204, None)})
+        self.assertNotIn("incompleto", r)
+        self.assertEqual((r["rubros"], r["planExcepcional"]), ([], []))
+
     def test_bloqueo_no_es_placa_inexistente(self):
         for estado in (403, 429, 500):
             with self.assertRaises(ClientError):

@@ -197,6 +197,11 @@ describe('SRI incompleto o bloqueado en la puerta', () => {
     expect(r.encontrada).toBe(true)
     expect(r.incompleto).toEqual(['rubros'])
   })
+  it('204 (consultado, sin datos) es una respuesta completa, no una falla (RC-29)', async () => {
+    const r = await consultarPlaca('PBA1234', async (url) => (url.includes('BaseVehiculo') ? resp({ codigoVehiculo: 7 }) : new Response(null, { status: 204 })))
+    expect(r.rubros).toEqual([])
+    expect(r.incompleto).toBeUndefined()
+  })
   it('un bloqueo del SRI (403) no se informa como «la placa no existe»', async () => {
     await expect(consultarPlaca('PBA1234', async () => resp({}, 403))).rejects.toThrow(/403/)
     expect((await consultarPlaca('PBA1234', async () => resp({}, 404))).encontrada).toBe(false)

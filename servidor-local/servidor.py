@@ -57,7 +57,7 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.11.0"
+VERSION = "1.11.1"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 6  # 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
@@ -183,7 +183,7 @@ class Fuentes:
                 estado, datos = await self._json("GET", url, ms)
             except (asyncio.TimeoutError, ClientError, OSError):
                 estado, datos = 0, None
-            if nombre and estado not in (200, 404):
+            if nombre and estado not in (200, 204, 404):  # 204: consultado y sin datos (RC-29)
                 incompleto.append(nombre)
             return lista(datos)
 
