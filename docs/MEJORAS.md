@@ -241,6 +241,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | PRU-14 | El monitor solo cubre agregar y quitar vehículos | Llevarlo a edición, fotos y sincronización entre teléfonos | Pruebas | PRU-13 | B | Fallos provocados | ◇ E |
 | PRU-15 | «Pruebas contra Wikipedia real» falla en GitHub (5 de 8) y pasa en la PC (8 de 8); el registro no guarda la respuesta HTTP | Anotar código y cuerpo de la respuesta, y con eso decidir | Pruebas | — | B | Flujo de GitHub | ○ |
 | PRU-16 | Las acciones de GitHub usan Node 20, en retiro | Pasar a las versiones con Node vigente | CI | — | B | Flujo de GitHub | ○ |
+| PRU-17 | En Windows, las pruebas de la caché de fotos fallaron 2 veces por un archivo en uso (2026-12-16 y 17; WinError 5 y 32) | Saber qué proceso lo tiene abierto. Al buscarlo no se repitió: 3 de 3 corridas completas y 1142 vueltas de la prueba (10 278 reemplazos) sin fallo; causa no demostrada. No se cambió ni la prueba ni el código | Pruebas | — | B | Repetición con registro de quién tiene el archivo | ○ |
 
 ## DOC · Documentación
 
