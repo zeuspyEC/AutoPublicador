@@ -18,11 +18,22 @@ export interface Conflicto { placa: string; campo: string; servidor: unknown; re
 export interface InformeMigracion {
   fecha: string
   terminado: boolean
+  /** Solo se comparó con el servidor, sin enviar nada (lo que se muestra al abrir el catálogo): `faltan` dice qué falta. */
+  soloRevision?: boolean
   vehiculos: { detectados: number; nuevos: string[]; yaEstaban: string[]; completados: { placa: string; campos: string[] }[]; conflictos: Conflicto[]; revisar: { placa: string; parecidaA: string }[]
     /** Se quitaron en el servidor (están en «Quitados»): el pase no los resucita. */
-    quitados?: string[] }
-  fotos: { detectadas: number; subidas: number; verificadas: number; yaEstaban: number; parecidas: number; fallidas: number }
+    quitados?: string[]
+    /** Revisión: vehículos de este teléfono que el servidor NO tiene. */
+    faltan?: string[] }
+  fotos: { detectadas: number; subidas: number; verificadas: number; yaEstaban: number; parecidas: number; fallidas: number
+    /** Revisión: fotos de este teléfono que el servidor no tiene (ni igual ni casi igual). */
+    faltan?: number }
   errores: string[]
+}
+
+/** ¿Falta pasar algo? Un pase o una revisión terminados sin errores, sin nada que falte y sin datos por completar. */
+export function todoEnServidor(i: InformeMigracion | null): boolean {
+  return !!i?.terminado && !i.errores.length && !i.fotos.fallidas && !(i.vehiculos.faltan?.length) && !i.fotos.faltan && !(i.soloRevision && i.vehiculos.completados.length)
 }
 
 const CLAVE_INFORME = 'ap.migracion.ultima'
@@ -39,7 +50,7 @@ function cliente(c: ConfigServidor) {
 
 /** Huellas visuales de fotos del servidor que aún no la tienen (anteriores a v0.22): se calculan aquí con el mismo método
  *  y el servidor solo las guarda si faltaban. Devuelve cuántas se completaron. */
-export async function completarHuellas(c: ConfigServidor, fotos: FotoServidor[], avance?: (t: string) => void): Promise<number> {
+export async function completarHuellas(c: ConfigServidor, fotos: FotoServidor[], avance?: (t: string) => void, guardar = true): Promise<number> {
   const { base, pedir } = cliente(c)
   const faltan = fotos.filter((f) => !f.huella)
   let hechas = 0
@@ -49,7 +60,7 @@ export async function completarHuellas(c: ConfigServidor, fotos: FotoServidor[],
       const blob = await (await fetch(base + f.url)).blob()
       const huella = await huellaImagen(blob)
       if (!huella) continue
-      await pedir(`/fotos/${f.placa}/${f.id}/huella`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ huella }) })
+      if (guardar) await pedir(`/fotos/${f.placa}/${f.id}/huella`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ huella }) })
       f.huella = huella
       hechas++
     } catch { /* se intenta la próxima vez */ }
@@ -57,12 +68,20 @@ export async function completarHuellas(c: ConfigServidor, fotos: FotoServidor[],
   return hechas
 }
 
-export async function migrarAlServidor(c: ConfigServidor, avance?: (texto: string) => void): Promise<InformeMigracion> {
+// Lo vacío para el servidor (misma regla que `vacio` de servidor-local/servidor.py)
+const vacio = (v: unknown) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v as object).length)
+
+/**
+ * Pasa al servidor lo de este teléfono. Con `soloRevisar` NO envía nada: compara igual (placa exacta o escrita de otra forma;
+ * fotos por contenido y a la vista) y dice qué falta. Así, al abrir el catálogo, se sabe de verdad si los vehículos que
+ * siguen guardados en el teléfono ya están en el servidor, en vez de mostrarlos siempre como «solo en este teléfono».
+ */
+export async function migrarAlServidor(c: ConfigServidor, avance?: (texto: string) => void, { soloRevisar = false } = {}): Promise<InformeMigracion> {
   const { pedir } = cliente(c)
   const inf: InformeMigracion = {
-    fecha: new Date().toISOString(), terminado: false,
-    vehiculos: { detectados: 0, nuevos: [], yaEstaban: [], completados: [], conflictos: [], revisar: [] },
-    fotos: { detectadas: 0, subidas: 0, verificadas: 0, yaEstaban: 0, parecidas: 0, fallidas: 0 },
+    fecha: new Date().toISOString(), terminado: false, ...(soloRevisar ? { soloRevision: true } : {}),
+    vehiculos: { detectados: 0, nuevos: [], yaEstaban: [], completados: [], conflictos: [], revisar: [], ...(soloRevisar ? { faltan: [] } : {}) },
+    fotos: { detectadas: 0, subidas: 0, verificadas: 0, yaEstaban: 0, parecidas: 0, fallidas: 0, ...(soloRevisar ? { faltan: 0 } : {}) },
     errores: [],
   }
   const guardarInforme = () => guardarJson(CLAVE_INFORME, inf)
@@ -74,29 +93,52 @@ export async function migrarAlServidor(c: ConfigServidor, avance?: (texto: strin
   inf.vehiculos.detectados = locales.length
 
   for (const [i, u] of locales.entries()) {
-    avance?.(`Pasando ${i + 1} de ${locales.length} (${u.placa})…`)
+    avance?.(soloRevisar ? `Comparando con el servidor ${i + 1} de ${locales.length}…` : `Pasando ${i + 1} de ${locales.length} (${u.placa})…`)
     try {
       const otra = placasServidor.has(u.placa) ? undefined : canonicas.get(placaCanonica(u.placa))
-      const r = await pedir<{ creada: boolean; completados: string[]; conflictos: { campo: string; servidor: unknown; recibido: unknown }[] }>(
-        `/catalogo/${u.placa}?modo=completar`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(u) })
-      if (r.creada) inf.vehiculos.nuevos.push(u.placa)
-      else {
-        inf.vehiculos.yaEstaban.push(u.placa)
-        if (r.completados.length) inf.vehiculos.completados.push({ placa: u.placa, campos: r.completados })
+      if (soloRevisar) {
+        const actual = servidor.unidades.find((x) => x.placa === u.placa)
+        if (actual) {
+          inf.vehiculos.yaEstaban.push(u.placa)
+          // Lo que el pase completaría: datos que aquí tienen valor y en el servidor están vacíos
+          const campos = Object.entries(u).filter(([k, v]) => !['placa', 'actualizado', 'agregado'].includes(k) && !vacio(v) && vacio((actual as unknown as Record<string, unknown>)[k])).map(([k]) => k)
+          if (campos.length) inf.vehiculos.completados.push({ placa: u.placa, campos })
+        } else if (otra) inf.vehiculos.revisar.push({ placa: u.placa, parecidaA: otra })
+        else {
+          // ¿Se quitó a propósito en el servidor? (lo último anotado de esa placa es una baja): no falta, no se resucita
+          const historial = await pedir<{ tipo: string }[]>(`/cambios?placa=${encodeURIComponent(u.placa)}&limite=200`)
+          const ultimo = historial.find((h) => h.tipo === 'alta' || h.tipo === 'baja' || h.tipo === 'devuelto')
+          if (ultimo?.tipo === 'baja') (inf.vehiculos.quitados ??= []).push(u.placa)
+          else inf.vehiculos.faltan!.push(u.placa)
+          const imgs = await imagenesLocales(u.placa)
+          inf.fotos.detectadas += imgs.length
+          if (ultimo?.tipo !== 'baja') inf.fotos.faltan! += imgs.length
+          continue
+        }
+      } else {
+        const r = await pedir<{ creada: boolean; completados: string[]; conflictos: { campo: string; servidor: unknown; recibido: unknown }[] }>(
+          `/catalogo/${u.placa}?modo=completar`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(u) })
+        if (r.creada) inf.vehiculos.nuevos.push(u.placa)
+        else {
+          inf.vehiculos.yaEstaban.push(u.placa)
+          if (r.completados.length) inf.vehiculos.completados.push({ placa: u.placa, campos: r.completados })
+        }
+        inf.vehiculos.conflictos.push(...r.conflictos.map((x) => ({ placa: u.placa, ...x })))
+        if (otra) inf.vehiculos.revisar.push({ placa: u.placa, parecidaA: otra })
       }
-      inf.vehiculos.conflictos.push(...r.conflictos.map((x) => ({ placa: u.placa, ...x })))
-      if (otra) inf.vehiculos.revisar.push({ placa: u.placa, parecidaA: otra })
 
       const imgs = await imagenesLocales(u.placa)
       inf.fotos.detectadas += imgs.length
       if (!imgs.length) continue
-      let enServidor = servidor.fotos[u.placa] ?? []
-      // Las fotos del servidor anteriores a v0.22 no tienen huella visual: se completa antes de comparar
-      if (enServidor.some((f) => !f.huella)) await completarHuellas(c, enServidor, avance)
+      // En la revisión, una placa escrita de otra forma se compara con las fotos de esa otra
+      let enServidor = servidor.fotos[soloRevisar && otra ? otra : u.placa] ?? []
+      // Las fotos del servidor anteriores a v0.22 no tienen huella visual: se calcula antes de comparar (la revisión no la guarda)
+      if (enServidor.some((f) => !f.huella)) await completarHuellas(c, enServidor, avance, !soloRevisar)
       for (const img of imgs) {
         const [sha, huella] = await Promise.all([sha256Hex(img.blob), huellaImagen(img.blob)])
         if (sha && enServidor.some((f) => f.sha256 === sha)) { inf.fotos.yaEstaban++; continue }
         if (huella && enServidor.some((f) => f.huella && distanciaHuellas(f.huella, huella) <= UMBRAL_PARECIDA)) { inf.fotos.parecidas++; continue }
+        if (soloRevisar) { inf.fotos.faltan!++; continue }
         try {
           const f = await pedir<FotoServidor>(`/fotos/${u.placa}`, {
             method: 'POST', body: img.blob,

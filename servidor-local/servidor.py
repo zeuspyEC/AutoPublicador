@@ -57,7 +57,7 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 6  # 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
@@ -70,6 +70,11 @@ PAPELERA_DIAS = 30  # lo quitado del catálogo se puede devolver durante 30 día
 AGENTE = "AutoPublicador/1.0 (consulta de placa)"
 MAX_FOTOS = 15
 MAX_FOTO_BYTES = 6 * 1024 * 1024
+# Límites de los datos de un vehículo (src/contrato.json → «limites»; la app pone los mismos en sus campos). Auditoría de
+# software seguro 2026-12-16: el servidor guardaba 1 MB en «destacados», un precio de 1e300 o un estado inventado
+CARACTERES_POR_DATO = 200
+CARACTERES_DESTACADOS = 4000
+PRECIO_MAXIMO = 10000000
 ID_FOTO = re.compile(r"[0-9a-f]{32}")  # identificador de foto que crea el servidor (uuid4 en hexadecimal)
 
 ORIGENES = [re.compile(r"^https://zeuspyec\.github\.io$"), re.compile(r"^http://localhost(:\d+)?$"), re.compile(r"^http://127\.0\.0\.1(:\d+)?$"),
@@ -1092,6 +1097,44 @@ def de_la_puerta(request: web.Request) -> bool:
     return hmac.compare_digest(dada.encode(), marca_puerta(secreto).encode()) or hmac.compare_digest(dada.encode(), secreto.encode())
 
 
+_HUELLAS_HTML: dict[Path, tuple[float, str]] = {}
+
+
+def scripts_en_linea(archivo: Path) -> str:
+    """sha256 de los <script> en línea de una página de la app (el del tema), para permitirlos en la CSP sin «unsafe-inline».
+    Se recalcula si la app se actualiza (cambia la fecha del archivo)."""
+    try:
+        fecha = archivo.stat().st_mtime
+    except OSError:
+        return ""
+    if (h := _HUELLAS_HTML.get(archivo)) and h[0] == fecha:
+        return h[1]
+    import base64
+    texto = archivo.read_text(encoding="utf-8", errors="replace")
+    huellas = " ".join(f"'sha256-{base64.b64encode(hashlib.sha256(m.encode()).digest()).decode()}'"
+                       for m in re.findall(r"<script>(.*?)</script>", texto, re.DOTALL))
+    _HUELLAS_HTML[archivo] = (fecha, huellas)
+    return huellas
+
+
+async def cabeceras_seguridad(request: web.Request, resp: web.StreamResponse):
+    """Auditoría de software seguro 2026-12-16 (OWASP A02:2025, ISO 27001 8.9): la app servida aquí no tenía CSP ni protección
+    contra ser enmarcada (clickjacking), y la cabecera «Server» decía la versión exacta de Python y aiohttp."""
+    resp.headers["Server"] = "AutoPublicador"
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    if "text/html" in (resp.headers.get("Content-Type") or "") and "Content-Security-Policy" not in resp.headers:
+        archivo = getattr(resp, "_path", None)
+        huellas = scripts_en_linea(Path(archivo)) if archivo else ""
+        resp.headers["Content-Security-Policy"] = (
+            f"default-src 'self'; script-src 'self' {huellas}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; "
+            # connect-src: la app lee con fetch las fotos que aún esperan en la cola (blob:/data:, PDF y migración) y puede
+            # hablar con un servidor de la red local por http: (Ajustes). Sin eso fallaba con «Failed to fetch» (fotos-subiendo).
+            "font-src 'self' data:; connect-src 'self' https: http: wss: ws: blob: data:; worker-src 'self' blob:; manifest-src 'self'; "
+            "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+
+
 class DatosNoValidos(Exception):
     """El cuerpo del pedido no es el JSON esperado: se responde 400, no 500."""
 
@@ -1213,6 +1256,50 @@ def pide_nuevo(request: web.Request) -> bool:
         return False
     NUEVOS.append(ahora)
     return True
+
+
+ESTADOS_UNIDAD = ("disponible", "reservado", "vendido")
+DEUDAS_UNIDAD = ("aparte", "incluidas")
+# Caracteres de control y de dirección del texto (U+202A-202E, U+2066-2069: «Trojan Source», un texto que se ve distinto de
+# lo que es). Se quitan; el salto de línea y el tabulador se conservan (los destacados van uno por línea)
+_CONTROLES = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
+
+
+def sin_controles(v: Any) -> Any:
+    if isinstance(v, str):
+        return _CONTROLES.sub("", v)
+    if isinstance(v, dict):
+        return {k: sin_controles(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [sin_controles(x) for x in v]
+    return v
+
+
+def problema_unidad(u: dict) -> str | None:
+    """Reglas de los datos que escribe el vendedor (lista blanca: lo que no está aquí lo llenan el servidor o las fuentes)."""
+    def numero(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 <= v <= PRECIO_MAXIMO
+    if not numero(u.get("precio")):
+        return f"el precio debe estar entre 0 y {PRECIO_MAXIMO}"
+    if u.get("precioAnterior") not in (None, "") and not numero(u["precioAnterior"]):
+        return "el precio anterior no es un número válido"
+    for campo in ("version", "kilometraje", "color", "transmision", "combustible"):
+        if u.get(campo) is not None and (not isinstance(u[campo], str) or len(u[campo]) > CARACTERES_POR_DATO):
+            return f"«{campo}» debe ser texto de hasta {CARACTERES_POR_DATO} caracteres"
+    if u.get("destacados") is not None and (not isinstance(u["destacados"], str) or len(u["destacados"]) > CARACTERES_DESTACADOS):
+        return f"los destacados deben ser texto de hasta {CARACTERES_DESTACADOS} caracteres"
+    if (u.get("kilometraje") or "").strip() and not re.fullmatch(r"[0-9][0-9 .,]*(\s*km)?", u["kilometraje"].strip(), re.IGNORECASE):
+        return "el kilometraje solo lleva números"
+    if u.get("estado") is not None and u["estado"] not in ESTADOS_UNIDAD:
+        return f"el estado debe ser {', '.join(ESTADOS_UNIDAD)}"
+    if u.get("deudas") is not None and u["deudas"] not in DEUDAS_UNIDAD:
+        return "las deudas deben ser «aparte» o «incluidas»"
+    if u.get("negociable") is not None and not isinstance(u["negociable"], bool):
+        return "«negociable» debe ser sí o no"
+    manual = u.get("manual")
+    if manual is not None and (not isinstance(manual, dict) or any(not isinstance(v, str) or len(v) > CARACTERES_POR_DATO for v in manual.values())):
+        return f"las correcciones a mano deben ser texto de hasta {CARACTERES_POR_DATO} caracteres"
+    return None
 
 
 def placa_de(request: web.Request) -> str:
@@ -1456,7 +1543,10 @@ async def guardar_unidad(request: web.Request):
     if not isinstance(u, dict) or normalizar(str(u.get("placa"))) != placa or not isinstance(u.get("precio"), (int, float)) \
             or isinstance(u.get("precio"), bool) or not math.isfinite(u["precio"]) or u["precio"] < 0:
         return json_r({"error": "Datos del vehículo no válidos"}, 400)
-    u = {k: v for k, v in u.items() if k in CAMPOS_UNIDAD}
+    # Se guarda con la placa ya normalizada: antes «PRB0123' --» pasaba la comparación y quedaba como otro vehículo
+    u = {**{k: sin_controles(v) for k, v in u.items() if k in CAMPOS_UNIDAD}, "placa": placa}
+    if problema := problema_unidad(u):
+        return json_r({"error": f"Datos del vehículo no válidos: {problema}"}, 400)
     alm, origen = request.app[CLAVE_APP], dispositivo(request)
     base = request.headers.get("X-Edicion-Base")
     if base is not None and request.query.get("modo") != "completar":
@@ -2238,6 +2328,15 @@ def fechas_pedidas(request: web.Request) -> tuple[str | None, str | None]:
     return d, h
 
 
+def error_en_registro(e: dict):
+    """Un error que una app le mostró al usuario va también al registro (el panel lo muestra en vivo), sin la clave."""
+    if e.get("tipo") != "error":
+        return
+    d = e.get("detalle") or {}
+    print(f"Error en la app {e.get('app')} {e.get('version_app') or ''} ({d.get('origen', '?')}, {e.get('dispositivo') or 'sin equipo'}): "
+          f"{d.get('mensaje', '')}", flush=True)
+
+
 @con_clave
 async def anotar_uso(request: web.Request):
     """Lo que hacen las apps (abrir, generar una publicación o un PDF…), en lotes. Un reintento no duplica nada."""
@@ -2248,7 +2347,7 @@ async def anotar_uso(request: web.Request):
     eventos = cuerpo.get("eventos") if isinstance(cuerpo, dict) else None
     if not isinstance(eventos, list) or len(eventos) > 200:
         return json_r({"error": "Se esperaba una lista «eventos» (hasta 200)."}, 400)
-    nuevos, descartados = datos.registrar_uso(request.app[CLAVE_APP].db, eventos, dispositivo(request))
+    nuevos, descartados = datos.registrar_uso(request.app[CLAVE_APP].db, eventos, dispositivo(request), al_guardar=error_en_registro)
     return json_r({"guardados": nuevos, "descartados": descartados})
 
 
@@ -2328,6 +2427,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     """cadena: "del-servidor" (la de este equipo), (pasos, contexto) en pruebas, o None (sin fotos para Marketplace).
     entrada: carpeta compartida que se vigila (None: sin recepción automática). En pruebas ambas van apagadas."""
     app = web.Application(middlewares=[red, cors, datos_validos], client_max_size=MAX_FOTO_BYTES + 1024)
+    app.on_response_prepare.append(cabeceras_seguridad)
     app[CLAVE_APP] = Almacen(carpeta)
     app[CLAVE_ENCUADRADOR] = encuadrador_del_telefono(carpeta) if encuadrador == "del-telefono" else encuadrador
     app[CLAVE_AVISO_ENCUADRE] = asyncio.Event()

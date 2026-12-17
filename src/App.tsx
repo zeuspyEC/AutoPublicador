@@ -1,4 +1,4 @@
-import { anotarUso } from './servicios/uso'
+import { anotarSiEsFalla, anotarUso } from './servicios/uso'
 import { ArrowUp, Bell, FileText, Pencil, Search, WifiOff, X } from 'lucide-react'
 import { Ico } from './componentes/Ico'
 import { SELECCION_VACIA, type Seleccion } from './dominio/retoques'
@@ -56,6 +56,7 @@ export default function App() {
   const [ajustes, setAjustes] = useState<TAjustes>(() => almacen.ajustes())
   const [vista, setVista] = useState<Vista>(vistaGuardada)
   const [aviso, setAviso] = useState<AvisoFlotante | null>(null)
+  useEffect(() => anotarSiEsFalla('autopublicador', 'aviso', aviso?.texto), [aviso])
   useEffect(() => { const f = () => setAviso({ texto: 'Este teléfono no tiene espacio para guardar más: lo último no quedó guardado aquí. Libera espacio (fotos, apps) o exporta el historial en Ajustes' }); addEventListener(SIN_ESPACIO, f); return () => removeEventListener(SIN_ESPACIO, f) }, [])
   const [enLinea, setEnLinea] = useState(() => navigator.onLine)
   const [abajo, setAbajo] = useState(false)

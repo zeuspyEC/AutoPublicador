@@ -349,19 +349,27 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   const fijarEstado = (e: EstadoConexion) => { estado = e; alEstadoUI?.(e) }
   const rechazos: string[] = []
 
+  // El tiempo límite cubre TODO el pedido, también leer la respuesta: antes el reloj se paraba al llegar las cabeceras y, con
+  // señal débil, los 674 KB del catálogo podían quedarse a medio bajar para siempre («Cargando el catálogo…» sin fin, RC-25).
+  // Abortar después de leerla no hace nada.
   async function pedirCrudo(ruta: string, init: RequestInit = {}, ms = 30000): Promise<Response> {
     const corte = new AbortController()
     const reloj = setTimeout(() => corte.abort(), ms)
     try {
       return await fetch(base + ruta, { ...init, signal: corte.signal, headers: { ...cabecerasServidor(c), 'X-Cliente': cliente, ...(init.headers as Record<string, string>) } })
     } catch {
+      clearTimeout(reloj)
       throw new ErrorRed('Sin conexión con el servidor del negocio.')
-    } finally { clearTimeout(reloj) }
+    }
   }
-  async function pedir<T>(ruta: string, init: RequestInit = {}): Promise<T> {
-    const r = await pedirCrudo(ruta, init)
+  async function pedir<T>(ruta: string, init: RequestInit = {}, ms = 30000): Promise<T> {
+    const r = await pedirCrudo(ruta, init, ms)
     if (!r.ok) await comprobar(r)
-    return (await r.json().catch(() => null)) as T
+    try { return (await r.json()) as T } catch (e) {
+      // Cortada a medio camino (señal o tiempo límite) es falta de conexión: se trabaja con la copia y se reintenta
+      if (e instanceof SyntaxError) return null as T
+      throw new ErrorRed('La respuesta del servidor llegó incompleta (señal débil). Se reintenta sola.')
+    }
   }
 
   // ── copia de lectura (lo último que se supo del servidor) ──
@@ -661,7 +669,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       let antes = novedades
       const enviando = enVuelo !== null
       try {
-        const d = await pedir<{ unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta?: number; generacion?: string }>('/catalogo')
+        const d = await pedir<{ unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta?: number; generacion?: string }>('/catalogo', {}, 90000) // todo el catálogo (≈700 KB): con señal débil tarda; la copia del teléfono se ve a los 2,5 s
         const nuevo: Espejo = { clave: base, unidades: d.unidades, fotos: d.fotos, hasta: d.hasta ?? 0, guardado: '', generacion: d.generacion }
         // Respuesta vieja (RC-21): antes de mostrarla se le suma solo lo ocurrido desde que el servidor la armó. Si no, lo recién
         // quitado volvía a verse (y lo agregado desaparecía) hasta la siguiente sincronización
@@ -801,11 +809,14 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         // La clave va en el primer mensaje, no en la dirección (quedaría en registros de Cloudflare e intermediarios)
         ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws`)
         const este = ws
+        // Si en 20 s no llega el saludo del servidor (red que deja la conexión colgada, túnel a medias), se cierra y se
+        // reintenta: antes la pantalla podía quedarse en «Conectando…» para siempre (RC-25)
+        const sinSaludo = window.setTimeout(() => { if (este.readyState !== WebSocket.CLOSED) este.close() }, 20000)
         ws.onopen = () => este.send(JSON.stringify({ tipo: 'clave', clave: c.clave }))
         ws.onmessage = async (m) => {
           if (m.data === 'pong') return
           const e = JSON.parse(String(m.data)) as { tipo: string; origen?: string } & Record<string, unknown>
-          if (e.tipo === 'hola') { espera = 1000; fijarEstado('conectado'); alCambiar({ tipo: 'procesamiento', procesamiento: e.procesamiento as Procesamiento | undefined }); void revisarContrato().then(() => sincronizar()); return }
+          if (e.tipo === 'hola') { clearTimeout(sinSaludo); espera = 1000; fijarEstado('conectado'); alCambiar({ tipo: 'procesamiento', procesamiento: e.procesamiento as Procesamiento | undefined }); void revisarContrato().then(() => sincronizar()); return }
           if (e.origen === cliente) return // cambio propio: ya está aplicado en pantalla
           const ev = e as unknown as Evento
           // La copia de lectura se mantiene al día con lo que cambian los otros teléfonos
@@ -819,6 +830,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
           } else alCambiar(ev)
         }
         ws.onclose = () => {
+          clearTimeout(sinSaludo)
           if (cerrado) return
           alCambiar({ tipo: 'procesamiento', procesamiento: null })
           // ¿Se cerró porque el servidor no acepta la clave (401, o 429 tras varios intentos)? Se dice claro y se espera

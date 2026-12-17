@@ -10,13 +10,14 @@ import { usePlacasEquipo } from '../servicios/placasEquipo'
 import { normalizarPlaca, placaValida, si } from '../servicios/placa'
 import { pedirAmt, pedirConsulta, titulo } from './consulta'
 import { usaServidorPropio } from '../servicios/servidorPropio'
+import { anotarSiEsFalla } from '../servicios/uso'
 import { guardaConsultas, ponerGuardaConsultas, registrarConsulta, sumarAmt } from '../servicios/registroPlacas'
 import { precioDeTexto, recortar, recortarAmt, UNIDAD_VACIA, type Unidad } from '../catalogo/inventario'
 import { crearRepositorio } from '../catalogo/repositorio'
 import { contacto as contactoNegocio, LOGO } from '../catalogo/marca'
 import { LogoMarca } from '../componentes/LogoMarca'
 import {
-  avisosDe, centroRtv, compararFuentes, estadoRtv, resumenRtv, tipoAmt, fecha, FUENTES_MANUALES, informeTexto, interpretacion, kilometraje, NOMBRE_FUENTE, nivelDeVerificacion,
+  avisosDe, centroRtv, compararFuentes, estadoRtv, plazoVencido, resumenRtv, tipoAmt, fecha, FUENTES_MANUALES, informeTexto, interpretacion, kilometraje, NOMBRE_FUENTE, nivelDeVerificacion,
   textoNivel, valoresPendientes, deudasSinConfirmar, type AmtConsulta, type Fuente, type MedicionAmt, type RespuestaConsulta, type SriConsulta,
 } from './informe'
 
@@ -45,6 +46,7 @@ export function ConsultaPlacas() {
   const [estado, setEstado] = useState<'inicio' | 'cargando' | 'listo' | 'error'>('inicio')
   const [datos, setDatos] = useState<RespuestaConsulta | null>(null)
   const [error, setError] = useState('')
+  useEffect(() => anotarSiEsFalla('placas', 'consulta', error), [error])
   const [recientes, setRecientes] = useState<string[]>(() => leerJson(CLAVE_RECIENTES, []))
   // Sugerencias al digitar: placas guardadas en este teléfono, de sus publicaciones y las que consultó el equipo
   const equipo = usePlacasEquipo()
@@ -352,8 +354,9 @@ function RevisionesAmt({ amt, estado }: { amt?: AmtConsulta; estado: EstadoAmt }
         <div className="cifras">
           <div className={rt.vigenteHasta ? 'cifra-ok' : rt.pendiente ? 'cifra-alerta' : ''}>
             <span>Estado actual</span>
-            <strong>{rt.vigenteHasta ? `Vigente hasta ${fecha(rt.vigenteHasta)}` : rt.pendiente ? 'Pendiente' : 'Sin vigencia'}</strong>
-            {rt.pendiente && <small>No se presentó a la que vencía el {fecha(rt.pendiente.vence)}</small>}
+            <strong>{rt.vigenteHasta ? `Vigente hasta ${fecha(rt.vigenteHasta)}` : rt.pendiente ? 'Pendiente' : rt.porPresentar ? 'Por presentar' : 'Sin vigencia'}</strong>
+            {rt.pendiente ? <small>No se presentó a la que vencía el {fecha(rt.pendiente.vence)}</small>
+              : rt.porPresentar && <small>Plazo de este período: hasta el {fecha(rt.porPresentar.vence)}</small>}
           </div>
           {rt.ultima && <div><span>Última presentada</span><strong>{rt.ultima.estado} · {fecha(rt.ultima.fecha)}</strong><small>{rt.ultima.centro}</small></div>}
           <div><span>Revisiones</span><strong>{rt.presentadas} presentada{rt.presentadas === 1 ? '' : 's'}</strong>{rt.noPresentadas > 0 && <small>{rt.noPresentadas} sin presentar · desde {rt.desde}</small>}</div>
@@ -371,8 +374,9 @@ function RevisionesAmt({ amt, estado }: { amt?: AmtConsulta; estado: EstadoAmt }
             <thead><tr><th scope="col">Fecha</th><th scope="col">Resultado</th><th scope="col" className="num">Kilometraje</th></tr></thead>
             <tbody>{revs.map((r, i) => (
               <tr key={i}>
-                <td>{r.fecha ? fecha(r.fecha) : <span className="ayuda">Vencía {fecha(r.vence)}</span>}{r.centro && <small className="desglose">{centroRtv(r.centro)}</small>}</td>
-                <td><span className={`etiqueta-estado ${claseResultado(r.estado)}`}>{estadoRtv(r.estado)}</span>{r.defectos.length > 0 && <small className="desglose">{r.defectos.length} {r.defectos.length === 1 ? 'defecto' : 'defectos'}</small>}</td>
+                <td>{r.fecha ? fecha(r.fecha) : <span className="ayuda">{plazoVencido(r.vence) ? 'Vencía' : 'Vence'} {fecha(r.vence)}</span>}{r.centro && <small className="desglose">{centroRtv(r.centro)}</small>}</td>
+                <td>{!r.fecha && r.vence && !plazoVencido(r.vence) ? <span className="etiqueta-estado una-fuente">Por presentar</span>
+                  : <span className={`etiqueta-estado ${claseResultado(r.estado)}`}>{estadoRtv(r.estado)}</span>}{r.defectos.length > 0 && <small className="desglose">{r.defectos.length} {r.defectos.length === 1 ? 'defecto' : 'defectos'}</small>}</td>
                 <td className="num">{r.kilometraje ? km(r.kilometraje) : '—'}</td>
               </tr>
             ))}</tbody>

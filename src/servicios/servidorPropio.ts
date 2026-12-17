@@ -82,12 +82,24 @@ export function servidorConsultas(): string {
 /** Cabeceras de TODO pedido al servidor del negocio: la clave y la identidad de este teléfono. */
 export const cabecerasServidor = (c: ConfigServidor): Record<string, string> => ({ 'X-Clave': c.clave, 'X-Dispositivo': idDispositivo() })
 
-/** Pide JSON al servidor del negocio. Si responde error lanza un Error con su mensaje (y su respuesta en `.datos`). */
-export async function pedirJson<T>(c: ConfigServidor, ruta: string, init: RequestInit = {}): Promise<T> {
-  const r = await fetch(c.url.replace(/\/+$/, '') + ruta, { ...init, headers: { ...cabecerasServidor(c), ...(init.headers as Record<string, string>) } })
-  const j = await r.json().catch(() => null)
-  if (!r.ok) throw Object.assign(new Error(j?.error ?? `El servidor respondió ${r.status}`), { datos: j })
-  return j as T
+/** Sin respuesta del servidor (sin señal, túnel caído o tardó demasiado): el mensaje lo entiende el vendedor. Antes salía el
+ *  del navegador, «Failed to fetch», y un pedido colgado dejaba el botón en «Revisando…» para siempre (RC-25). */
+export const SIN_RESPUESTA = 'No hubo respuesta del servidor del negocio (sin señal o el servidor está reiniciándose). Intenta de nuevo en un momento.'
+
+/** Pide JSON al servidor del negocio. Si responde error lanza un Error con su mensaje (y su respuesta en `.datos`). El tiempo
+ *  límite (`ms`, 2 min por omisión: el pase sube fotos) cubre todo el pedido, también leer la respuesta. */
+export async function pedirJson<T>(c: ConfigServidor, ruta: string, init: RequestInit = {}, ms = 120000): Promise<T> {
+  const corte = new AbortController()
+  const reloj = setTimeout(() => corte.abort(), ms)
+  try {
+    let r: Response
+    try {
+      r = await fetch(c.url.replace(/\/+$/, '') + ruta, { ...init, signal: corte.signal, headers: { ...cabecerasServidor(c), ...(init.headers as Record<string, string>) } })
+    } catch { throw new Error(SIN_RESPUESTA) }
+    const j = await r.json().catch((e) => { if (corte.signal.aborted || !(e instanceof SyntaxError)) throw new Error(SIN_RESPUESTA); return null })
+    if (!r.ok) throw Object.assign(new Error(j?.error ?? `El servidor respondió ${r.status}`), { datos: j })
+    return j as T
+  } finally { clearTimeout(reloj) }
 }
 
 /** Cabecera con la clave si la dirección es la del servidor propio (puede exigirla también en las consultas). */

@@ -312,6 +312,12 @@ restaurar() {
 }
 
 # ───────────────────────── vigilantes (en segundo plano) ─────────────────────────
+# Cada minuto, con el vigilante en marcha. Los ajustes se vuelven a leer antes: lo que se cambia desde el panel (copias a
+# guardar, horas de respaldo, actualizar sola) vale desde la vuelta siguiente, sin reiniciar el vigilante (RC-28).
+tareas_del_minuto() {
+  leer_ajustes "$CONF"
+  respaldo_diario; punto_si_toca; ensayo_si_toca; actualizar_si_hay; tailscale_si_cae
+}
 _vigilar() {
   echo $$ > "$PIDF"
   local hijo=0 fallos=0 inicio codigo="" red_antes="" red fotos_antes="" fotos
@@ -327,7 +333,7 @@ _vigilar() {
     while kill -0 "$hijo" 2>/dev/null; do
       sleep 5 & wait $!
       vuelta=$((vuelta + 1)); [ $((vuelta % 12)) -eq 0 ] || continue
-      [ -n "${AP_PRUEBA:-}" ] || { respaldo_diario; punto_si_toca; ensayo_si_toca; actualizar_si_hay; tailscale_si_cae; }
+      [ -n "${AP_PRUEBA:-}" ] || tareas_del_minuto
       if s="$(salud)"; then
         sin_respuesta=0
         red="$(echo "$s" | dato red)"

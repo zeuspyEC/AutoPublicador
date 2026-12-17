@@ -94,6 +94,13 @@ async function navegador(url) {
   await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
   const errores = []
   p.on('pageerror', (e) => errores.push(e.message))
+  // Diagnóstico (no cuenta como comprobación): un «Attempted to use detached Frame» quiere decir que la página cambió de
+  // documento en medio de una lectura. Queda en el registro cuándo navegó el frame principal y qué archivo de la app no llegó
+  // (la app se recarga sola si no llega uno que se carga al usarse: recargarSiFalta.ts), para saber la causa de la próxima vez.
+  const hora = () => new Date().toTimeString().slice(0, 8)
+  p.on('framenavigated', (f) => { if (f === p.mainFrame()) console.error(`diag ${hora()} la página navegó a ${f.url()}`) })
+  p.on('requestfailed', (r) => { if (/\.(js|css|html)(\?|$)/.test(r.url())) console.error(`diag ${hora()} no llegó ${r.url()} (${r.failure()?.errorText})`) })
+  p.on('console', (m) => { if (/preloadError|dynamically imported/i.test(m.text())) console.error(`diag ${hora()} ${m.text()}`) })
   await p.goto(url, { waitUntil: 'networkidle0' })
   await p.evaluate((servidor) => {
     localStorage.clear()

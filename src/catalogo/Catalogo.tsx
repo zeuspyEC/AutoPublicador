@@ -16,7 +16,7 @@ import { pedirAmt, pedirConsulta } from '../placas/consulta'
 import { registrarConsulta } from '../servicios/registroPlacas'
 import { dinero, fechaLarga, precio } from '../dominio/formato'
 import {
-  alertasDe, camposDe, candidatosHistorial, completarConHistorial, esMoto, cuentasDe, faltantesDe, filtrar, FILTRO_VACIO, fuentesDe, leerLista, listaFuentes,
+  alertasDe, camposDe, candidatosHistorial, completarConHistorial, esMoto, cuentasDe, faltantesDe, filtrar, FILTRO_INICIAL, FILTRO_VACIO, fuentesDe, LIMITES, leerLista, listaFuentes,
   nombreCorto, normalizarUnidad, oficialesDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
   type Orden, type Unidad,
 } from './inventario'
@@ -28,9 +28,9 @@ import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Ho
 import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion, pareceDireccion } from './marca'
 import { entregarArchivo, esCatalogoGeneral, generarPdf, HOJA, hojaLista, nombrePdf, prepararHojas, prepararPdf, puedeEntregar } from './pdf'
 import { alternarEnMiPdf, paraMiPdf, useFotosFuera } from './miSeleccion'
-import { anotarUso } from '../servicios/uso'
+import { anotarSiEsFalla, anotarUso } from '../servicios/uso'
 import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type Datos as DatosCatalogo, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado, type Automatizacion, type ProgresoFoto, type Procesamiento, conProgreso, fotosDetenidas, resumenMarketplace } from './repositorio'
-import { migrarAlServidor, ultimoInforme, type InformeMigracion } from './migracion'
+import { migrarAlServidor, todoEnServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
 import { Datos } from './Datos'
 import { FotoServidor, SERVIDOR_CONECTADO } from './FotoServidor'
@@ -63,10 +63,11 @@ export function Catalogo() {
   const [ventajas, setVentajas] = useState(() => almacen.ajustes().beneficios.filter((b) => b.activo).map((b) => b.texto))
   // ?placa=ABC1234 (desde la consulta de placas): se muestra solo ese vehículo
   const [seleccion, setSeleccion] = useState<string[]>(() => { const p = new URLSearchParams(location.search).get('placa'); return p ? [p] : leerSeleccion() })
-  const [filtro, setFiltro] = useState<Filtro>(FILTRO_VACIO)
+  const [filtro, setFiltro] = useState<Filtro>(FILTRO_INICIAL)
   const [orden, setOrden] = useState<Orden>('precio')
   const [para, setPara] = useState('')
   const [aviso, setAviso] = useState('')
+  useEffect(() => anotarSiEsFalla('catalogo', 'aviso', aviso), [aviso])
   const [proceso, setProceso] = useState<Procesamiento | null | undefined>(undefined) // cómo va la preparación de fotos en el servidor
   const detenidas = fotosDetenidas(proceso)
   useEffect(() => { const f = () => setAviso('Este teléfono no tiene espacio para guardar más: lo último no quedó guardado aquí. Libera espacio (fotos, apps) o exporta el historial en Ajustes'); addEventListener(SIN_ESPACIO, f); return () => removeEventListener(SIN_ESPACIO, f) }, [])
@@ -228,17 +229,29 @@ function Conexion({ repo, conexion, cola, alCambiar, setAviso }: { repo: Reposit
     setEstado(r)
     if (!r.error) { guardarServidor({ url, clave }); alCambiar() }
   }
-  async function migrar() {
+  async function migrar(soloRevisar = false) {
     const c = configServidor()
     if (!c) return
     try {
-      const i = await migrarAlServidor(c, setMigrando)
+      const i = await migrarAlServidor(c, setMigrando, { soloRevisar })
       setInforme(i)
+      if (soloRevisar) return // el resultado se ve en el aviso y en el informe, sin cambiar nada
       const problemas = i.errores.length + i.fotos.fallidas
       setAviso(`${problemas ? `Terminó con ${problemas} problema(s) (detalle abajo): ` : 'Listo: '}${i.vehiculos.nuevos.length} vehículos nuevos y ${i.fotos.subidas} fotos subidas; ${i.fotos.yaEstaban + i.fotos.parecidas} fotos ya estaban (no se duplicaron). Lo de este teléfono se conserva.`)
       alCambiar()
-    } catch (e) { setAviso(`No se pudo pasar al servidor: ${(e as Error).message}`); setInforme(ultimoInforme()) } finally { setMigrando('') }
+    } catch (e) { if (!soloRevisar) setAviso(`No se pudo pasar al servidor: ${(e as Error).message}`); setInforme(ultimoInforme()) } finally { setMigrando('') }
   }
+  // Al conectarse, el teléfono compara lo que aún guarda con el servidor (sin enviar nada): así el aviso dice de verdad si
+  // falta algo, en vez de contar siempre los vehículos guardados aquí como «solo en este teléfono» aunque ya estén allá
+  const revisado = useRef(false)
+  useEffect(() => {
+    if (repo.tipo !== 'servidor' || conexion !== 'conectado' || !locales || revisado.current) return
+    revisado.current = true
+    void migrar(true)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repo.tipo, conexion, locales])
+  const alDia = todoEnServidor(informe)
+  const faltan = (informe?.vehiculos.faltan?.length ?? 0), fotosFaltan = informe?.fotos.faltan ?? 0, quitados = informe?.vehiculos.quitados?.length ?? 0
   return (
     <details className="tarjeta conexion" open={!!estado.error || !actual || conexion === 'clave-incorrecta'}>
       <summary>
@@ -262,13 +275,19 @@ function Conexion({ repo, conexion, cola, alCambiar, setAviso }: { repo: Reposit
         <summary>Otra dirección de servidor (opcional)</summary>
         <label className="campo"><span>Dirección del servidor</span><input id="direccion-servidor" className="entrada" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" /></label>
       </details>
-      {repo.tipo === 'servidor' && locales > 0 && (informe?.terminado && !informe.errores.length && !informe.fotos.fallidas
-        ? <p className="ayuda">Ya pasaste lo de este teléfono al servidor. Si agregaste algo sin conexión, puedes pasarlo de nuevo: no se duplica nada y lo del servidor no se pierde.</p>
-        : <p className="aviso">Tienes {locales} {locales === 1 ? 'vehículo guardado' : 'vehículos guardados'} solo en este teléfono, con sus fotos (no se perdieron). Toca «Pasar de este teléfono al servidor» para que tu equipo los vea: no se duplica nada y lo del servidor no se pierde.</p>)}
+      {repo.tipo === 'servidor' && locales > 0 && (migrando && !informe?.terminado
+        ? <p className="ayuda" role="status">{migrando}</p>
+        : alDia
+          ? <p className="aviso ok" role="status">Comprobado con el servidor{informe?.soloRevision ? ` (${new Date(informe.fecha).toLocaleString('es-EC')})` : ''}: {quitados ? `de los ${locales} vehículos guardados en este teléfono, ${locales - quitados} ${locales - quitados === 1 ? 'está' : 'están'} en el servidor con sus fotos y ${quitados} ${quitados === 1 ? 'se quitó' : 'se quitaron'} del catálogo a propósito (no se vuelve${quitados === 1 ? '' : 'n'} a subir)` : `${locales === 1 ? 'el vehículo guardado' : `los ${locales} vehículos guardados`} en este teléfono ya ${locales === 1 ? 'está' : 'están'} en el servidor con sus fotos`}. No hace falta pasar nada.</p>
+          : informe?.soloRevision && informe.terminado && !informe.errores.length
+            ? <p className="aviso" role="status">Comprobado con el servidor: falta{faltan + fotosFaltan === 1 ? '' : 'n'} {[faltan && `${faltan} ${faltan === 1 ? 'vehículo' : 'vehículos'}`, fotosFaltan && `${fotosFaltan} ${fotosFaltan === 1 ? 'foto' : 'fotos'}`, informe.vehiculos.completados.length && `datos de ${informe.vehiculos.completados.length} ${informe.vehiculos.completados.length === 1 ? 'vehículo' : 'vehículos'}`].filter(Boolean).join(', ')} de este teléfono. Toca «Pasar lo que falta»: no se duplica nada y lo del servidor no se pierde.</p>
+            : <p className="aviso">Tienes {locales} {locales === 1 ? 'vehículo guardado' : 'vehículos guardados'} en este teléfono, con sus fotos (no se perdieron). {conexion === 'conectado' ? 'No se pudo comprobar si ya están en el servidor (detalle abajo).' : 'Al conectarte se comprueba solo si ya están en el servidor.'} Si faltan, toca «Pasar de este teléfono al servidor»: no se duplica nada y lo del servidor no se pierde.</p>)}
       <div className="fila">
         <button type="button" className="boton principal" disabled={!url || !clave.trim() || estado.probando} onClick={() => void conectar()}>{estado.probando ? 'Conectando…' : actual ? 'Guardar y reconectar' : 'Conectar'}</button>
         {actual && <button type="button" className="boton secundario" onClick={() => { guardarServidor(null); setUrl(SERVIDOR_PLACAS); setClave(''); setEstado({}); alCambiar() }}>Desconectar (usar solo este teléfono)</button>}
-        {repo.tipo === 'servidor' && locales > 0 && <button type="button" className="boton secundario" disabled={!!migrando} onClick={() => void migrar()}>{migrando || (informe?.terminado ? `Pasar de nuevo (${locales} en este teléfono)` : `Pasar de este teléfono al servidor (${locales})`)}</button>}
+        {repo.tipo === 'servidor' && locales > 0 && (alDia
+          ? <button type="button" className="boton secundario" disabled={!!migrando} onClick={() => void migrar(true)}>{migrando || 'Comprobar de nuevo'}</button>
+          : <button type="button" className="boton secundario" disabled={!!migrando} onClick={() => void migrar()}>{migrando || (informe?.soloRevision && informe.terminado && !informe.errores.length ? 'Pasar lo que falta' : `Pasar de este teléfono al servidor (${locales})`)}</button>)}
       </div>
       {conexion === 'clave-incorrecta' && !estado.error && <p className="aviso error">El servidor no acepta esta clave (pudo cambiar). Abre el enlace más reciente del equipo o escribe la clave nueva y toca «Guardar y reconectar».</p>}
       {estado.error && <p className="aviso error">{estado.error}</p>}
@@ -474,7 +493,7 @@ function Inventario({ detenidas, total, todas, visibles, fotos, repo, porSubir, 
   const [abierta, setAbierta] = useState('')
   const f = (c: Partial<Filtro>) => setFiltro({ ...filtro, ...c })
   const marcados = visibles.filter((u) => seleccion.includes(u.placa)).length
-  const filtrando = JSON.stringify(filtro) !== JSON.stringify(FILTRO_VACIO)
+  const filtrando = JSON.stringify(filtro) !== JSON.stringify(FILTRO_INICIAL)
   // Avisos: qué le falta a cada vehículo (se completa aquí mismo y llega a AutoPublicador al instante)
   const avisos = useMemo(() => pendientes([], todas.filter((u) => u.consulta || u.error), Object.fromEntries(Object.entries(fotos).map(([k, v]) => [k, v.length]))), [todas, fotos])
   const nImportantes = avisos.filter((p) => p.importantes > 0).length
@@ -487,7 +506,7 @@ function Inventario({ detenidas, total, todas, visibles, fotos, repo, porSubir, 
     <section className="tarjeta" aria-labelledby="t-inventario">
       <div className="titulo-seccion">
         <h2 id="t-inventario">Tus vehículos <small>({total})</small></h2>
-        {filtrando && <button type="button" className="enlace" onClick={() => setFiltro(FILTRO_VACIO)}>Quitar filtros</button>}
+        {filtrando && <button type="button" className="enlace" onClick={() => setFiltro(FILTRO_INICIAL)}>Quitar filtros</button>}
       </div>
       {avisos.length > 0 && (
         <details className={`avisos-catalogo${nImportantes ? ' importante' : ''}`} open={nImportantes > 0}>
@@ -604,7 +623,7 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
   const faltan = faltantesDe(u)
   const kmRtv = kilometraje(u.amt).ultima // el de la última revisión técnica (AMT): la ficha lo usa si no se escribe otro
   const entrada = (campo: 'version' | 'kilometraje' | 'color', etiqueta: string, ayuda = '') => (
-    <label className={`campo${faltan.includes(etiqueta.toLowerCase()) ? ' faltante' : ''}`}><span>{etiqueta}</span><input className="entrada" value={u[campo]} placeholder={ayuda} inputMode={campo === 'kilometraje' ? 'numeric' : undefined}
+    <label className={`campo${faltan.includes(etiqueta.toLowerCase()) ? ' faltante' : ''}`}><span>{etiqueta}</span><input className="entrada" value={u[campo]} placeholder={ayuda} inputMode={campo === 'kilometraje' ? 'numeric' : undefined} maxLength={LIMITES.caracteresPorDato}
       onChange={(e) => cambiar({ [campo]: campo === 'kilometraje' ? e.target.value.replace(/\D/g, '') : e.target.value })} /></label>
   )
   /** null = volver al dato oficial. Igual al oficial = no es corrección. Vacío se guarda vacío (se puede borrar para reescribir). */
@@ -677,7 +696,7 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
                   {tocado && oficiales[x.campo] && <button type="button" className="enlace restaurar" onClick={(e) => { e.preventDefault(); corregir(x.campo, null) }}><Ico i={RotateCcw} /> Oficial</button>}
                 </span>
                 {/* Se ve el dato que ya hay (oficial o tuyo) y se corrige ahí mismo */}
-                <input className="entrada" value={tocado ? u.manual![x.campo] ?? '' : oficiales[x.campo]} inputMode={x.numerico ? 'numeric' : undefined} aria-label={`Corregir ${x.nombre.toLowerCase()}`}
+                <input className="entrada" value={tocado ? u.manual![x.campo] ?? '' : oficiales[x.campo]} inputMode={x.numerico ? 'numeric' : undefined} maxLength={LIMITES.caracteresPorDato} aria-label={`Corregir ${x.nombre.toLowerCase()}`}
                   placeholder={x.ayuda} onChange={(e) => corregir(x.campo, x.numerico ? e.target.value.replace(/\D/g, '') : e.target.value)}
                   onBlur={() => { if (tocado && !u.manual![x.campo]?.trim()) corregir(x.campo, null) }} />
                 {corregido && x.campo === 'cilindraje' && <small className="ayuda">En el PDF: {valor || '—'}</small>}
@@ -694,7 +713,7 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
         <label className="opcion-cat"><input type="checkbox" checked={u.negociable} onChange={(e) => cambiar({ negociable: e.target.checked }, true)} /> Precio negociable</label>
       </fieldset>
       <label className="campo"><span>Puntos a favor (uno por línea, salen en «Por qué este precio»)</span>
-        <textarea className="entrada" rows={3} value={u.destacados} onChange={(e) => cambiar({ destacados: e.target.value })} placeholder={'Llantas nuevas\nRecién afinado'} />
+        <textarea className="entrada" rows={3} maxLength={LIMITES.caracteresDestacados} value={u.destacados} onChange={(e) => cambiar({ destacados: e.target.value })} placeholder={'Llantas nuevas\nRecién afinado'} />
       </label>
       <p className="ayuda">Datos oficiales: {fuentes.length ? listaFuentes(fuentes) : 'sin consultar'}{u.consulta ? ` · ${new Date(u.consulta.consultado).toLocaleDateString('es-EC')}` : ''}</p>
       <div className="fila botones">
@@ -821,7 +840,10 @@ function PorRevisar({ fotos }: { fotos: Foto[] }) {
   return (
     <details className="por-revisar">
       <summary>Por revisar ({lista.length} {lista.length === 1 ? 'foto' : 'fotos'})</summary>
-      <p className="ayuda">Estas personas siguen en la foto porque borrarlas podía dañar el vehículo o dejar una marca. Si molestan, usa otra foto o vuelve a tomarla.</p>
+      {/* El motivo dice la verdad: sin el borrado instalado en el servidor no se intentó nada (no es que borrar dañara algo) */}
+      <p className="ayuda">{lista.every(({ motivos }) => motivos.every((m) => m.motivo === 'sinModelo'))
+        ? 'El borrado automático de personas aún no está activado en el servidor del negocio: por eso siguen en la foto. Si molestan, usa otra foto o vuelve a tomarla.'
+        : 'Estas personas siguen en la foto porque borrarlas podía dañar el vehículo o dejar una marca. Si molestan, usa otra foto o vuelve a tomarla.'}</p>
       <div className="lista-revisar">
         {lista.map(({ f, n, p, motivos }) => (
           <figure key={f.id}>
@@ -1030,6 +1052,7 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
   const [galeria, setGaleria] = useState(true)
   const [trabajando, setTrabajando] = useState('')
   const [resultado, setResultado] = useState('')
+  useEffect(() => anotarSiEsFalla('catalogo', 'pdf', resultado), [resultado])
   const entorno = puedeEntregar()
   const generando = useRef(false)
   // Si armarlo tardó y el navegador ya no deja abrir el menú de compartir, el PDF queda listo para un toque más

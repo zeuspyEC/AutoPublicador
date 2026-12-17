@@ -77,6 +77,23 @@ antes="$(huella)"
 importar "$SIM/cortada.tar.gz" >/dev/null 2>&1; r=$?
 exigir '[ "$r" -ne 0 ] && [ "$antes" = "$(huella)" ]' "una copia cortada no reemplaza los datos actuales (falla y lo dice)"
 
+# RC-28: un ajuste cambiado en ajustes.conf (p. ej., desde el panel) se aplica en la siguiente vuelta del vigilante, sin
+# reiniciarlo. Se ejecutan las funciones reales del comando: tareas_del_minuto, leer_ajustes, respaldo_diario y respaldo
+# (copia de verdad de la base creada por servidor.py); solo se sustituyen las tareas que salen a la red o al teléfono.
+eval "$(sed -n '/^leer_ajustes() {/,/^}/p' "$SCRIPT")"
+eval "$(sed -n '/^respaldo() {/,/^}/p' "$SCRIPT")"
+eval "$(sed -n '/^respaldo_diario() {/,/^}/p' "$SCRIPT")"
+eval "$(sed -n '/^tareas_del_minuto() {/,/^}/p' "$SCRIPT")"
+AJUSTES_CONOCIDOS="$(sed -n 's/^AJUSTES_CONOCIDOS="\(.*\)"$/\1/p' "$SCRIPT")"
+punto_si_toca() { :; }; ensayo_si_toca() { :; }; actualizar_si_hay() { :; }; tailscale_si_cae() { :; }; alerta() { :; }
+RESPALDOS="$SIM/respaldos-rc28"; mkdir -p "$RESPALDOS"
+for i in 1 2 3 4 5 6 7; do touch -d "-$((i + 1)) days" "$RESPALDOS/autopublicador-2026-12-0${i}_030000.tar.gz"; done
+GUARDAR_RESPALDOS=7; HORA_RESPALDO=0; rm -f "$BASE/ultimo-respaldo" "$BASE/ultimo-intento-respaldo"
+printf 'GUARDAR_RESPALDOS=2\nHORA_RESPALDO=0\n' > "$CONF"   # lo que escribe el panel con el vigilante ya en marcha
+tareas_del_minuto >/dev/null 2>&1
+exigir '[ "$GUARDAR_RESPALDOS" = 2 ]' "un ajuste cambiado se aplica en la siguiente vuelta del vigilante, sin reiniciarlo (RC-28)"
+exigir '[ "$(ls -1 "$RESPALDOS"/autopublicador-*.tar.gz | wc -l)" -eq 2 ] && tar -tzf "$(ls -1t "$RESPALDOS"/autopublicador-*.tar.gz | head -1)" | grep -q autopublicador.db' "el respaldo del día respeta GUARDAR_RESPALDOS=2: queda la copia nueva (con la base) y la más reciente"
+
 echo
 # Lo de verdad aquí: las funciones restaurar/importar del comando, servidor.py y respaldos.py. Encender y apagar el
 # servidor se sustituyen (para eso está la prueba real en el teléfono: servidor-local/prueba_real.sh)

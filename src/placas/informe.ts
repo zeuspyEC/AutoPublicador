@@ -133,24 +133,38 @@ export interface ResumenRtv {
   desde: string | null // año de la primera revisión registrada
   ultima: { fecha: string; estado: string; centro: string; vence: string | null } | null // última PRESENTADA
   vigenteHasta: string | null // si la revisión del período actual está aprobada o exonerada y no ha vencido
-  pendiente: { vence: string } | null // el período más reciente no se presentó
+  pendiente: { vence: string } | null // el último período YA VENCIDO no se presentó
+  porPresentar: { vence: string } | null // el período actual aún no se presenta, pero su plazo no ha terminado
 }
 
-/** Resumen de la revisión técnica en Quito: ¿está vigente?, ¿cuántas se presentaron?, ¿desde cuándo? */
+/**
+ * ¿Ya terminó el plazo de esa revisión? La AMT lista el período en curso sin fecha de presentación (y con estado «NO SE
+ * PRESENTÓ») antes de que venza: se avisaba «no se presentó a la que vencía el 31/12/2026» en diciembre de 2026 (RC-24).
+ */
+export function plazoVencido(vence: string | null | undefined, hoy = new Date()): boolean {
+  if (!vence) return false
+  const dia = new Date(hoy); dia.setHours(0, 0, 0, 0)
+  return Date.parse(`${vence}T23:59:59`) < dia.getTime()
+}
+
+/** Resumen de la revisión técnica en Quito: ¿está vigente?, ¿cuántas se presentaron?, ¿desde cuándo? Es la ÚNICA regla:
+ *  la consulta de placas, el informe, los avisos y las alertas del catálogo la usan. */
 export function resumenRtv(amt?: AmtConsulta, hoy = new Date()): ResumenRtv | null {
   const revs = amt?.encontrada ? amt.revisiones ?? [] : []
   if (!revs.length) return null
   const hechas = revs.filter((r) => r.fecha)
   const u = hechas[0]
   const reciente = revs[0]
-  const dia = new Date(hoy); dia.setHours(0, 0, 0, 0)
-  const vigente = reciente.fecha && /APROB|EXONER/i.test(reciente.estado) && reciente.vence && Date.parse(`${reciente.vence}T23:59:59`) >= dia.getTime()
+  const vigente = reciente.fecha && /APROB|EXONER/i.test(reciente.estado) && reciente.vence && !plazoVencido(reciente.vence, hoy)
+  // El período más reciente que ya se cerró (se presentó o terminó su plazo): si no tiene fecha, quedó sin presentar
+  const cerrado = revs.find((r) => r.fecha || plazoVencido(r.vence, hoy))
   const anios = revs.map((r) => (r.fecha ?? r.vence ?? '').slice(0, 4)).filter(Boolean).sort()
   return {
-    presentadas: hechas.length, noPresentadas: revs.filter((r) => !r.fecha).length, desde: anios[0] ?? null,
+    presentadas: hechas.length, noPresentadas: revs.filter((r) => !r.fecha && plazoVencido(r.vence, hoy)).length, desde: anios[0] ?? null,
     ultima: u ? { fecha: u.fecha!, estado: estadoRtv(u.estado), centro: centroRtv(u.centro), vence: u.vence } : null,
     vigenteHasta: vigente ? reciente.vence : null,
-    pendiente: !reciente.fecha && reciente.vence ? { vence: reciente.vence } : null,
+    pendiente: cerrado && !cerrado.fecha && cerrado.vence ? { vence: cerrado.vence } : null,
+    porPresentar: !reciente.fecha && reciente.vence && !plazoVencido(reciente.vence, hoy) ? { vence: reciente.vence } : null,
   }
 }
 
@@ -249,8 +263,8 @@ export const FUENTES_MANUALES = [
 export function avisosDe(r: RespuestaConsulta, inter = interpretacion(r)): string[] {
   const a = [...(inter?.avisos ?? [])]
   const revs = r.amt?.encontrada ? r.amt.revisiones ?? [] : []
-  const ultima = revs[0]
-  if (ultima && !ultima.fecha) a.push(`La AMT registra que el vehículo NO se presentó a la revisión técnica que vencía el ${fecha(ultima.vence)}.`)
+  const rt = resumenRtv(r.amt)
+  if (rt?.pendiente) a.push(`La AMT registra que el vehículo NO se presentó a la revisión técnica que vencía el ${fecha(rt.pendiente.vence)}.`)
   const ultimaHecha = revs.find((x) => x.fecha)
   const graves = (ultimaHecha?.defectos ?? []).filter((d) => /GRAVE|PELIGRO/i.test(d.resultado))
   if (ultimaHecha && graves.length && !/APROB/i.test(ultimaHecha.estado))
@@ -294,6 +308,7 @@ export function informeTexto(r: RespuestaConsulta): string {
     l.push(revs.length ? `Revisión técnica AMT Quito: ${revs.length} presentada(s) desde ${rt?.desde}, la última el ${fecha(revs[0].fecha)} (${estadoRtv(revs[0].estado)})` : 'Revisión técnica AMT Quito: sin revisiones presentadas')
     if (rt?.vigenteHasta) l.push(`Revisión técnica vigente hasta el ${fecha(rt.vigenteHasta)}`)
     else if (rt?.pendiente) l.push(`Revisión técnica pendiente: no se presentó a la que vencía el ${fecha(rt.pendiente.vence)}`)
+    else if (rt?.porPresentar) l.push(`Revisión técnica por presentar: el plazo de este período va hasta el ${fecha(rt.porPresentar.vence)}`)
     if (k.ultima) l.push(`Kilometraje registrado: ${km(k.ultima.km)} (${fecha(k.ultima.fecha)})${k.porAnio ? ` · promedio ${km(k.porAnio)} por año` : ''}`)
     for (const x of k.retrocesos) l.push(`⚠ El kilometraje bajó de ${km(x.antes.km)} (${fecha(x.antes.fecha)}) a ${km(x.despues.km)} (${fecha(x.despues.fecha)})`)
   }

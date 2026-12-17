@@ -167,3 +167,11 @@ Unitarias de la app 466 · puerta y contrato 37 (con paridad) · servidor, panel
 punta a punta 16 de 18 aquí: `amt-app` y `catalogo-servidor` fallan solo en la AMT, que hoy responde **403 a esta PC**
 (bloqueo de la AMT a esta IP tras muchas consultas de prueba; el código de la AMT no se tocó y desde el teléfono responde
 normal). No se intentó esquivar el bloqueo. Se repiten cuando la AMT vuelva a atender a esta PC.
+
+## Revisión del 2026-12-16 (capturas del dueño y auditoría de software seguro)
+
+Inventario: 1240 funciones (521 Python); los mismos 14 pares parecidos de la revisión anterior, ninguno nuevo. Lo agregado se hizo **en su sitio** en vez de en archivos nuevos:
+- «¿Falta pasar algo?» es el mismo `migrarAlServidor` con `soloRevisar` (misma comparación por placa, sha256 y huella; `completarHuellas` con `guardar=false`), no una segunda comparación.
+- «No se presentó» sale de una sola regla, `resumenRtv().pendiente` (con `plazoVencido`): la usan el informe, los avisos, la ficha y las alertas del catálogo, que antes miraban la primera fila cada uno por su lado.
+- Los límites de los datos viven en `src/contrato.json` → `limites`; `servidor.py` tiene su copia y `contrato.test.ts` falla si se desfasan.
+- Las pruebas nuevas entraron en archivos que ya existían (`catalogo-recarga.cjs`, `migracion.cjs`, `servidorPropio.test.ts`, `informe.test.ts`, `pruebas_servidor.py`).

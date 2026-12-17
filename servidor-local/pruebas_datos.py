@@ -148,6 +148,22 @@ class Bitacora(unittest.TestCase):
         pdf, = self.ev(tipo="pdf-generado")
         self.assertEqual((pdf["valor"], pdf["app"], pdf["fuente"], json.loads(pdf["detalle"])), (12, "catalogo", "app", {"hojas": 25}))
 
+    def test_errores_de_las_apps_completos_sin_clave_y_avisados_una_vez(self):
+        mensaje = "No se pudo leer el catálogo: Failed to fetch https://x.workers.dev/catalogo#clave=SECRETO123 " + "x" * 300
+        lote = [{"id": "evento-0101", "tipo": "error", "app": "catalogo", "detalle": {"origen": "aviso", "mensaje": mensaje}}]
+        avisados = []
+        self.assertEqual(datos.registrar_uso(self.alm.db, lote, "tel-1111", al_guardar=avisados.append), (1, 0))
+        self.assertEqual(datos.registrar_uso(self.alm.db, lote, "tel-1111", al_guardar=avisados.append), (0, 0))  # reintento: no se avisa dos veces
+        guardado = json.loads(self.ev(tipo="error")[0]["detalle"])["mensaje"]
+        self.assertNotIn("SECRETO123", guardado)
+        self.assertIn("#clave=••••", guardado)
+        self.assertEqual(len(guardado), datos.MAX_MENSAJE_ERROR)  # más que los 80 de un dato de uso, con tope
+        self.assertEqual([(a["tipo"], a["app"], a["dispositivo"]) for a in avisados], [("error", "catalogo", "tel-1111")])
+        # Al descargar la bitácora (Excel, CSV o JSON) el mensaje se lee entero, sin la clave
+        fila, = [f for f in json.loads(datos.exportar(self.alm.db, "json", "eventos")[0])["filas"] if f["tipo"] == "error"]
+        self.assertTrue(fila["detalle"].startswith("origen: aviso · mensaje: No se pudo leer el catálogo"), fila["detalle"])
+        self.assertNotIn("SECRETO123", fila["detalle"])
+
     def test_reloj_del_telefono_mal_puesto(self):
         futuro = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
         datos.registrar_uso(self.alm.db, [{"id": "evento-0009", "tipo": "apertura", "app": "catalogo", "momento": futuro}], None)

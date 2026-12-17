@@ -37,6 +37,14 @@ function recuadrosDeFotos(hoja: HTMLElement): { x: number; y: number; w: number;
   }).filter((r) => r.w > 20 && r.h > 20)
 }
 
+/** ¿La hoja está en la página y tiene tamaño? Fuera de la página getBoundingClientRect da todo 0. */
+const enPantalla = (hoja: HTMLElement) => hoja.isConnected && hoja.getBoundingClientRect().width > 0
+
+/** La hoja dejó de estar en la pantalla mientras se dibujaba (la lista se actualizó): basta con volver a intentarlo. */
+export class HojaFuera extends Error {
+  constructor() { super('La vista previa cambió mientras se preparaba el PDF (llegó una actualización del catálogo). Vuelve a tocar el botón.') }
+}
+
 /** Una hoja ya dibujada, lista para ir al PDF (JPEG en binario; medidas en mm de la página A4). */
 interface HojaDibujada {
   fondo: Uint8Array // texto, colores y logos (con el hueco de las fotos en blanco)
@@ -97,9 +105,21 @@ async function enDisco<T>(modo: IDBTransactionMode, f: (s: IDBObjectStore) => ID
     } catch { ok(undefined) }
   })
 }
+/**
+ * ¿Todas las medidas de la hoja son números de verdad, dentro de la página? Una hoja medida cuando ya no estaba en la
+ * pantalla (desmontada mientras esperaba su turno) daba 0 / 0 = NaN en sus enlaces, y jsPDF rechazaba TODO el PDF con
+ * «Invalid argument passed to jsPDF.scale» (RC-23). Lo guardado antes de la corrección se descarta al leerlo.
+ */
+export function medidasValidas(d: Pick<HojaDibujada, 'fotos' | 'enlaces'>): boolean {
+  const bien = (r: { x: number; y: number; w: number; h: number }) => [r.x, r.y, r.w, r.h].every(Number.isFinite) && r.w >= 0 && r.h >= 0
+    && r.x > -1 && r.y > -1 && r.x + r.w < MM.ancho + 1 && r.y + r.h < MM.alto + 1
+  return Array.isArray(d.fotos) && Array.isArray(d.enlaces) && d.fotos.every(bien) && d.enlaces.every(bien)
+}
+
 async function leerDeDisco(firma: string): Promise<HojaDibujada | undefined> {
   const r = await enDisco<{ k: string; d: HojaDibujada; usado: number }>('readonly', (s) => s.get(firma))
   if (!r) return undefined
+  if (!r.d || !medidasValidas(r.d)) { void enDisco('readwrite', (s) => s.delete(firma)); return undefined } // dañada (RC-23): se vuelve a dibujar
   if (Date.now() - r.usado > 86400000) void enDisco('readwrite', (s) => s.put({ ...r, usado: Date.now() })) // como mucho una vez al día
   return r.d
 }
@@ -380,6 +400,8 @@ function iniciarDibujo(hoja: HTMLElement): Promise<Paso> {
     if (ya) { recordar(firma, ya); return { listo: { d: ya, sinCargar: 0, vigente: true } } }
     const enCurso = enProceso.get(firma)
     if (enCurso) return { listo: await enCurso }
+    // Una hoja que ya no está en la pantalla (la lista se volvió a armar mientras esperaba) no se puede medir: todo da 0
+    if (!enPantalla(hoja)) throw new HojaFuera()
     await turnoDeCompresion()
     try {
       const { toCanvas, getFontEmbedCSS } = await import('html-to-image')
@@ -404,11 +426,13 @@ function iniciarDibujo(hoja: HTMLElement): Promise<Paso> {
           w: (r.width / escala) * (MM.ancho / HOJA.ancho), h: (r.height / escala) * (MM.alto / HOJA.alto),
         }
       })
-      const vigente = firma === huella(hoja)
+      // Vigente: sigue en la pantalla, con su tamaño, y no cambió mientras se dibujaba. Si se desmontó a mitad del dibujo,
+      // sus medidas valen 0 (enlaces NaN, fotos perdidas): no se guarda y el PDF la vuelve a dibujar (RC-23)
+      const vigente = enPantalla(hoja) && firma === huella(hoja)
       const sinCargar = sinCargarVivas + fallidas.n
       const trabajo = comprimir(dibujo, recuadros).then(({ fondo, fotos }) => {
         const d: HojaDibujada = { fondo, fotos: fotos.map((datos, i) => ({ datos, x: recuadros[i].x * aMm, y: recuadros[i].y * aMm, w: recuadros[i].w * aMm, h: recuadros[i].h * aMm })), enlaces }
-        if (!sinCargar && vigente) { recordar(firma, d); void guardarEnDisco(firma, d) }
+        if (!sinCargar && vigente && medidasValidas(d)) { recordar(firma, d); void guardarEnDisco(firma, d) }
         return { d, sinCargar, vigente }
       }).finally(() => { soltarCompresion(); enProceso.delete(firma) })
       enProceso.set(firma, trabajo)
@@ -488,6 +512,9 @@ async function armarPdf(hojas: HTMLElement[], titulo: string, firma: string, ava
       const p = await iniciarDibujo(hoja)
       r = p.listo ?? await p.trabajo!
     }
+    // La vista previa se volvió a armar mientras se armaba el PDF (llegó una actualización del catálogo): se avisa claro en
+    // vez de meter una hoja medida fuera de la pantalla
+    if (!hoja.isConnected || !medidasValidas(r.d)) throw new HojaFuera()
     sinCargar += r.sinCargar
     if (i) pdf.addPage('a4', 'portrait')
     pdf.addImage(r.d.fondo, 'JPEG', 0, 0, MM.ancho, MM.alto, undefined, 'NONE')

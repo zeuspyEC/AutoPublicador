@@ -14,7 +14,7 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
 ;(async () => {
   const s = await servidorLocal(8795, { AP_ACTUALIZAR_DIARIO: '0' })
   const h = { 'X-Clave': s.clave, 'Content-Type': 'application/json', Origin: s.base }
-  const { exigir, fallar, terminar } = comprobar('fotos-guardadas', 16)
+  const { exigir, fallar, terminar } = comprobar('fotos-guardadas', 17)
   const { b, p, errores } = await navegador(s.base + '/AutoPublicador/catalogo/')
   try {
     const placas = Array.from({ length: VEHICULOS }, (_, i) => `TST100${i + 1}`)
@@ -115,6 +115,14 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
     await precio.click({ clickCount: 3 }); await precio.type('7777')
     const avisado = await p.waitForFunction((x) => [...document.querySelectorAll('.aviso')].some((e) => e.textContent.includes(`No se guardó ${x}`)), { timeout: 5000 }, placas[2]).then(() => true, () => false)
     exigir(avisado, 'si el cambio no se pudo guardar en el teléfono, se avisa')
+    // Ese aviso también llega al servidor como «error» (OBS-10): se lee en la bitácora que descarga el dueño, con el mensaje y sin la clave
+    let enBitacora = null
+    for (let i = 0; i < 30 && !enBitacora; i++) {
+      await new Promise((r) => setTimeout(r, 500))
+      const filas = (await (await fetch(`${s.base}/catalogo/datos/exportar?formato=json&conjunto=eventos`, { headers: h })).json()).filas
+      enBitacora = filas.find((f) => f.tipo === 'error' && (f.detalle ?? '').includes(`No se guardó ${placas[2]}`)) ?? null
+    }
+    exigir(!!enBitacora && enBitacora.app === 'catalogo' && !enBitacora.detalle.includes(s.clave), `el aviso queda en la bitácora del servidor como error${enBitacora ? ` («${enBitacora.detalle.slice(0, 80)}»)` : ''}`)
     exigir(!errores.length, `sin errores en la página${errores.length ? ': ' + errores[0] : ''}`)
   } catch (e) { fallar(e) } finally { await b.close(); await s.cerrar() }
   terminar()

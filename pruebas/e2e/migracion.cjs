@@ -4,6 +4,8 @@
 //  2) «App instalada» tiene la MISMA foto recomprimida a otro tamaño, el precio anterior y la placa escrita con 0:
 //     la foto no se duplica, el precio anterior llega, el dato distinto se informa y la placa queda para revisar.
 //  3) Revisión: aparece el duplicado PRB123/PRB0123 → «Unir» (confirmado) → un solo vehículo con sus fotos.
+//  Y la comprobación al abrir (sin enviar nada): antes de pasar dice cuánto falta; después, que ya está todo; un vehículo
+//  quitado en el servidor no cuenta como «falta» (antes salían siempre «N solo en este teléfono» aunque ya estuvieran allá).
 //   node pruebas/e2e/migracion.cjs        (usa dist/: npm run build antes)
 const fs = require('fs')
 const path = require('path')
@@ -55,16 +57,27 @@ async function sembrar(p, unidades, fotos) {
     db.close()
   }, unidades, fotos, baseDeDatosTelefono)
 }
-async function pasar(p) {
+// Abre el catálogo y espera la comprobación automática con el servidor; devuelve el aviso y los pedidos que hizo
+async function abrirYComprobar(p) {
+  const pedidos = []
+  const anotar = (q) => { if (!['GET', 'HEAD', 'OPTIONS'].includes(q.method())) pedidos.push(`${q.method()} ${new URL(q.url()).pathname}`) }
+  p.on('request', anotar)
   await p.reload({ waitUntil: 'networkidle0' })
   await p.waitForFunction(() => /tiempo real/.test(document.querySelector('.estado-conexion')?.textContent ?? ''), { timeout: 20000 })
+  await p.waitForFunction(() => /Comprobado con el servidor|No se pudo comprobar/.test(document.querySelector('.conexion')?.textContent ?? '') && [...document.querySelectorAll('.conexion button')].every((b) => !b.disabled), { timeout: 120000 })
+  p.off('request', anotar)
+  const aviso = await p.evaluate(() => [...document.querySelectorAll('.conexion .aviso')].map((e) => e.textContent).join(' '))
+  return { aviso, pedidos: pedidos.filter((x) => !/\/uso$/.test(x)), informe: await p.evaluate(() => JSON.parse(localStorage.getItem('ap.migracion.ultima'))) }
+}
+async function pasar(p) {
+  await abrirYComprobar(p)
   await p.evaluate(() => [...document.querySelectorAll('.conexion button')].find((b) => /Pasar/.test(b.textContent)).click())
   await p.waitForFunction(() => /Paso terminado/.test(document.querySelector('.informe-migracion')?.textContent ?? '') && ![...document.querySelectorAll('.conexion button')].some((b) => /Pasando|Revisando|Comparando/.test(b.textContent)), { timeout: 120000 })
   return p.evaluate(() => JSON.parse(localStorage.getItem('ap.migracion.ultima')))
 }
 
 ;(async () => {
-  const { exigir, fallar, terminar } = comprobar('migracion', 13)
+  const { exigir, fallar, terminar } = comprobar('migracion', 15)
   const s = await servidorLocal(PUERTO, {}, 'ap-migracion-') // el arranque común: espera de verdad y dice por qué falló
   const { datos, clave } = s
   const b = await puppeteer.launch({ executablePath: CHROME, headless: 'new' })
@@ -79,12 +92,22 @@ async function pasar(p) {
     await sembrar(navegador, [unidad('PRB123', { color: 'Azul' }), unidad('TST4567'), unidad('EJM0890', { precio: 4200 })],
       [{ placa: 'PRB123', b64: foto(1) }, { placa: 'PRB123', b64: foto(2) }, { placa: 'TST4567', b64: foto(3) }])
     await navegador.goto(`${CATALOGO}#clave=${clave}`, { waitUntil: 'networkidle0' })
+    let r = await abrirYComprobar(navegador)
+    exigir(/faltan 3 vehículos, 3 fotos/.test(r.aviso) && !r.pedidos.length && (await api('/catalogo')).unidades.length === 0,
+      `antes de pasar, la comprobación dice lo que falta y no envía nada («${r.aviso.slice(0, 90)}…», pedidos: ${r.pedidos.join(', ') || 'ninguno'})`)
     let inf = await pasar(navegador)
     exigir(inf.vehiculos.nuevos.length === 3 && inf.fotos.subidas === 3 && inf.fotos.verificadas === 3, `navegador: 3 vehículos nuevos, 3 fotos subidas y verificadas (${JSON.stringify(inf.fotos)})`)
-    inf = await pasar(navegador)
-    exigir(inf.vehiculos.nuevos.length === 0 && inf.vehiculos.yaEstaban.length === 3 && inf.fotos.subidas === 0 && inf.fotos.yaEstaban === 3, 'repetirlo no crea nada nuevo (idempotente)')
+    r = await abrirYComprobar(navegador)
+    exigir(/ya están en el servidor con sus fotos/.test(r.aviso) && !r.pedidos.length && r.informe.vehiculos.yaEstaban.length === 3 && r.informe.fotos.yaEstaban === 3
+      && !(await navegador.evaluate(() => [...document.querySelectorAll('.conexion button')].some((b) => /Pasar/.test(b.textContent)))),
+      `al volver a abrir: comprobado que ya está todo, sin enviar nada ni ofrecer pasarlo otra vez (${r.pedidos.join(', ') || 'ningún pedido'})`)
     let cat = await api('/catalogo')
     exigir(cat.unidades.length === 3 && Object.values(cat.fotos).flat().length === 3, 'servidor: 3 vehículos y 3 fotos, sin duplicados')
+    // Un vehículo que se vendió y se quitó en el servidor sigue guardado en este teléfono: no «falta», se quitó a propósito
+    await api('/catalogo/EJM0890', { method: 'DELETE' })
+    r = await abrirYComprobar(navegador)
+    exigir(/2 están en el servidor con sus fotos y 1 se quitó del catálogo a propósito/.test(r.aviso) && (r.informe.vehiculos.quitados ?? []).includes('EJM0890') && !r.pedidos.length,
+      `quitado en el servidor: no cuenta como pendiente ni se vuelve a subir («${r.aviso.slice(0, 120)}»)`)
 
     // 2) App instalada: la misma foto recomprimida, precio anterior y la placa con 0
     await sembrar(app, [unidad('TST4567', { precio: 4800, precioAnterior: 5000, kilometraje: '150000' }), unidad('PRB0123', { precio: 3000 })],
@@ -97,7 +120,7 @@ async function pasar(p) {
     exigir(tst.precioAnterior === 5000 && tst.kilometraje === '150000', 'el precio anterior y el kilometraje llegan (antes se perdían)')
     exigir(tst.precio === 5000 && inf.vehiculos.conflictos.some((c) => c.placa === 'TST4567' && c.campo === 'precio'), 'precio distinto: se conserva el del servidor y se informa')
     exigir(inf.vehiculos.revisar.some((r) => r.placa === 'PRB0123' && r.parecidaA === 'PRB123'), 'PRB0123 ≈ PRB123 queda para revisar (no se une solo)')
-    exigir(cat.unidades.length === 4, 'servidor: 4 registros (uno es el posible duplicado)')
+    exigir(cat.unidades.length === 3, 'servidor: 3 registros (uno es el posible duplicado; EJM0890 se quitó)')
 
     // 3) Revisión y unión confirmada
     await app.evaluate(() => [...document.querySelectorAll('.revision-catalogo button')].find((b) => /Revisar/.test(b.textContent)).click())
@@ -106,7 +129,7 @@ async function pasar(p) {
     await app.evaluate(() => [...document.querySelectorAll('.revision-catalogo button')].find((b) => /^Unir/.test(b.textContent)).click())
     await app.waitForFunction(() => /unido en/.test(document.querySelector('.revision-catalogo')?.textContent ?? ''), { timeout: 30000 })
     cat = await api('/catalogo')
-    exigir(cat.unidades.length === 3 && cat.unidades.some((u) => u.placa === 'PRB123') && (cat.fotos.PRB123 ?? []).length === 2, 'unión: queda PRB123 (el de más fotos) con sus 2 fotos')
+    exigir(cat.unidades.length === 2 && cat.unidades.some((u) => u.placa === 'PRB123') && (cat.fotos.PRB123 ?? []).length === 2, 'unión: queda PRB123 (el de más fotos) con sus 2 fotos')
     exigir(fs.readdirSync(path.join(datos, 'seguridad')).some((n) => n.startsWith('antes-de-unir')), 'antes de unir se guardó una copia de la base')
     const historial = await api('/cambios?limite=50')
     exigir(historial.some((c) => c.tipo === 'union') && historial.some((c) => c.tipo === 'conflicto') && todas(historial, (c) => !JSON.stringify(c).includes(clave)), 'historial: unión y conflicto anotados, sin la clave')

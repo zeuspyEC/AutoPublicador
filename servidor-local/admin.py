@@ -132,7 +132,7 @@ def escribir_config(ruta: Path, valores: dict[str, str]) -> None:
             if m and m.group(1) not in CAMPOS:
                 ajenas.append(linea)
     partes = ["# Ajustes del servidor de AutoPublicador. Se pueden cambiar desde el panel de administración (con historial y",
-              "# reversión) o aquí a mano; se aplican con «autopublicador reiniciar»."]
+              "# reversión) o aquí a mano. Copias, horas de respaldo y actualizar sola valen en menos de un minuto; el resto, con «autopublicador reiniciar»."]
     for k, c in CAMPOS.items():
         partes += [f"# {c['ayuda']}", f"{k}={valores.get(k, c['defecto'])}"]
     if ajenas:

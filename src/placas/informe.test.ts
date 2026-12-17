@@ -128,6 +128,23 @@ describe('consulta de placas: revisión técnica con buen formato', () => {
     expect(p).toMatchObject({ vigenteHasta: null, pendiente: { vence: '2024-12-31' } })
     expect(resumenRtv(undefined)).toBeNull()
   })
+  it('RC-24: el período en curso sin presentar NO es «no se presentó» antes de que termine su plazo', () => {
+    // Captura del dueño (2026-12-16): moto con la RTV de 2026 sin presentar; la AMT ya la lista con «NO SE PRESENTÓ»
+    const enCurso = { ...rev(null, 'NO SE PRESENTÓ', null), vence: '2026-12-31' }
+    const diciembre = new Date('2026-12-16T17:04:00'), enero = new Date('2027-01-01T08:00:00')
+    expect(resumenRtv(amt([enCurso]), diciembre)).toMatchObject({ pendiente: null, porPresentar: { vence: '2026-12-31' }, noPresentadas: 0, presentadas: 0 })
+    expect(resumenRtv(amt([enCurso]), new Date('2026-12-31T23:00:00'))).toMatchObject({ pendiente: null, porPresentar: { vence: '2026-12-31' } }) // último día: aún a tiempo
+    expect(resumenRtv(amt([enCurso]), enero)).toMatchObject({ pendiente: { vence: '2026-12-31' }, porPresentar: null, noPresentadas: 1 })
+    // En curso sin presentar y la del período anterior TAMPOCO se presentó: lo pendiente es la anterior
+    const anterior = { ...rev(null, 'NO SE PRESENTÓ', null), vence: '2025-12-31' }
+    expect(resumenRtv(amt([enCurso, anterior, rev('2024-05-01', 'APROBADO', 1000)]), diciembre)).toMatchObject({ pendiente: { vence: '2025-12-31' }, porPresentar: { vence: '2026-12-31' }, noPresentadas: 1, presentadas: 1 })
+    // En curso sin presentar y la anterior aprobada: nada pendiente (vencida, pero presentada)
+    expect(resumenRtv(amt([enCurso, { ...rev('2025-06-01', 'APROBADO', 900), vence: '2025-12-31' }]), diciembre)).toMatchObject({ pendiente: null, vigenteHasta: null, porPresentar: { vence: '2026-12-31' } })
+    // Los avisos de la consulta y el informe usan la misma regla: sin aviso falso (hoy real: el plazo de 2099 no ha terminado)
+    const futuro = { ...rev(null, 'NO SE PRESENTÓ', null), vence: '2099-12-31' }
+    expect(avisosDe(respuesta({ amt: amt([futuro]) })).some((a) => /no se presentó/i.test(a))).toBe(false)
+    expect(informeTexto(respuesta({ amt: amt([futuro]) }))).toContain('Revisión técnica por presentar: el plazo de este período va hasta el 31/12/2099')
+  })
 })
 
 describe('AutoPublicador: la AMT como hallazgos de la placa', () => {

@@ -39,8 +39,83 @@ jobs:
           bash -n servidor-local/android/autopublicador servidor-local/android/arranque.sh servidor-local/android/instalar.sh
           bash servidor-local/pruebas_comando.sh
 
+  # Controles de seguridad (DevSecOps; auditoría de software seguro 2026-12-16). Si uno falla, no se publica nada
+  seguridad:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.14'
+      - name: Herramientas de análisis (versiones fijas)
+        run: pip install bandit==1.9.4 pip-audit==2.10.1
+      - name: SAST del servidor (Bandit) — se detiene ante un hallazgo de severidad alta
+        run: bandit -r servidor-local -lll -q
+      - name: Dependencias del servidor sin vulnerabilidades conocidas (pip-audit)
+        run: pip-audit -r servidor-local/requisitos.txt -r servidor-local/requisitos-fotos.txt
+      - name: Dependencias de la app publicada sin vulnerabilidades altas (npm audit, solo producción)
+        run: npm audit --omit=dev --audit-level=high
+      - name: Sin claves ni llaves privadas en el repositorio
+        run: |
+          if git grep -nIE '(-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35})'; then
+            echo "::error title=Clave en el repositorio::Se encontró algo con forma de clave o llave privada (arriba). Quítalo y cambia esa clave."
+            exit 1
+          fi
+
+  # DAST con OWASP ZAP (auditoría de software seguro): el servidor del negocio sirviendo la app compilada, con datos de prueba
+  # en el propio runner (nunca el teléfono). «antes» = la 0.38.0 publicada (fde7457), «despues» = este commit: el mismo
+  # escaneo, alerta por alerta. Solo al pedirlo («Run workflow»): informa, no publica ni bloquea. Reportes en los artefactos.
+  dast:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write # la acción de ZAP lo exige aunque no se le deja crear issues (allow_issue_writing: false)
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [antes, despues]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: La versión publicada, para el escaneo «antes»
+        if: matrix.version == 'antes'
+        run: git checkout --quiet fde7457ddac8643eddb9381db4b856007b0a24f5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: App compilada y dependencias del servidor
+        run: |
+          npm ci && npm run build
+          pip install --only-binary=:all: -r servidor-local/requisitos.txt
+      - name: Servidor de prueba (datos vacíos y clave de prueba generados aquí; se borran con el runner)
+        run: |
+          export AP_PUERTO=8800 AP_DATOS="$RUNNER_TEMP/datos" AP_APP="$PWD/dist" AP_ACTUALIZAR_DIARIO=0
+          (cd servidor-local && nohup python servidor.py > "$RUNNER_TEMP/servidor.log" 2>&1 &)
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8800/salud > /dev/null && break; sleep 1; done
+          clave=$(cat "$AP_DATOS/clave.txt"); echo "::add-mask::$clave"
+          echo "ZAP_AUTH_HEADER=X-Clave" >> "$GITHUB_ENV"; echo "ZAP_AUTH_HEADER_VALUE=$clave" >> "$GITHUB_ENV"
+          echo "ZAP_AUTH_HEADER_SITE=127.0.0.1" >> "$GITHUB_ENV"
+          curl -sf -X PUT http://127.0.0.1:8800/catalogo/PRB0123 -H "X-Clave: $clave" -H 'Content-Type: application/json' \
+            -d '{"placa":"PRB0123","precio":9990,"agregado":"2026-12-16","color":"Rojo"}' > /dev/null
+      - name: OWASP ZAP (escaneo completo con araña AJAX para la app de una sola página)
+        uses: zaproxy/action-full-scan@3c58388149901b9a03b7718852c5ba889646c27c # v0.13.0
+        with:
+          target: http://127.0.0.1:8800/AutoPublicador/catalogo/
+          cmd_options: '-j -m 3 -T 30'
+          allow_issue_writing: false
+          fail_action: false
+          artifact_name: zap-${{ matrix.version }}
+      - name: Registro del servidor de prueba
+        if: always()
+        run: tail -n 50 "$RUNNER_TEMP/servidor.log" || true
+
   construir:
-    needs: servidor
+    needs: [servidor, seguridad]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

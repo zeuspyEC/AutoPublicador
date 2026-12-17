@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { anotarUso, enviarUso, usoPendiente } from './uso'
+import { anotarError, anotarSiEsFalla, anotarUso, enviarUso, usoPendiente } from './uso'
 import { guardarServidor } from './servidorPropio'
 import { agrupar, fechaHace } from '../catalogo/Datos'
 
@@ -40,6 +40,22 @@ describe('bitácora de uso de las apps', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"no existe"}', { status: 404 })))
     expect(await enviarUso()).toBe(0)
     expect(usoPendiente()).toHaveLength(1)
+  })
+
+  it('los avisos de falla se anotan como error, sin la clave y sin repetirse en 30 s; los «Listo…» no', () => {
+    anotarSiEsFalla('catalogo', 'pdf', 'No se pudo crear el PDF: Invalid argument passed to jsPDF.scale')
+    anotarSiEsFalla('catalogo', 'pdf', 'No se pudo crear el PDF: Invalid argument passed to jsPDF.scale') // el mismo, enseguida
+    anotarSiEsFalla('catalogo', 'aviso', 'Listo: 3 vehículos nuevos y 9 fotos subidas')
+    anotarSiEsFalla('placas', 'consulta', '')
+    anotarSiEsFalla('autopublicador', 'aviso', 'Este teléfono no tiene espacio para guardar más')
+    anotarError('catalogo', 'promesa', 'Failed to fetch https://x.workers.dev/catalogo#clave=SECRETO123&y=1')
+    const errores = usoPendiente().filter((e) => e.tipo === 'error')
+    expect(errores.map((e) => e.detalle)).toEqual([
+      { origen: 'pdf', mensaje: 'No se pudo crear el PDF: Invalid argument passed to jsPDF.scale' },
+      { origen: 'aviso', mensaje: 'Este teléfono no tiene espacio para guardar más' },
+      { origen: 'promesa', mensaje: 'Failed to fetch https://x.workers.dev/catalogo#clave=••••&y=1' },
+    ])
+    expect(JSON.stringify(usoPendiente())).not.toContain('SECRETO123')
   })
 
   it('guarda como mucho 300 pendientes (los más recientes)', () => {

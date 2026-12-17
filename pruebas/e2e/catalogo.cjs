@@ -13,12 +13,14 @@ const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-
   const app = await abrirApp()
   const pagina = app.url.replace(/\/?$/, '/') + 'catalogo/'
   const { b, p, errores } = await navegador(pagina)
-  const { exigir, fallar, terminar } = comprobar('catalogo', 45)
+  const { exigir, fallar, terminar } = comprobar('catalogo', 46)
   const texto = (s) => p.$eval(s, (e) => e.textContent)
   const boton = (t) => p.evaluate((t) => { const x = [...document.querySelectorAll('button, a')].find((e) => e.textContent.trim().startsWith(t)); x?.click(); return !!x }, t)
   const sinDesborde = () => p.evaluate(() => Math.max(document.documentElement.scrollWidth, innerWidth) <= 391)
   const foto = (n) => p.screenshot({ path: path.join(SALIDA, `catalogo-${n}.png`), fullPage: true })
   const hojas = () => p.$$eval('.hoja', (x) => x.length)
+  // Sección de vehículos (Todos · Carros · Motos): el catálogo abre en «Carros» (CAT-08)
+  const seccion = (n) => p.evaluate((n) => { const x = [...document.querySelectorAll('.pestana[role="radio"]')].find((e) => e.textContent.trim().startsWith(n)); x?.click(); return !!x }, n)
 
   try {
     await p.reload({ waitUntil: 'networkidle0' })
@@ -31,6 +33,10 @@ const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-
     exigir((await texto('#t-agregar ~ .aviso')).includes('esto no es una placa'), 'avisa la línea que no entiende')
     exigir(await boton('Agregar 4 vehículos'), 'reconoce 4 placas con precio («->», «:», «$2,800», espacio)')
     await p.waitForFunction(() => /vehículos? agregados? con|de \d+ placas consultadas/.test(document.body.textContent), { timeout: 240000 })
+    const enCarros = await p.evaluate(() => ({ activa: document.querySelector('.pestana.activa[role="radio"]')?.textContent.trim() ?? '', precios: [...document.querySelectorAll('.item-precio')].map((e) => e.textContent) }))
+    exigir(enCarros.activa.startsWith('Carros') && JSON.stringify(enCarros.precios) === JSON.stringify(['$2.800', '$3.990', '$6.500']), `abre en «Carros»: la moto no sale hasta elegir «Todos» (${enCarros.activa} · ${enCarros.precios.join(', ')})`)
+    await seccion('Todos')
+    await p.waitForFunction(() => document.querySelectorAll('.item-precio').length === 4, { timeout: 5000 }).catch(() => {})
     const precios = await p.$$eval('.item-precio', (x) => x.map((e) => e.textContent))
     exigir(JSON.stringify(precios) === JSON.stringify(['$1.250', '$2.800', '$3.990', '$6.500']), `precios leídos y ordenados de menor a mayor (${precios.join(', ')})`)
     const nombres = await p.$$eval('.item-nombre', (x) => x.map((e) => e.textContent))
@@ -128,6 +134,8 @@ const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-
     await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: carpeta })
     await p.setViewport({ width: 1000, height: 900, deviceScaleFactor: 1 }) // en el celular «Compartir»; aquí se descarga
     await p.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Descargar PDF' && !b.disabled), { timeout: 30000 }) // al cambiar de modo el navegador recarga
+    await seccion('Todos') // la recarga vuelve a «Carros» (CAT-08): el PDF de esta prueba lleva también la moto
+    await p.waitForFunction(() => document.querySelectorAll('.hoja').length === 6, { timeout: 10000 }).catch(() => {})
     exigir(await boton('Descargar PDF'), 'botón «Descargar PDF»')
     await p.waitForFunction(() => /PDF descargado|No se pudo/.test(document.body.textContent), { timeout: 180000 })
     for (let i = 0; i < 20 && !fs.readdirSync(carpeta).some((f) => f.endsWith('.pdf')); i++) await new Promise((r) => setTimeout(r, 250))
@@ -163,6 +171,8 @@ const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-
     const wa = await p.$eval('.acciones-catalogo a[href^="https://wa.me/"]', (a) => decodeURIComponent(a.href))
     exigir(wa.includes('*TU PRIMER CARRO*') && wa.includes('*$3.990*') && wa.includes('098 765 4321'), 'lista para WhatsApp con precios y número')
     await p.reload({ waitUntil: 'networkidle0' })
+    await seccion('Todos') // al recargar vuelve a «Carros»: la moto también debe conservarse
+    await p.waitForFunction(() => document.querySelectorAll('.item-inventario').length === 4, { timeout: 5000 }).catch(() => {})
     exigir((await p.$$('.item-inventario')).length === 4, 'los vehículos se conservan al recargar')
     await p.waitForFunction(() => document.querySelector('.h-foto:not(.sin-foto) img') && document.querySelectorAll('.h-galeria figure').length === 3, { timeout: 15000 })
       .then(() => exigir(true, 'las 4 fotos se conservan al recargar (IndexedDB)'), () => exigir(false, 'las 4 fotos se conservan al recargar (IndexedDB)'))

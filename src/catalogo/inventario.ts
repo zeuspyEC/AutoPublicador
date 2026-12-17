@@ -8,6 +8,10 @@ import { normalizarPlaca, placaValida } from '../servicios/placa'
 import { titulo } from '../placas/consulta'
 import { estadoRtv, fecha, fuentesConDatos, interpretacion, kilometraje, resumenRtv, tipoAmt, NOMBRE_FUENTE, nivelDeVerificacion, valoresPendientes, deudasSinConfirmar, type AmtConsulta, type Fuente, type RespuestaConsulta } from '../placas/informe'
 import { dinero, km as kmTexto, plano, precio } from '../dominio/formato' // km: aquí «km» es una variable local
+import contrato from '../contrato.json'
+
+/** Lo que el servidor acepta en cada dato (src/contrato.json): los campos de la ficha no dejan escribir más. */
+export const LIMITES = contrato.limites
 
 /** Los valores pendientes del SRI: los paga el comprador aparte, o el precio ya los incluye. */
 export type Deudas = 'aparte' | 'incluidas'
@@ -126,6 +130,7 @@ export function problemaPrecio(s: string): string {
   if (/[^\d.,]/.test(t)) return 'Solo números: revisa que no haya letras (una «O» en vez de cero, por ejemplo).'
   const n = precioDeTexto(t)
   if (n > 0 && n < 100) return `¿$${n.toLocaleString('es-EC')}? Escribe el precio completo, por ejemplo 4.500 o 4500.`
+  if (n > LIMITES.precioMaximo) return `¿$${n.toLocaleString('es-EC')}? Es demasiado alto: revisa los ceros.`
   return ''
 }
 
@@ -174,7 +179,8 @@ export function alertasDe(u: Unidad): string[] {
   const k = kilometraje(u.amt)
   for (const x of k.retrocesos) a.push(`El kilometraje bajó de ${kmTexto(x.antes.km)} (${fecha(x.antes.fecha)}) a ${kmTexto(x.despues.km)} (${fecha(x.despues.fecha)}).`)
   const revs = u.amt?.encontrada ? u.amt.revisiones ?? [] : []
-  if (revs[0] && !revs[0].fecha) a.push(`No se presentó a la revisión técnica que vencía el ${fecha(revs[0].vence)}.`)
+  const pendiente = resumenRtv(u.amt)?.pendiente // la misma regla que la consulta de placas (RC-24)
+  if (pendiente) a.push(`No se presentó a la revisión técnica que vencía el ${fecha(pendiente.vence)}.`)
   const hecha = revs.find((r) => r.fecha)
   const graves = (hecha?.defectos ?? []).filter((d) => /GRAVE|PELIGRO/i.test(d.resultado))
   if (hecha && graves.length && !/APROB/i.test(hecha.estado)) a.push(`Última revisión técnica «${estadoRtv(hecha.estado)}» con defectos graves: ${graves.map((d) => d.elemento.toLowerCase()).join(', ')}.`)
@@ -346,6 +352,8 @@ export function razonesDe(u: Unidad, c = cuentasDe(u)): string[] {
 export type TipoVehiculo = 'todos' | 'carros' | 'motos'
 export interface Filtro { texto: string; desde: string; hasta: string; anioDesde: string; sinDeudas: boolean; verVendidos: boolean; tipo?: TipoVehiculo }
 export const FILTRO_VACIO: Filtro = { texto: '', desde: '', hasta: '', anioDesde: '', sinDeudas: false, verVendidos: false, tipo: 'todos' }
+/** Lo que se ve al abrir el catálogo y al quitar filtros: la sección de carros (pedido del dueño, 2026-12-16). Sin filtro = FILTRO_VACIO. */
+export const FILTRO_INICIAL: Filtro = { ...FILTRO_VACIO, tipo: 'carros' }
 
 export function filtrar(lista: Unidad[], f: Filtro): Unidad[] {
   const palabras = plano(f.texto).split(/\s+/).filter(Boolean)

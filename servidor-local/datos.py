@@ -19,7 +19,7 @@ import sqlite3
 import statistics
 import zipfile
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 from xml.sax.saxutils import escape
 
 from comun import ahora_iso, resumen_vehiculo
@@ -37,7 +37,10 @@ TIPOS_USO = {
     "texto-copiado": "Copió el texto de una publicación",
     "pdf-generado": "Generó un PDF del catálogo",
     "lista-compartida": "Compartió la lista por WhatsApp",
+    "error": "Error mostrado en la app",  # src/servicios/uso.ts anotarError: también va al registro en vivo del panel
 }
+MAX_MENSAJE_ERROR = 200  # = MAX_MENSAJE de src/servicios/uso.ts
+CLAVE_EN_TEXTO = re.compile(r"(clave=)[^&\s#]+", re.I)
 DESCRIPCION = {
     "alta": "Ingresó al catálogo", "precio": "Cambio de precio", "estado": "Cambio de estado", "dato": "Cambio de un dato",
     "baja": "Quitado del catálogo (papelera)", "devuelto": "Devuelto al catálogo", "foto-agregada": "Foto agregada",
@@ -217,8 +220,9 @@ def validar_uso(e: Any) -> dict | None:
     valor = float(valor) if isinstance(valor, (int, float)) and not isinstance(valor, bool) and 0 <= valor < 1e9 else None
     detalle = e.get("detalle") if isinstance(e.get("detalle"), dict) else None
     if detalle:  # solo números y textos cortos (la app no manda datos personales; aquí además se recortan)
-        detalle = {str(k)[:30]: (v if isinstance(v, (int, float, bool)) else str(v)[:80]) for k, v in list(detalle.items())[:10]
-                   if isinstance(v, (int, float, bool, str))} or None
+        largo = MAX_MENSAJE_ERROR if e["tipo"] == "error" else 80  # el mensaje de un error es lo que se audita: no se corta a la mitad
+        detalle = {str(k)[:30]: (v if isinstance(v, (int, float, bool)) else CLAVE_EN_TEXTO.sub(r"\1••••", str(v))[:largo])
+                   for k, v in list(detalle.items())[:10] if isinstance(v, (int, float, bool, str))} or None
     momento = e.get("momento") if a_local(e.get("momento")) else None
     if momento and not (datetime.now(ZONA) - timedelta(days=60) <= a_local(momento) <= datetime.now(ZONA) + timedelta(minutes=10)):
         momento = None  # reloj del teléfono mal puesto: vale la hora en que llegó
@@ -226,15 +230,21 @@ def validar_uso(e: Any) -> dict | None:
             "placa": placa, "valor": valor, "detalle": detalle, "momento": momento}
 
 
-def registrar_uso(db: sqlite3.Connection, eventos: Iterable[Any], dispositivo: str | None) -> tuple[int, int]:
-    """Guarda los eventos de uso de una app (máx. 200 por pedido). Devuelve (nuevos, descartados); los repetidos no son ninguno."""
+def registrar_uso(db: sqlite3.Connection, eventos: Iterable[Any], dispositivo: str | None,
+                  al_guardar: Callable[[dict], None] | None = None) -> tuple[int, int]:
+    """Guarda los eventos de uso de una app (máx. 200 por pedido). Devuelve (nuevos, descartados); los repetidos no son ninguno.
+    al_guardar recibe cada evento nuevo (no los reintentos): el servidor escribe los errores en su registro en vivo."""
     nuevos = descartados = 0
     for e in list(eventos)[:200]:
         v = validar_uso(e)
         if not v:
             descartados += 1
             continue
-        nuevos += registrar(db, v.pop("tipo"), dispositivo=dispositivo, fuente="app", **v)
+        tipo = v.pop("tipo")
+        nuevo = registrar(db, tipo, dispositivo=dispositivo, fuente="app", **v)
+        nuevos += nuevo
+        if nuevo and al_guardar:
+            al_guardar({"tipo": tipo, "dispositivo": dispositivo, **v})
     db.commit()
     return nuevos, descartados
 
@@ -562,6 +572,7 @@ COL_EVENTOS: list[Columna] = [
     ("placa", "Placa", "texto", ""), ("vehiculo", "Vehículo", "texto", ""), ("campo", "Campo", "texto", "Dato que cambió."),
     ("antes", "Antes", "texto", ""), ("despues", "Después", "texto", ""),
     ("valor", "Valor", "numero", "Precio, cantidad o milisegundos según el tipo."),
+    ("detalle", "Detalle", "texto", "Datos del hecho: p. ej., el mensaje y el origen de un error que vio el usuario, o las hojas de un PDF."),
     ("dispositivo", "Dispositivo", "texto", "Identificador anónimo del teléfono (8 caracteres)."), ("app", "App", "texto", ""),
     ("version_app", "Versión de la app", "texto", ""),
     ("fuente", "Origen del registro", "texto", "servidor, app o reconstruido (de antes de la bitácora, a partir del historial)."),
@@ -672,7 +683,8 @@ def conjunto(db: sqlite3.Connection, nombre: str, desde: str | None = None, hast
                           "dispositivo": (e["dispositivo"] or "")[:8] or None})
     elif nombre == "eventos":
         filas = [{**e, "fecha_hora": a_local(e["momento"]), "fecha": fecha_dia(e["fecha"]), "dia_semana": DIAS_SEMANA[fecha_dia(e["fecha"]).weekday()],
-                  "descripcion": DESCRIPCION.get(e["tipo"], e["tipo"]), "dispositivo": (e["dispositivo"] or "")[:8] or None}
+                  "descripcion": DESCRIPCION.get(e["tipo"], e["tipo"]), "detalle": detalle_legible(e["detalle"]),
+                  "dispositivo": (e["dispositivo"] or "")[:8] or None}
                  for e in _eventos(db, d.isoformat(), h.isoformat())]
     elif nombre == "marcas":
         filas = kpis(db, d.isoformat(), h.isoformat())["marcas"]
@@ -706,6 +718,19 @@ def _celda_texto(c: Columna, v: Any) -> str:
         return (str(int(n)) if n == int(n) else f"{n:.2f}".rstrip("0")).replace(".", ",")
     s = str(v)
     return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s  # sin fórmulas escondidas al abrir en Excel
+
+
+def detalle_legible(v: str | None) -> str | None:
+    """El detalle guardado (JSON) como texto para leerlo en Excel: «origen: aviso · mensaje: No se guardó…»."""
+    if not v:
+        return None
+    try:
+        d = json.loads(v)
+    except ValueError:
+        return str(v)
+    if isinstance(d, dict):
+        return " · ".join(f"{k}: {x}" for k, x in d.items())
+    return str(d)
 
 
 def a_csv(cols: list[Columna], filas: list[dict]) -> bytes:

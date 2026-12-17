@@ -153,7 +153,7 @@ MOTIVOS = {
     "tapanVehiculo": "Persona delante del vehículo: borrarla obligaría a inventar la carrocería",
     "tapaOtroVehiculo": "Persona delante de otro vehículo: borrarla obligaría a inventarlo",
     "sinFondo": "Persona muy grande o cortada por el borde: no hay fondo para rellenar",
-    "sinModelo": "Persona en la foto: este servidor no tiene instalado el modelo que las borra",
+    "sinModelo": "Persona en la foto: el borrado automático de personas aún no está activado en el servidor del negocio",
     "personaSigue": "Se probó a borrarla, pero quedaba parte de la persona: se dejó como estaba",
     "objetoPerdido": "Se probó a borrarla, pero se dañaba un objeto: se dejó como estaba",
     "rastro": "Se borró, pero quedaba una marca: se devolvió la foto original en ese lugar",

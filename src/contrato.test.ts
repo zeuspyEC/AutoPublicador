@@ -88,6 +88,10 @@ describe('contrato único (src/contrato.json)', () => {
     expect(Number(servidorPy.match(/^MAX_FOTOS = (\d+)/m)?.[1])).toBe(contrato.limites.fotosPorVehiculo)
     const bytes = servidorPy.match(/^MAX_FOTO_BYTES = ([\d *]+)/m)?.[1]
     expect(bytes?.split('*').reduce((a, x) => a * Number(x.trim()), 1)).toBe(contrato.limites.bytesPorFoto)
+    // Límites de los datos de un vehículo: la app los pone en sus campos y el servidor rechaza lo que se pase (auditoría 2026-12-16)
+    expect(Number(servidorPy.match(/^CARACTERES_POR_DATO = (\d+)/m)?.[1])).toBe(contrato.limites.caracteresPorDato)
+    expect(Number(servidorPy.match(/^CARACTERES_DESTACADOS = (\d+)/m)?.[1])).toBe(contrato.limites.caracteresDestacados)
+    expect(Number(servidorPy.match(/^PRECIO_MAXIMO = (\d+)/m)?.[1])).toBe(contrato.limites.precioMaximo)
   })
 })
 

@@ -1,6 +1,8 @@
 """Pruebas del servidor propio (sin red: las fuentes oficiales se prueban con sus lectores; el resto con un cliente real
 de aiohttp contra la app en memoria).   .venv\\Scripts\\python -m unittest pruebas_servidor -v"""
 import hashlib
+import os
+from urllib.parse import quote
 import sqlite3
 import json
 import tempfile
@@ -2046,6 +2048,44 @@ class Proteccion(Api):
         r = await self.client.get("/catalogo", headers=self.h())
         self.assertEqual(r.headers.get("Cache-Control"), "no-store")
 
+    async def test_placa_rara_no_crea_otro_vehiculo(self):
+        """Auditoría de software seguro 2026-12-16: «PRB0123' --» pasaba la comparación normalizada y se guardaba tal cual."""
+        r = await self.client.put("/catalogo/PRB0123", json={"placa": "PRB0123' --", "precio": 1000}, headers=self.h())
+        self.assertEqual(r.status, 200)
+        cat = await (await self.client.get("/catalogo", headers=self.h())).json()
+        self.assertEqual([u["placa"] for u in cat["unidades"]], ["PRB0123"])
+        for p in ("' OR '1'='1", "1 UNION SELECT"):  # inyección en la ruta: placa no válida, nada se toca
+            self.assertEqual((await self.client.put(f"/catalogo/{quote(p)}", json={"placa": p, "precio": 1}, headers=self.h())).status, 400)
+        # «OR 1=1» en el historial no trae el de todos: la placa se normaliza y no coincide con ninguna
+        self.assertEqual(await (await self.client.get("/cambios?placa=PRB0123'%20OR%201=1--", headers=self.h())).json(), [])
+
+    async def test_datos_del_vehiculo_dentro_de_los_limites(self):
+        """Auditoría 2026-12-16 (validación de entradas): se aceptaban 1 MB de texto, un precio de 1e300 y un estado inventado."""
+        malos = [{"precio": 1e300}, {"precio": s.PRECIO_MAXIMO + 1}, {"destacados": "A" * (s.CARACTERES_DESTACADOS + 1)},
+                 {"version": "A" * (s.CARACTERES_POR_DATO + 1)}, {"kilometraje": "-50"}, {"estado": "regalado"}, {"deudas": "nunca"},
+                 {"negociable": "si"}, {"precioAnterior": -1}, {"manual": {"marca": "A" * 500}}, {"color": ["rojo"]}]
+        for extra in malos:
+            r = await self.client.put("/catalogo/PRB0123", json={"placa": "PRB0123", "precio": 1000, **extra}, headers=self.h())
+            self.assertEqual(r.status, 400, extra)
+            self.assertIn("Datos del vehículo no válidos", (await r.json())["error"])
+        self.assertEqual((await (await self.client.get("/catalogo", headers=self.h())).json())["unidades"], [])
+        # Lo que manda la app de verdad sigue entrando, incluidos los máximos exactos
+        bueno = {"placa": "PRB0123", "precio": s.PRECIO_MAXIMO, "kilometraje": "150000", "estado": "reservado", "deudas": "incluidas",
+                 "negociable": False, "destacados": "Llantas nuevas\nRecién afinado", "version": "A" * s.CARACTERES_POR_DATO, "manual": {"marca": "Kia"}}
+        self.assertEqual((await self.client.put("/catalogo/PRB0123", json=bueno, headers=self.h())).status, 200)
+        # Caracteres de control y de dirección del texto se quitan (no se rechaza: el dato no se pierde)
+        r = await self.client.put("/catalogo/PRB0123", json={**bueno, "color": "Ro\u0000jo\u202e"}, headers=self.h())
+        self.assertEqual((await r.json())["color"], "Rojo")
+
+    async def test_cabeceras_de_seguridad(self):
+        """Auditoría 2026-12-16: sin nosniff, sin protección contra marcos y la cabecera Server con versiones exactas."""
+        for ruta, cab in (("/salud", {}), ("/catalogo", self.h())):
+            r = await self.client.get(ruta, headers=cab)
+            self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
+            self.assertEqual(r.headers.get("Referrer-Policy"), "no-referrer")
+            self.assertNotRegex(r.headers.get("Server", ""), r"Python|aiohttp")
+
     async def test_clave_en_la_direccion_solo_para_ws(self):
         s.FALLOS_CLAVE.clear()
         self.assertEqual((await self.client.get(f"/catalogo?clave={self.clave}")).status, 401)
@@ -2100,6 +2140,42 @@ class Proteccion(Api):
         for k in ("red", "fuentes", "conectados"):
             self.assertNotIn(k, j)
         self.assertIn("red", await (await self.client.get("/salud")).json())  # en la red propia, completo
+
+
+class CspDeLaApp(Api):
+    """La app servida por el teléfono lleva CSP con el sha256 de su script en línea (sin «unsafe-inline») y no se deja enmarcar."""
+
+    async def get_application(self):
+        self.app_tmp = tempfile.TemporaryDirectory()
+        (Path(self.app_tmp.name) / "index.html").write_text("<html><head><script>var tema=1</script></head><body></body></html>", encoding="utf-8")
+        antes = os.environ.get("AP_APP")
+        os.environ["AP_APP"] = self.app_tmp.name
+        try:
+            return await super().get_application()
+        finally:
+            os.environ.pop("AP_APP") if antes is None else os.environ.__setitem__("AP_APP", antes)
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.app_tmp.cleanup()
+
+    async def test_csp_con_huella_del_script(self):
+        import base64
+        r = await self.client.get("/AutoPublicador/")
+        self.assertEqual(r.status, 200)
+        csp = r.headers.get("Content-Security-Policy", "")
+        huella = base64.b64encode(hashlib.sha256(b"var tema=1").digest()).decode()
+        self.assertIn(f"'sha256-{huella}'", csp)
+        for d in ("default-src 'self'", "object-src 'none'", "frame-ancestors 'none'", "base-uri 'self'"):
+            self.assertIn(d, csp)
+        self.assertNotIn("unsafe-inline", csp.split("script-src")[1].split(";")[0])
+        # La app lee con fetch las fotos de la cola (blob:) para el PDF: sin esto falla «Failed to fetch» (fotos-subiendo)
+        conectar = csp.split("connect-src")[1].split(";")[0].split()
+        for origen in ("'self'", "https:", "blob:", "data:"):
+            self.assertIn(origen, conectar)
+        self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
+        # Las fotos conservan su propia CSP (sandbox): la general no la pisa
+        self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
 
 
 class Integridad(AioHTTPTestCase):

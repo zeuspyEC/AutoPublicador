@@ -2,6 +2,9 @@
 // teléfono si el servidor tarda): la pantalla queda igual que el servidor. Servidor y Chrome de verdad (RC-20).
 //   node pruebas/e2e/catalogo-recarga.cjs      Necesita la app compilada (npm run build)
 // CPU (freno del procesador, 4 = celular modesto) y VUELTAS (repeticiones por momento) se pueden cambiar como variables de entorno.
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
 const { servidorLocal, navegador, comprobar } = require('./comun.cjs')
 const CPU = Number(process.env.CPU ?? 4), VUELTAS = Number(process.env.VUELTAS ?? 1)
 // ms respecto al momento en que llega la lista. «hueco»: el toque cae justo cuando la app ya leyó su cola de cambios y aún no dibujó
@@ -12,7 +15,7 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
 ;(async () => {
   const s = await servidorLocal(8794, { AP_ACTUALIZAR_DIARIO: '0' })
   const h = { 'X-Clave': s.clave, 'Content-Type': 'application/json', Origin: s.base }
-  const { exigir, fallar, terminar } = comprobar('catalogo-recarga', 11)
+  const { exigir, fallar, terminar } = comprobar('catalogo-recarga', 19)
   const { b, p, errores } = await navegador(s.base + '/AutoPublicador/catalogo/')
   const enServidor = async () => (await (await fetch(`${s.base}/catalogo`, { headers: h })).json()).unidades.map((u) => u.placa).sort()
   const enPantalla = () => p.evaluate(() => [...document.querySelectorAll('.item-inventario')].map((e) => e.textContent.match(/TS[A-Z]-?\d{4}/)[0].replace('-', '')).sort())
@@ -118,6 +121,68 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
         exigir(!volvieron, `${accion} ${caso}: al volver a abrir queda igual${volvieron ? ` (${volvieron} distintas)` : ''}`)
       }
     }
+    // ── El PDF cuando la vista previa se vuelve a armar mientras sus hojas se dibujan (RC-23) ── Una hoja desmontada a mitad del
+    // dibujo se medía en 0 × 0: sus enlaces daban NaN, se guardaba así en el teléfono y TODO PDF posterior fallaba con
+    // «Invalid argument passed to jsPDF.scale» (captura del dueño, 2026-12-16). Y un teléfono que ya guardó hojas dañadas sana solo.
+    await freno(1)
+    for (const [n, [foto, modelo]] of [[1, 'Sail'], [4, 'Rio'], [6, 'Yaris']].entries()) {
+      const placa = `DEM0${n + 1}0${n + 1}`
+      await fetch(`${s.base}/catalogo/${placa}`, { method: 'PUT', headers: h, body: JSON.stringify({ placa, precio: 9000 + n * 1000, agregado: '2026-12-16', manual: { marca: 'Prueba', modelo, anio: '2018' } }) })
+      for (const k of [foto, foto + 1]) await fetch(`${s.base}/fotos/${placa}`, { method: 'POST', headers: { 'X-Clave': s.clave, 'Content-Type': 'image/jpeg' }, body: fs.readFileSync(path.join(__dirname, `fotos/prueba-${k}.jpg`)) })
+    }
+    const descargas = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-pdf-'))
+    await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: descargas })
+    const elegir = (t) => p.evaluate((t) => [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === t && /en el PDF/.test(x.parentElement.textContent)).click(), t)
+    const conHojas = async () => { await elegir('Todos'); await p.waitForFunction(() => document.querySelectorAll('.vista-hojas .hoja').length >= 5, { timeout: 30000 }) }
+    const abrirConFotos = async () => { await p.reload({ waitUntil: 'networkidle0' }); await p.waitForFunction(() => document.querySelectorAll('.item-inventario').length >= 4, { timeout: 60000 }) }
+    // Hojas guardadas en el navegador (IndexedDB ap.pdf) y cuántas con medidas que no son número
+    const guardadas = () => p.evaluate(() => new Promise((ok) => {
+      const r = indexedDB.open('ap.pdf', 1)
+      r.onupgradeneeded = () => r.result.createObjectStore('hojas', { keyPath: 'k' }).createIndex('usado', 'usado')
+      r.onsuccess = () => {
+        const t = r.result.transaction('hojas').objectStore('hojas').getAll()
+        t.onsuccess = () => { r.result.close(); ok({ total: t.result.length, malas: t.result.filter(({ d }) => [...d.enlaces, ...d.fotos].some((e) => ![e.x, e.y, e.w, e.h].every(Number.isFinite))).length }) }
+      }
+    }))
+    // «Descargar PDF» con el botón real: aviso en pantalla y si el archivo es de verdad un PDF (la carpeta se vacía antes:
+    // Chrome sobrescribe un archivo con el mismo nombre)
+    const descargar = async () => {
+      for (const f of fs.readdirSync(descargas)) fs.rmSync(path.join(descargas, f), { force: true })
+      await p.evaluate(() => { for (const e of document.querySelectorAll('.exportar .aviso')) e.textContent = ''; [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Descargar PDF').click() })
+      await p.waitForFunction(() => /PDF descargado|No se pudo crear/.test(document.querySelector('.exportar')?.textContent), { timeout: 90000, polling: 250 })
+      let pdf = []
+      for (let t = 0; t < 20 && !pdf.length; t++) { await dormir(250); pdf = fs.readdirSync(descargas).filter((f) => f.endsWith('.pdf')) }
+      const aviso = await p.evaluate(() => [...document.querySelectorAll('.exportar .aviso')].map((e) => e.textContent).join(' | '))
+      return { aviso, bien: /PDF descargado/.test(aviso) && pdf.length === 1 && fs.readFileSync(path.join(descargas, pdf[0])).subarray(0, 5).toString() === '%PDF-' }
+    }
+    for (const espera of [1500, 2500, 3500]) { // ms entre «Todos» y «Ninguno»: con la 0.38 sin corregir, 1500 y 3000 fallaban siempre
+      await abrirConFotos()
+      await conHojas(); await dormir(espera); await elegir('Ninguno')
+      await dormir(15000) // la cola termina con las hojas que quedaron fuera de la pantalla
+      const g = await guardadas()
+      exigir(g.malas === 0, `PDF, vista previa desmontada a los ${espera} ms: ninguna hoja guardada con medidas inválidas (${g.malas} de ${g.total})`)
+      await conHojas(); await dormir(8000)
+      const r = await descargar()
+      exigir(r.bien, `PDF, vista previa desmontada a los ${espera} ms: después el PDF sale y es un PDF (${r.aviso})`)
+    }
+    // Un teléfono con hojas dañadas guardadas por la versión anterior: se dañan a propósito todas las guardadas
+    const danadas = await p.evaluate(() => new Promise((ok) => {
+      const r = indexedDB.open('ap.pdf', 1)
+      r.onsuccess = () => {
+        const st = r.result.transaction('hojas', 'readwrite').objectStore('hojas'), q = st.getAll()
+        q.onsuccess = () => { for (const x of q.result) { x.d.enlaces = [{ url: 'https://wa.me/', x: NaN, y: NaN, w: NaN, h: NaN }, ...x.d.enlaces]; st.put(x) }; st.transaction.oncomplete = () => { r.result.close(); ok(q.result.length) } }
+      }
+    }))
+    await abrirConFotos() // memoria vacía: lo guardado viene del navegador
+    await conHojas(); await dormir(8000)
+    const r = await descargar()
+    const g = await guardadas()
+    const enVista = await p.$$eval('.vista-hojas .hoja', (x) => x.length)
+    exigir(danadas > 0 && r.bien, `PDF con ${danadas} hojas dañadas guardadas: sale igual (${r.aviso})`)
+    // Las de la vista previa se descartaron y se guardaron sanas; las de otras vueltas (otro contenido) no se usan y, si algún
+    // día se pidieran, se descartan al leerlas
+    exigir(enVista > 0 && danadas - g.malas >= enVista, `PDF: las ${enVista} hojas de la vista previa se volvieron a dibujar sanas (${danadas - g.malas} reemplazadas; ${g.malas} de otras vueltas sin usar)`)
+    fs.rmSync(descargas, { recursive: true, force: true })
     exigir(!errores.length, `sin errores en la página ${errores.slice(0, 2)}`)
   } catch (ex) { fallar(ex) } finally { await b.close(); await s.cerrar() }
   terminar()

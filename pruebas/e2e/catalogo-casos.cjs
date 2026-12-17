@@ -12,7 +12,7 @@ const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // 
   const pagina = app.url.replace(/\/?$/, '/') + 'catalogo/'
   const { b, p, errores } = await navegador(pagina)
   p.on('dialog', (d) => d.accept()) // «¿Quitar esta foto para todo el equipo?»
-  const { exigir, fallar, terminar } = comprobar('catalogo-casos', 29)
+  const { exigir, fallar, terminar } = comprobar('catalogo-casos', 30)
   const esperar = (f, arg, ms = 20000) => p.waitForFunction(f, { timeout: ms, polling: 200 }, arg).then(() => true, () => false)
   const hojas = () => p.$$eval('.hoja', (x) => x.length)
   const hojaDe = (placa) => p.evaluate((pl) => [...document.querySelectorAll('.h-ficha:not(.h-galeria)')].find((h) => h.textContent.includes(pl))?.textContent ?? '', placa)
@@ -49,6 +49,11 @@ const AUTO = placa('MCW0516'), DOS = placa('PJT512'), MOTO = placa('JQ051K') // 
     await p.type('#lista-placas', `${AUTO} -> 3.990\n${DOS} -> 2.800\n${MOTO} -> 1.250\nGSD5678 -> 6.500\nAAA0001 -> 999\nXXX0000 -> 500`)
     await p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.startsWith('Agregar 6')).click())
     exigir(await esperar(() => /vehículos? agregados? con|de \d+ placas consultadas/.test(document.body.textContent), null, 240000), '6 placas agregadas (una solo en la ATM, otra en ninguna fuente)')
+    // El catálogo abre en «Carros» (CAT-08): la moto aparece al elegir «Todos», y con ella su ficha en el PDF
+    const enCarros = await p.evaluate(() => ({ activa: document.querySelector('.pestana.activa[role="radio"]')?.textContent.trim() ?? '', items: [...document.querySelectorAll('.item-resumen')].map((x) => x.textContent) }))
+    exigir(enCarros.activa.startsWith('Carros') && enCarros.items.length === 5 && !enCarros.items.some((x) => x.includes(MOTO)), `abre en «Carros»: 5 vehículos sin la moto (${enCarros.activa} · ${enCarros.items.length})`)
+    await p.evaluate(() => [...document.querySelectorAll('.pestana[role="radio"]')].find((e) => e.textContent.trim().startsWith('Todos')).click())
+    await esperar(() => document.querySelectorAll('.item-resumen').length === 6 && document.querySelectorAll('.hoja').length === 7, null, 10000)
 
     // Sin ninguna foto: portada + 5 fichas, todas con el recuadro «Pide fotos»
     exigir((await hojas()) === 7, 'sin fotos: portada + 6 fichas, sin hojas de fotos')

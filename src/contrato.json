@@ -22,7 +22,10 @@
   },
   "limites": {
     "fotosPorVehiculo": 15,
-    "bytesPorFoto": 6291456
+    "bytesPorFoto": 6291456,
+    "caracteresPorDato": 200,
+    "caracteresDestacados": 4000,
+    "precioMaximo": 10000000
   },
   "cabeceras": {
     "app": [

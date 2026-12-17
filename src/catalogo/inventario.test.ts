@@ -6,7 +6,7 @@ import type { Publicacion } from '../servicios/almacen'
 import { VEHICULO_VACIO, vehiculoEsMoto } from '../dominio/tipos'
 import { pendientes } from '../dominio/pendientes'
 import type { AmtConsulta, RespuestaConsulta } from '../placas/informe'
-import { alertasDe, camposDe, candidatosHistorial, esMoto, faltantesDe, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precioDeTexto, problemaPrecio, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
+import { alertasDe, camposDe, candidatosHistorial, esMoto, faltantesDe, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_INICIAL, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precioDeTexto, problemaPrecio, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
 
 // Misma forma que /consulta/PLACA (valores inventados)
 const consulta = (cambios: Partial<RespuestaConsulta['sri']> = {}): RespuestaConsulta => ({
@@ -88,6 +88,7 @@ describe('catálogo: motos y carros', () => {
     expect(filtrar(lista, { ...FILTRO_VACIO, tipo: 'motos' }).map((u) => u.placa)).toEqual(['JQ051K'])
     expect(filtrar(lista, { ...FILTRO_VACIO, tipo: 'carros' }).map((u) => u.placa)).toEqual(['ABC1234'])
     expect(filtrar(lista, FILTRO_VACIO)).toHaveLength(2)
+    expect(filtrar(lista, FILTRO_INICIAL).map((u) => u.placa)).toEqual(['ABC1234']) // al abrir: solo carros
   })
 })
 
