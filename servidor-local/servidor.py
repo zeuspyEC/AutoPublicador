@@ -57,7 +57,7 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.11.1"
+VERSION = "1.11.2"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 6  # 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
@@ -395,6 +395,11 @@ def mismo_contenido(a: dict, b: dict) -> bool:
     return quitar(a) == quitar(b)
 
 
+# Avisos del momento, no datos del vehículo: el servidor los pone y los quita. La copia vieja de un teléfono no los devuelve
+# (RC-31; la misma lista está en src/catalogo/migracion.ts)
+AVISOS_TEMPORALES = ("error", "deudaAnterior")
+
+
 def completar_unidad(actual: dict | None, nueva: dict) -> tuple[dict, list[str], list[dict]]:
     """Une lo que llega de un teléfono con lo que ya tiene el servidor SIN perder nada: lo vacío se completa, los puntos
     a favor se suman, la consulta oficial más reciente gana y, si un dato distinto ya existe, se conserva el del servidor y
@@ -403,7 +408,7 @@ def completar_unidad(actual: dict | None, nueva: dict) -> tuple[dict, list[str],
         return dict(nueva), [k for k in nueva if not vacio(nueva.get(k)) and k not in ("placa", "actualizado")], []
     unida, completados, conflictos = dict(actual), [], []
     for k, v in nueva.items():
-        if k in ("placa", "actualizado") or vacio(v):
+        if k in ("placa", "actualizado", *AVISOS_TEMPORALES) or vacio(v):
             continue
         a = actual.get(k)
         if k == "agregado":

@@ -2229,6 +2229,14 @@ class Integridad(AioHTTPTestCase):
         nueva = await (await self.client.put("/catalogo/PBB1234?modo=completar", json=self.unidad("PBB1234"), headers=self.h())).json()
         self.assertTrue(nueva["creada"])
 
+    async def test_completar_no_devuelve_avisos_viejos(self):
+        """RC-31: un error de consulta o un aviso de deuda que el servidor ya quitó no vuelven con la copia de un teléfono."""
+        await self.client.put("/catalogo/ABC1234", json=self.unidad("ABC1234"), headers=self.h())
+        llega = self.unidad("ABC1234", color="Rojo", error="sin respuesta", deudaAnterior={"total": 40, "hasta": "2026-12-01"})
+        j = await (await self.client.put("/catalogo/ABC1234?modo=completar", json=llega, headers=self.h())).json()
+        self.assertEqual(j["completados"], ["color"])
+        self.assertFalse({"error", "deudaAnterior"} & set(j["unidad"]))
+
     async def test_la_misma_foto_no_se_guarda_dos_veces(self):
         await self.client.put("/catalogo/ABC1234", json=self.unidad("ABC1234"), headers=self.h())
         r1 = await self.client.post("/fotos/ABC1234", data=JPEG, headers=self.h())

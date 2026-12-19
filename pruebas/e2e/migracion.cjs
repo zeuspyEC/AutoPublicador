@@ -77,7 +77,7 @@ async function pasar(p) {
 }
 
 ;(async () => {
-  const { exigir, fallar, terminar } = comprobar('migracion', 15)
+  const { exigir, fallar, terminar } = comprobar('migracion', 17)
   const s = await servidorLocal(PUERTO, {}, 'ap-migracion-') // el arranque común: espera de verdad y dice por qué falló
   const { datos, clave } = s
   const b = await puppeteer.launch({ executablePath: CHROME, headless: 'new' })
@@ -103,6 +103,20 @@ async function pasar(p) {
       `al volver a abrir: comprobado que ya está todo, sin enviar nada ni ofrecer pasarlo otra vez (${r.pedidos.join(', ') || 'ningún pedido'})`)
     let cat = await api('/catalogo')
     exigir(cat.unidades.length === 3 && Object.values(cat.fotos).flat().length === 3, 'servidor: 3 vehículos y 3 fotos, sin duplicados')
+    // Copia vieja con avisos que el servidor ya quitó: no son datos que falten (RC-31). El color sí: y se dice cuál, sin
+    // presentar la comprobación como un pase ya hecho
+    const retocar = (campos) => navegador.evaluate((campos) => {
+      const us = JSON.parse(localStorage.getItem('ap.catalogo')); Object.assign(us.find((u) => u.placa === 'TST4567'), campos); localStorage.setItem('ap.catalogo', JSON.stringify(us))
+    }, campos)
+    await retocar({ error: 'sin respuesta', deudaAnterior: { total: 40, hasta: '2026-12-01' } })
+    r = await abrirYComprobar(navegador)
+    exigir(/ya están en el servidor con sus fotos/.test(r.aviso) && !r.informe.vehiculos.completados.length, `un error de consulta o un aviso de deuda viejos no cuentan como datos que faltan («${r.aviso.slice(0, 90)}»)`)
+    await retocar({ color: 'Rojo' })
+    r = await abrirYComprobar(navegador)
+    const recuadro = await navegador.$eval('.informe-migracion', (e) => e.textContent)
+    exigir(/faltan datos de 1 vehículo/.test(r.aviso) && /no se envió nada/.test(recuadro) && /Datos que faltan en el servidor: TST4567 \(color\)/.test(recuadro) && !/Paso terminado|Datos completados/.test(recuadro),
+      `la comprobación no se presenta como un pase y dice qué dato falta («${recuadro.slice(0, 80)}»)`)
+    await retocar({ color: '' })
     // Un vehículo que se vendió y se quitó en el servidor sigue guardado en este teléfono: no «falta», se quitó a propósito
     await api('/catalogo/EJM0890', { method: 'DELETE' })
     r = await abrirYComprobar(navegador)

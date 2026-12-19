@@ -71,6 +71,10 @@ export async function completarHuellas(c: ConfigServidor, fotos: FotoServidor[],
 // Lo vacío para el servidor (misma regla que `vacio` de servidor-local/servidor.py)
 const vacio = (v: unknown) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v as object).length)
 
+// Lo que no cuenta como dato por completar: lo que pone el servidor y los avisos del momento (un error de consulta, la
+// subida de una deuda), que él quita cuando se resuelven (RC-31; AVISOS_TEMPORALES en servidor-local/servidor.py)
+const NO_SE_COMPLETA = ['placa', 'actualizado', 'agregado', 'error', 'deudaAnterior']
+
 /**
  * Pasa al servidor lo de este teléfono. Con `soloRevisar` NO envía nada: compara igual (placa exacta o escrita de otra forma;
  * fotos por contenido y a la vista) y dice qué falta. Así, al abrir el catálogo, se sabe de verdad si los vehículos que
@@ -101,7 +105,7 @@ export async function migrarAlServidor(c: ConfigServidor, avance?: (texto: strin
         if (actual) {
           inf.vehiculos.yaEstaban.push(u.placa)
           // Lo que el pase completaría: datos que aquí tienen valor y en el servidor están vacíos
-          const campos = Object.entries(u).filter(([k, v]) => !['placa', 'actualizado', 'agregado'].includes(k) && !vacio(v) && vacio((actual as unknown as Record<string, unknown>)[k])).map(([k]) => k)
+          const campos = Object.entries(u).filter(([k, v]) => !NO_SE_COMPLETA.includes(k) && !vacio(v) && vacio((actual as unknown as Record<string, unknown>)[k])).map(([k]) => k)
           if (campos.length) inf.vehiculos.completados.push({ placa: u.placa, campos })
         } else if (otra) inf.vehiculos.revisar.push({ placa: u.placa, parecidaA: otra })
         else {

@@ -18,10 +18,10 @@ export function InformeMigracionVista({ informe: i }: { informe: InformeMigracio
   const v = i.vehiculos, f = i.fotos
   return (
     <div className="informe-migracion" role="status">
-      <p><strong>{!i.terminado ? 'Paso incompleto (puedes repetirlo: no duplica nada)' : i.errores.length || f.fallidas ? `Paso terminado con ${i.errores.length + f.fallidas} problema(s): revísalos abajo y repítelo (no duplica nada)` : 'Paso terminado sin problemas'}</strong> · {new Date(i.fecha).toLocaleString('es-EC')}</p>
+      <p><strong>{!i.terminado ? 'Paso incompleto (puedes repetirlo: no duplica nada)' : i.errores.length || f.fallidas ? `Paso terminado con ${i.errores.length + f.fallidas} problema(s): revísalos abajo y repítelo (no duplica nada)` : i.soloRevision ? 'Comprobación terminada: solo se comparó, no se envió nada' : 'Paso terminado sin problemas'}</strong> · {new Date(i.fecha).toLocaleString('es-EC')}</p>
       <ul>
         <li>Vehículos en este teléfono: <strong>{v.detectados}</strong> · nuevos en el servidor: <strong>{v.nuevos.length}</strong> · ya estaban: <strong>{v.yaEstaban.length}</strong></li>
-        {v.completados.length > 0 && <li>Datos completados: {v.completados.map((c) => `${c.placa} (${c.campos.join(', ')})`).join(' · ')}</li>}
+        {v.completados.length > 0 && <li>{i.soloRevision ? 'Datos que faltan en el servidor' : 'Datos completados'}: {v.completados.map((c) => `${c.placa} (${c.campos.join(', ')})`).join(' · ')}</li>}
         <li>Fotos en este teléfono: <strong>{f.detectadas}</strong> · subidas: <strong>{f.subidas}</strong> (verificadas: {f.verificadas}) · ya estaban: <strong>{f.yaEstaban}</strong> · casi iguales a una del servidor (no se subieron, siguen aquí): <strong>{f.parecidas}</strong>{f.fallidas ? <> · <span className="error-texto">fallidas: {f.fallidas}</span></> : null}</li>
         {(v.quitados?.length ?? 0) > 0 && <li>Se quitaron en el servidor y no se volvieron a subir (están en «Quitados»): {v.quitados!.join(' · ')}</li>}
         {v.revisar.length > 0 && <li>Para revisar (placa escrita de otra forma): {v.revisar.map((r) => `${r.placa} ≈ ${r.parecidaA}`).join(' · ')}</li>}
