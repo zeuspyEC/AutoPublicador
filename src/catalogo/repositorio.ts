@@ -11,7 +11,7 @@ import { guardarJson, leerJson } from '../servicios/almacen'
 import { cabecerasServidor, configServidor, mismaPuertaConOtroNombre, type ConfigServidor } from '../servicios/servidorPropio'
 import { huellaImagen, sha256Hex } from './huellas'
 import { soltarFoto, urlDeFoto, type Encuadre } from './objetos'
-import { normalizarUnidad, type Unidad } from './inventario'
+import { esObjeto, normalizarUnidad, type Unidad } from './inventario'
 
 /** Dónde está cada foto: solo en el teléfono, en la cola, subiendo, o recibida y verificada (sha256) por el servidor. */
 export type EstadoFoto = 'local' | 'pendiente' | 'subiendo' | 'verificada'
@@ -80,7 +80,8 @@ export interface Repositorio {
   copia?(): Promise<Datos | null>
   guardar(u: Unidad): Promise<void>
   borrar(placa: string): Promise<void>
-  subirFotos(placa: string, archivos: Blob[]): Promise<Foto[]>
+  /** Una foto que no se puede leer no detiene a las demás: se avisa con `alIlegible` y se sigue (RC-32). */
+  subirFotos(placa: string, archivos: Blob[], alIlegible?: (archivo: Blob) => void): Promise<Foto[]>
   borrarFoto(placa: string, id: string): Promise<Foto[]>
   ordenarFotos(placa: string, ids: string[]): Promise<Foto[]>
   escuchar(alCambiar: (e: Evento) => void, alEstado: (e: EstadoConexion) => void): () => void
@@ -125,6 +126,11 @@ export async function prepararFoto(archivo: Blob): Promise<Blob> {
   return new Promise((ok, mal) => c.toBlob((b) => (b ? ok(b) : mal(new Error('No se pudo leer la foto'))), 'image/jpeg', 0.85))
 }
 
+/** La foto lista para guardar o, si el teléfono no puede leerla (dañada, sin descargar, formato raro), null y el aviso. */
+async function prepararSiSeLee(archivo: Blob, alIlegible?: (archivo: Blob) => void): Promise<Blob | null> {
+  try { return await prepararFoto(archivo) } catch { alIlegible?.(archivo); return null }
+}
+
 // ───────────────────────── En este teléfono ─────────────────────────
 
 const CLAVE_UNIDADES = 'ap.catalogo'
@@ -133,9 +139,16 @@ const BD = contrato.baseDeDatosTelefono
 const BASE = BD.nombre, VIEJO = 'fotos', IMAGENES = 'imagenes', COLA = 'cola', ESPEJO = 'espejo'
 interface Imagen { id: string; placa: string; orden: number; blob: Blob }
 
+const soloUnidades = (l: Unidad[]) => l.filter((u) => typeof u?.placa === 'string')
+/** Un catálogo utilizable (del servidor o de la copia), o null si no lo es: lo que no se entiende nunca reemplaza a la copia buena. */
+function catalogoValido<T extends { unidades: Unidad[]; fotos: Record<string, Foto[]> }>(d: T | null | undefined): T | null {
+  if (!d || !Array.isArray(d.unidades) || !esObjeto(d.fotos)) return null
+  const fotos = Object.fromEntries(Object.entries(d.fotos).map(([p, l]) => [p, Array.isArray(l) ? l.filter((f) => typeof f?.url === 'string') : []]))
+  return { ...d, unidades: soloUnidades(d.unidades), fotos }
+}
+
 export const leerUnidadesLocales = (): Unidad[] => {
-  const l = leerJson<Unidad[]>(CLAVE_UNIDADES, [])
-  return Array.isArray(l) ? l.map(normalizarUnidad) : []
+  return soloUnidades(leerJson<Unidad[]>(CLAVE_UNIDADES, [])).map(normalizarUnidad)
 }
 const escribirUnidades = (l: Unidad[]) => guardarJson(CLAVE_UNIDADES, l)
 
@@ -212,12 +225,15 @@ export function repositorioLocal(): Repositorio {
       await enBase('readwrite', (s) => { ids.forEach((id) => s.delete(id)) })
       avisar({ tipo: 'borrada', placa })
     },
-    async subirFotos(placa, archivos) {
+    async subirFotos(placa, archivos, alIlegible) {
       const ya = await imagenesDe(placa)
       const libres = Math.max(0, MAX_FOTOS - ya.length)
       let orden = ya.length ? Math.max(...ya.map((i) => i.orden)) + 1 : 0
       const nuevas: Imagen[] = []
-      for (const a of archivos.slice(0, libres)) nuevas.push({ id: crypto.randomUUID().replace(/-/g, ''), placa, orden: orden++, blob: await prepararFoto(a) })
+      for (const a of archivos.slice(0, libres)) {
+        const blob = await prepararSiSeLee(a, alIlegible)
+        if (blob) nuevas.push({ id: crypto.randomUUID().replace(/-/g, ''), placa, orden: orden++, blob })
+      }
       await enBase('readwrite', (s) => { nuevas.forEach((n) => s.put(n)) })
       avisar({ tipo: 'fotos', placa, fotos: [] }) // las otras pestañas leen las fotos de la base (los object URL no se comparten)
       return fotosDe(placa)
@@ -269,6 +285,7 @@ interface Espejo { clave: string; unidades: Unidad[]; fotos: Record<string, Foto
 
 /** Sin conexión con el servidor (red caída, sin señal, servidor apagado): el cambio queda en la cola. */
 class ErrorRed extends Error {}
+const OTRO_RESPONDE = 'Respondió otra cosa, no el servidor del negocio (¿el Wi-Fi pide iniciar sesión?). Se reintenta solo.'
 /** El servidor respondió, pero no puede atender AHORA (clave cambiada 401, freno 429, reinicio o puerta caída 5xx): el
  * cambio se conserva y se reintenta. Solo un rechazo por datos no válidos (400, 404, 413…) saca un cambio de la cola. */
 class ErrorReintentable extends Error {
@@ -356,24 +373,36 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
     const corte = new AbortController()
     const reloj = setTimeout(() => corte.abort(), ms)
     try {
-      return await fetch(base + ruta, { ...init, signal: corte.signal, headers: { ...cabecerasServidor(c), 'X-Cliente': cliente, ...(init.headers as Record<string, string>) } })
-    } catch {
+      const r = await fetch(base + ruta, { ...init, signal: corte.signal, headers: { ...cabecerasServidor(c), 'X-Cliente': cliente, ...(init.headers as Record<string, string>) } })
+      // Una página web con «200» no es el servidor del negocio (portal del Wi-Fi, aviso del túnel): si se tomaba como un «sí», el
+      // cambio salía de la cola sin haberse guardado (RC-34)
+      if (r.ok && /text\/html/i.test(r.headers.get('Content-Type') ?? '')) throw new ErrorRed(OTRO_RESPONDE)
+      return r
+    } catch (e) {
       clearTimeout(reloj)
-      throw new ErrorRed('Sin conexión con el servidor del negocio.')
+      throw e instanceof ErrorRed ? e : new ErrorRed('Sin conexión con el servidor del negocio.')
     }
+  }
+  /** El JSON de una respuesta aceptada. Vacía, cortada (señal o tiempo límite) o sin sentido es falta de conexión: se trabaja
+   *  con la copia, el cambio sigue en la cola y se reintenta (con el mismo X-Operacion el servidor no lo repite). */
+  async function cuerpo<T>(r: Response): Promise<T> {
+    const j = await r.json().catch(() => null)
+    if (!j || typeof j !== 'object') throw new ErrorRed('La respuesta del servidor llegó incompleta (señal débil). Se reintenta sola.')
+    return j as T
   }
   async function pedir<T>(ruta: string, init: RequestInit = {}, ms = 30000): Promise<T> {
     const r = await pedirCrudo(ruta, init, ms)
     if (!r.ok) await comprobar(r)
-    try { return (await r.json()) as T } catch (e) {
-      // Cortada a medio camino (señal o tiempo límite) es falta de conexión: se trabaja con la copia y se reintenta
-      if (e instanceof SyntaxError) return null as T
-      throw new ErrorRed('La respuesta del servidor llegó incompleta (señal débil). Se reintenta sola.')
-    }
+    return cuerpo<T>(r)
+  }
+  const pedirFotos = async (placa: string) => {
+    const l = await pedir<Foto[]>(`/fotos/${placa}`)
+    if (!Array.isArray(l)) throw new ErrorRed(OTRO_RESPONDE)
+    return l
   }
 
   // ── copia de lectura (lo último que se supo del servidor) ──
-  const leerEspejo = () => enAlmacen<Espejo | undefined>(ESPEJO, 'readonly', (s) => s.get(base)).catch(() => undefined)
+  const leerEspejo = () => enAlmacen<Espejo | undefined>(ESPEJO, 'readonly', (s) => s.get(base)).then((e) => catalogoValido(e) ?? undefined).catch(() => undefined)
   const escribirEspejo = (e: Espejo) => enAlmacen(ESPEJO, 'readwrite', (s) => s.put({ ...e, guardado: new Date().toISOString() })).catch(() => {})
   async function espejoActual(): Promise<Espejo> {
     return (espejo ??= (await leerEspejo()) ?? { clave: base, unidades: [], fotos: {}, hasta: 0, guardado: '' })
@@ -494,7 +523,8 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         const mensaje = String(j?.error ?? `El servidor respondió ${r.status}`)
         throw reintentable(r.status) ? new ErrorReintentable(mensaje, r.status) : new Error(mensaje)
       }
-      const guardada = (j && j.placa ? j : o.unidad) as Unidad
+      if (!j?.placa) throw new ErrorRed(OTRO_RESPONDE) // sin el vehículo en la respuesta no hay prueba de que se guardó
+      const guardada = j as Unidad
       await fijarUnidad(guardada)
       await quitarOp(o.id)
       await ajustarQuitar(o.placa, { edicion: Number(guardada.edicion ?? 0) }) // un cambio PROPIO confirmado no cuenta como ajeno
@@ -513,13 +543,14 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         const j = await r.json().catch(() => null)
         if (j?.actual) {
           await fijarUnidad(j.actual as Unidad)
-          await fijarFotos(o.placa, await pedir<Foto[]>(`/fotos/${o.placa}`))
+          await fijarFotos(o.placa, await pedirFotos(o.placa))
           alCambiarUI?.({ tipo: 'unidad', unidad: normalizarUnidad(j.actual as Unidad) })
           alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
         }
         throw new Error(String(j?.error ?? 'Otro teléfono lo cambió después: no se quitó.'))
       }
       await comprobar(r, true)
+      if (r.ok) await cuerpo(r)
       await quitarUnidad(o.placa)
     } else if (o.tipo === 'foto') {
       // Con sus huellas: el servidor comprueba que llegó completa y no guarda dos veces la misma foto
@@ -536,21 +567,23 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         throw new Error(String(j?.error ?? `El servidor respondió ${r.status}`))
       }
       await comprobar(r)
-      const subida = await r.clone().json().catch(() => null)
-      if (subida?.id) { await ajustarQuitar(o.placa, { foto: String(subida.id) }); await ajustarIdFoto(o.placa, o.id, String(subida.id)) }
+      const subida = await cuerpo<{ id?: string }>(r)
+      if (subida.id) { await ajustarQuitar(o.placa, { foto: String(subida.id) }); await ajustarIdFoto(o.placa, o.id, String(subida.id)) }
     } else if (o.tipo === 'borrarFoto') {
       const r = await pedirCrudo(`/fotos/${o.placa}/${o.foto}`, { method: 'DELETE', headers: cab })
       await comprobar(r, true)
+      if (r.ok) await cuerpo(r)
     } else if (o.tipo === 'encuadre') {
       // pedido viejo de ajuste manual: no se envía, solo se quita de la cola
     } else {
       const r = await pedirCrudo(`/fotos/${o.placa}/orden`, { method: 'PUT', body: JSON.stringify({ ids: o.ids }), headers: { ...cab, 'Content-Type': 'application/json' } })
       await comprobar(r)
+      await cuerpo(r)
     }
     novedades++ // aceptado: lo que se hubiera pedido antes puede no traerlo
     await quitarOp(o.id)
     if (o.tipo !== 'borrar') {
-      await fijarFotos(o.placa, await pedir<Foto[]>(`/fotos/${o.placa}`))
+      await fijarFotos(o.placa, await pedirFotos(o.placa))
       soltarFoto(o.id)
       alCambiarUI?.({ tipo: 'fotos', placa: o.placa, fotos: await fotosVista(o.placa) })
     }
@@ -630,7 +663,13 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
   }
 
   type Cambios = { completo?: boolean; hasta: number; generacion?: string; unidades?: Unidad[]; borradas?: string[]; fotos?: Record<string, Foto[]> }
-  const pedirCambios = (desde: number) => pedir<Cambios>(`/catalogo/cambios?desde=${desde}`)
+  const pedirCambios = async (desde: number): Promise<Cambios> => {
+    const d = await pedir<Cambios>(`/catalogo/cambios?desde=${desde}`)
+    if (d.completo) return d
+    const limpio = typeof d.hasta === 'number' ? catalogoValido({ unidades: d.unidades ?? [], fotos: d.fotos ?? {} }) : null
+    if (!limpio) throw new ErrorRed(OTRO_RESPONDE)
+    return { ...d, ...limpio }
+  }
 
   /** Al reconectar: primero se envía lo pendiente y luego se trae SOLO lo que cambió (sincronización incremental). */
   async function sincronizar() {
@@ -669,7 +708,8 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       let antes = novedades
       const enviando = enVuelo !== null
       try {
-        const d = await pedir<{ unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta?: number; generacion?: string }>('/catalogo', {}, 90000) // todo el catálogo (≈700 KB): con señal débil tarda; la copia del teléfono se ve a los 2,5 s
+        const d = catalogoValido(await pedir<{ unidades: Unidad[]; fotos: Record<string, Foto[]>; hasta?: number; generacion?: string }>('/catalogo', {}, 90000)) // todo el catálogo (≈700 KB): con señal débil tarda; la copia del teléfono se ve a los 2,5 s
+        if (!d) throw new ErrorRed(OTRO_RESPONDE)
         const nuevo: Espejo = { clave: base, unidades: d.unidades, fotos: d.fotos, hasta: d.hasta ?? 0, guardado: '', generacion: d.generacion }
         // Respuesta vieja (RC-21): antes de mostrarla se le suma solo lo ocurrido desde que el servidor la armó. Si no, lo recién
         // quitado volvía a verse (y lo agregado desaparecía) hasta la siguiente sincronización
@@ -686,9 +726,9 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
         espejo = nuevo
         await escribirEspejo(espejo)
       } catch (e) {
-        // Sin red, servidor caído, reiniciándose o clave cambiada: se trabaja con la copia guardada (si la hay)
-        if (!(e instanceof ErrorRed || e instanceof ErrorReintentable)) throw e
+        // Sin red, servidor caído, reiniciándose, clave cambiada o una respuesta inesperada (404): con la copia guardada (si la hay)
         const m = await leerEspejo()
+        if (!m && !(e instanceof ErrorRed || e instanceof ErrorReintentable)) throw e
         if (!m) throw new Error('Sin conexión con el servidor y aún no hay una copia del catálogo en este teléfono: se cargará al volver la señal.')
         espejo = m
         fijarEstado(e instanceof ErrorReintentable && (e.estado === 401 || e.estado === 429) ? 'clave-incorrecta' : 'sin-conexion')
@@ -721,11 +761,12 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       })
       await procesar()
     },
-    async subirFotos(placa, archivos) {
+    async subirFotos(placa, archivos, alIlegible) {
       const ops = await opsDe()
       const ya = ((await espejoActual()).fotos[placa]?.length ?? 0) + ops.filter((o) => o.tipo === 'foto' && o.placa === placa).length
       for (const a of archivos.slice(0, Math.max(0, MAX_FOTOS - ya))) {
-        const foto = await prepararFoto(a)
+        const foto = await prepararSiSeLee(a, alIlegible)
+        if (!foto) continue
         const [sha, huella] = await Promise.all([sha256Hex(foto), huellaImagen(foto)])
         await ponerOp({ ...nueva(placa), tipo: 'foto', blob: foto, sha256: sha ?? '', huella: huella ?? null })
       }

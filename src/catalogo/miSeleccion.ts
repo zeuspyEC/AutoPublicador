@@ -10,8 +10,7 @@ let actual: Fuera = leer()
 const oyentes = new Set<() => void>()
 
 function leer(): Fuera {
-  const v = leerJson<Fuera>(CLAVE, {})
-  return v && typeof v === 'object' ? v : {}
+  return Object.fromEntries(Object.entries(leerJson<Fuera>(CLAVE, {})).filter(([, l]) => Array.isArray(l)))
 }
 
 /** Alterna si una foto va o no en MI PDF. */

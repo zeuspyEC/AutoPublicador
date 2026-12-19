@@ -748,7 +748,11 @@ function GestorFotos({ placa, fotos, repo, alFotos, setAviso, detenidas }: { pla
     const libres = MAX_FOTOS - fotos.length
     if (lista.length > libres) setAviso(`Se agregan ${Math.max(0, libres)} de ${lista.length}: máximo ${MAX_FOTOS} fotos por vehículo.`)
     setSubiendo(`Subiendo ${Math.min(lista.length, libres)} ${lista.length === 1 ? 'foto' : 'fotos'}…`)
-    try { alFotos(await repo.subirFotos(placa, lista.slice(0, Math.max(0, libres)))) } catch (e) { setAviso(`No se pudieron subir las fotos: ${(e as Error).message}`) } finally { setSubiendo('') }
+    const ilegibles: string[] = []
+    try {
+      alFotos(await repo.subirFotos(placa, lista.slice(0, Math.max(0, libres)), (a) => ilegibles.push((a as File).name)))
+      if (ilegibles.length) setAviso(`${ilegibles.length === 1 ? '1 foto no se pudo leer y no se agregó' : `${ilegibles.length} fotos no se pudieron leer y no se agregaron`} (${ilegibles.join(', ')}): ábrela${ilegibles.length === 1 ? '' : 's'} en la galería para ver si está${ilegibles.length === 1 ? '' : 'n'} dañada${ilegibles.length === 1 ? '' : 's'} o sin descargar. Las demás sí se agregaron.`)
+    } catch (e) { setAviso(`No se pudieron subir las fotos: ${(e as Error).message}`) } finally { setSubiendo('') }
   }
   const mover = async (i: number, a: number) => {
     const ids = fotos.map((f) => f.id)

@@ -10,8 +10,7 @@ const CLAVE = 'ap.placas.equipo'
 const CAMBIO = 'ap-placas-equipo'
 
 export function placasEquipoGuardadas(): PlacaEquipo[] {
-  const v = leerJson<PlacaEquipo[]>(CLAVE, [])
-  return Array.isArray(v) ? v : []
+  return leerJson<PlacaEquipo[]>(CLAVE, []).filter((p) => typeof p.placa === 'string')
 }
 
 function conexion() {

@@ -4,6 +4,7 @@ import { configurarDesdeEnlace } from './servicios/servidorPropio'
 import { registrarTrabajoSinConexion } from './servicios/sinConexion'
 import { recargarSiFaltaUnArchivo } from './servicios/recargarSiFalta'
 import { iniciarUso } from './servicios/uso'
+import { SinPantallaBlanca } from './componentes/SinPantallaBlanca'
 import './fuentes'
 import './index.css'
 import App from './App.tsx'
@@ -18,6 +19,6 @@ iniciarUso('autopublicador')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <SinPantallaBlanca app="autopublicador"><App /></SinPantallaBlanca>
   </StrictMode>,
 )

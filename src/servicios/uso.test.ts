@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { anotarError, anotarSiEsFalla, anotarUso, enviarUso, usoPendiente } from './uso'
+import { almacen } from './almacen'
 import { guardarServidor } from './servidorPropio'
 import { agrupar, fechaHace } from '../catalogo/Datos'
 
@@ -78,5 +79,22 @@ describe('pantalla de datos', () => {
     const semanas = agrupar(Array.from({ length: 31 }, (_, i) => dia(i)).concat(Array.from({ length: 5 }, (_, i) => ({ ...dia(i), fecha: `2026-11-0${i + 1}` }))))
     expect(semanas).toHaveLength(6)
     expect(semanas[0]).toEqual({ etiqueta: 'sem. 01/10', ingresados: 7, vendidos: 3 })
+  })
+})
+
+describe('lo guardado en el teléfono puede estar dañado (RC-34)', () => {
+  const con = (x: string) => vi.stubGlobal('localStorage', { getItem: () => x, setItem: () => {}, removeItem: () => {} })
+  afterEach(() => { vi.unstubAllGlobals() })
+  for (const x of ['{', 'null', '[]', '{}', '[null]', '123', '"x"', '[{}]', '{"a":1}']) it(`${x} no rompe nada`, () => {
+    con(x)
+    expect(almacen.historial()).toEqual([])
+    expect(almacen.placas()).toEqual([])
+    expect(almacen.perfil()).toBeNull()
+    expect(almacen.ajustes().beneficios.length).toBeGreaterThan(0)
+    expect(Array.isArray(usoPendiente())).toBe(true)
+  })
+  it('lo bueno se conserva aunque haya algo dañado al lado', () => {
+    con('[null,{"id":"a","titulo":"t","vehiculo":{}},{"id":3}]')
+    expect(almacen.historial().map((p) => p.id)).toEqual(['a'])
   })
 })

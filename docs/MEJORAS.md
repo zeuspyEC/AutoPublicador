@@ -1,6 +1,6 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-215 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+218 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
 [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-11 (v0.38.0 publicada).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
@@ -305,3 +305,6 @@ Hallazgos de las cuatro revisiones de §0 de [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-P
 | AUD-38 | Fuera de su horario (lunes a viernes, 7:00 a 22:00) la AMT responde 403 y la app dice que «no respondió» | Decir «la AMT está cerrada; abre a las 7:00» y que la actualización diaria espere a esa hora | Srv, App | — | B | Unitaria con la respuesta real | ○ |
 | AUD-39 | Cloudflare borra el túnel tras un corte de red y nadie abría otro (RC-30) | El vigilante lo detecta en el registro de `cloudflared` y abre otro | Cmd | AUD-11 | B | Comando (PC); falta un corte real en el S7 | ✔ 0.39.2 |
 | AUD-40 | La comprobación con el servidor parecía un pase hecho y pedía sin fin campos que el servidor no guarda (RC-31) | Dice que no envió nada, nombra el dato que falta y solo mira datos del vehículo | Cat, Srv | — | B | E2E migracion + Srv | ✔ 0.39.3 |
+| AUD-41 | Una foto ilegible detenía a todas las que seguían (RC-32) | Suben las demás y se dice cuál no se pudo leer | Cat | — | B | E2E fotos-subiendo | ✔ 0.39.4 |
+| AUD-42 | Un dato de tipo equivocado se guardaba y rompía indicadores, exportación y uniones de todos (RC-33) | Se rechaza al entrar con un 400 | Srv | — | B | Srv | ✔ 0.39.4 |
+| AUD-43 | Lo guardado dañado dejaba la app en blanco, y un «200» que no era del servidor sacaba el cambio de la cola (RC-34) | La app abre igual, el cambio espera y hay red de seguridad al dibujar | App, Cat, Pla | — | M | E2E forzado + Unitaria | ✔ 0.39.4 |

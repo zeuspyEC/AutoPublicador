@@ -4,6 +4,7 @@ import { configurarDesdeEnlace } from '../servicios/servidorPropio'
 import { registrarTrabajoSinConexion } from '../servicios/sinConexion'
 import { recargarSiFaltaUnArchivo } from '../servicios/recargarSiFalta'
 import { iniciarUso } from '../servicios/uso'
+import { SinPantallaBlanca } from '../componentes/SinPantallaBlanca'
 // Fuentes de las hojas del PDF y de toda la app (incluidas: se ven igual sin internet y se incrustan en el PDF)
 import '../fuentes'
 import '../index.css'
@@ -20,6 +21,6 @@ iniciarUso('catalogo')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Catalogo />
+    <SinPantallaBlanca app="catalogo"><Catalogo /></SinPantallaBlanca>
   </StrictMode>,
 )

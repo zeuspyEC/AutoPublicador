@@ -41,8 +41,9 @@ describe('un retoque en cualquier línea no deja datos viejos', () => {
         if (!l) return
         const texto = ls.map((x, j) => (j === i ? x + ' QQQ' : x)).join('\n')
         const r = publicacionVigente(c(v2, p2), { ...SELECCION_VACIA, descId: d.id, retoques: { [`d:${d.id}`]: { base: d.texto, texto } } }).descripcion.split(/\s+/)
-        for (const w of viejas) expect(r, `${d.id} línea ${i}: queda «${w}»`).not.toContain(w)
-        for (const w of palabras) if (w) expect(r, `${d.id} línea ${i}: falta «${w}»`).toContain(w)
+        // Las mismas palabras de siempre, comparadas de una vez: un «expect» por palabra tardaba más de 5 s con la PC ocupada
+        const hay = new Set(r)
+        expect({ quedan: viejas.filter((w) => hay.has(w)), faltan: [...palabras].filter((w) => w && !hay.has(w)) }, `${d.id} línea ${i}`).toEqual({ quedan: [], faltan: [] })
       })
     }
   })

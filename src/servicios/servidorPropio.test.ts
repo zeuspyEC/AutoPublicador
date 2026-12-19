@@ -47,6 +47,14 @@ describe('pedirJson: sin respuesta del servidor (RC-25)', () => {
     await new Promise<void>((ok) => srv.close(() => ok())) // el puerto queda cerrado
     await expect(pedirJson({ url, clave: 'k' }, '/catalogo/revision')).rejects.toThrow(SIN_RESPUESTA)
   })
+  it('un «200» con una página web (portal del Wi-Fi) no se toma como un sí (RC-34)', async () => {
+    const { createServer } = await import('node:http')
+    const srv = createServer((_q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end('<html>Inicia sesión</html>') })
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok))
+    const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}`
+    await expect(pedirJson({ url, clave: 'k' }, '/catalogo/uso')).rejects.toThrow(SIN_RESPUESTA)
+    srv.close()
+  })
   it('un error del servidor con su mensaje se sigue mostrando tal cual', async () => {
     const { createServer } = await import('node:http')
     const srv = createServer((_q, r) => { r.writeHead(409, { 'Content-Type': 'application/json' }); r.end('{"error":"Se quitó del catálogo"}') })

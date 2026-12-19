@@ -28,7 +28,7 @@ npx vitest run src/dominio/formato.test.ts      # un solo archivo; añadir -t "n
 npm run test:integracion            # contra Wikipedia real
 node pruebas/e2e/placas-historial.cjs           # una prueba de punta a punta (Chrome real a 390 px)
 npm run verificar                   # lo que corre el gancho pre-push (.githooks/pre-push): criterio, tipos, app, servidor, comandos del teléfono
-npm run verificar -- --completa     # además compila y corre las 21 de punta a punta y el monitor (~25 min)
+npm run verificar -- --completa     # además compila y corre las 22 de punta a punta y el monitor (~25 min)
 ```
 
 - `git push` a `main` **despliega**: GitHub Actions prueba, compila y publica en GitHub Pages, y el teléfono-servidor se actualiza solo a esa

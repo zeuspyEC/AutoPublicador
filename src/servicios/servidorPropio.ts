@@ -98,6 +98,7 @@ export async function pedirJson<T>(c: ConfigServidor, ruta: string, init: Reques
     } catch { throw new Error(SIN_RESPUESTA) }
     const j = await r.json().catch((e) => { if (corte.signal.aborted || !(e instanceof SyntaxError)) throw new Error(SIN_RESPUESTA); return null })
     if (!r.ok) throw Object.assign(new Error(j?.error ?? `El servidor respondió ${r.status}`), { datos: j })
+    if (!j || typeof j !== 'object') throw new Error(SIN_RESPUESTA) // un «200» sin JSON no es el servidor del negocio (RC-34)
     return j as T
   } finally { clearTimeout(reloj) }
 }

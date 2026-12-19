@@ -21,7 +21,7 @@ const python = [join(RAIZ, 'servidor-local/.venv/Scripts/python.exe'), join(RAIZ
 // Pruebas de punta a punta con un servidor de prueba en esta misma computadora. Las de placas y catálogo consultan el SRI,
 // la ATM y la AMT de verdad: si esas páginas no responden, no aprueban.
 const E2E = ['catalogo-servidor', 'sincronia', 'migracion', 'catalogo', 'catalogo-casos', 'catalogo-historial', 'placas', 'placas-historial', 'tiempo-real',
-  'amt-app', 'apariencia', 'etiquetas', 'etiquetas-fb', 'sugerencias', 'deuda', 'sin-conexion', 'carpeta', 'fotos-guardadas', 'fotos-subiendo', 'catalogo-lento', 'catalogo-recarga']
+  'amt-app', 'apariencia', 'etiquetas', 'etiquetas-fb', 'sugerencias', 'deuda', 'sin-conexion', 'carpeta', 'fotos-guardadas', 'fotos-subiendo', 'catalogo-lento', 'catalogo-recarga', 'forzado']
 // Las que no corren aquí, con su motivo: una prueba que no esté en ninguna de las dos listas detiene la verificación
 const APARTE = {
   puerta: 'levanta la puerta de Cloudflare en esta PC; se corre al cambiar servidor/ o la puerta',

@@ -10,7 +10,7 @@
 
 ---
 
-## 0. Dónde estamos (actualizado el 2026-12-18, v0.39.3)
+## 0. Dónde estamos (actualizado el 2026-12-18, v0.39.4)
 
 ### 0.1 Continuidad: lo que hay que saber para seguir
 
@@ -44,8 +44,8 @@ Producción: `cierre\produccion` (`comprobar-prod`, `pdf-enlaces` y `medir-prod`
 
 | Pieza | Dónde | Versión | Cómo se actualiza |
 |---|---|---|---|
-| AutoPublicador (publicaciones de Marketplace), Consulta de placas y Catálogo para clientes (PDF) | GitHub Pages | app 0.39.3 | `git push` → GitHub corre las pruebas y publica (si fallan, no publica) |
-| Servidor del negocio (catálogo compartido, fotos y fotos reducidas, AMT, copias) y su panel | Teléfono Android (Galaxy S7 edge) con Termux | servidor 1.11.2, contrato 6, código 0.39.3 | Solo, a la versión publicada, cuando nadie usa la app (§3, «Teléfono-servidor»); a mano: `ssh autopublicador "autopublicador actualizar"` y comprobar con `autopublicador revisar` |
+| AutoPublicador (publicaciones de Marketplace), Consulta de placas y Catálogo para clientes (PDF) | GitHub Pages | app 0.39.4 | `git push` → GitHub corre las pruebas y publica (si fallan, no publica) |
+| Servidor del negocio (catálogo compartido, fotos y fotos reducidas, AMT, copias) y su panel | Teléfono Android (Galaxy S7 edge) con Termux | servidor 1.11.3, contrato 6, código 0.39.4 | Solo, a la versión publicada, cuando nadie usa la app (§3, «Teléfono-servidor»); a mano: `ssh autopublicador "autopublicador actualizar"` y comprobar con `autopublicador revisar` |
 | Puerta pública del servidor (dirección fija del negocio) | Cloudflare Worker `autopublicador-placas.tuprimercarro.workers.dev` | ver bitácora v0.24.0; RC-29 está en el código y **falta desplegarla** (solo afecta a la consulta de respaldo del SRI) | `wrangler deploy` en `servidor/` |
 
 **Cómo se llega al teléfono desde la PC** (todo probado el 2026-12-05): `ssh autopublicador` por Tailscale. Si
@@ -360,7 +360,7 @@ plantillas, convierte `{{ubl|…}}`, `{{convert|…}}`/`{{convertir|…}}` y `&n
   una omisión o una interrupción es INCONCLUSO, y eso detiene la batería igual que un fallo. Para «todos cumplen» se usa `todas(lista, f)`, que no acepta una
   lista vacía. Al agregar o quitar una comprobación hay que cambiar la cantidad. Una prueba nueva que no esté en `verificar.mjs` también detiene la batería.
 - `npm run verificar` — lo que corre antes de cada subida: el propio criterio, tipos, pruebas de la app (500 en la v0.38) y del servidor (191), servidor del
-  teléfono, panel, respaldos, comandos del teléfono y restaurar/importar con datos de prueba. Con `-- --completa`, además las 21 de punta a punta y el monitor
+  teléfono, panel, respaldos, comandos del teléfono y restaurar/importar con datos de prueba. Con `-- --completa`, además las 22 de punta a punta y el monitor
   (~25 min). Lo que dijo cada paso queda en `pruebas/e2e/salida/bateria`.
 - **Monitor independiente** de agregar y quitar vehículos: [pruebas/auditoria/LEEME.md](pruebas/auditoria/LEEME.md).
 - `npm test` — pruebas unitarias (analizador con los casos de las publicaciones reales, teléfono, plantillas, fichas
@@ -471,6 +471,7 @@ vale para los demás proyectos (índice general: `Documentos\ProyectoGeneral\PRO
 
 | Fecha | Cambio |
 |---|---|
+| 2026-12-18 | **v0.39.4 / servidor 1.11.3 — RC-32 a RC-34: la app forzada a propósito.** Pedido del dueño: romperla en todos los casos posibles. Servidor de prueba en la PC, nunca el del negocio. Servidor: 656 pedidos basura, de 112 respuestas 500 a 0. App: 62 casos (lo guardado dañado y respuestas rotas), 47 fallaban: página en blanco, mensajes técnicos y, lo más grave, un cambio que se daba por enviado cuando contestaba otra cosa con «200». Una foto ilegible ya no detiene a las demás. Queda como prueba permanente: `forzado`. `tiempoReal.test.ts` compara lo mismo de una vez: con la PC ocupada pasaba de 5 s y detuvo una subida |
 | 2026-12-18 | **v0.39.3 / servidor 1.11.2 — RC-31: la comprobación ya no parece un pase ni pide datos que no faltan.** Al volver la conexión, los cambios del dueño subieron solos (36 vehículos, base íntegra), pero el catálogo decía «Paso terminado sin problemas» y a la vez «faltan datos de 1 vehículo». El recuadro era la comprobación automática, que no envía nada; ahora lo dice y nombra el dato que falta. No faltaba nada: era `foto`, una marca de la 0.17 que el servidor no guarda y se pedía sin fin. Un error de consulta o un aviso de deuda viejos tampoco cuentan ya ni vuelven al servidor. `migracion` 17 de 17 |
 | 2026-12-18 | **v0.39.2 — RC-30: si Cloudflare borra el túnel, el S7 abre otro solo.** El dueño vio «Sin conexión» y 17 cambios por subir. El servidor estaba sano; el túnel gratuito se borró tras un corte de red a las 00:50 y el vigilante solo miraba que el proceso viviera. Servicio devuelto a las 19:48 cerrando `cloudflared` en el S7 (autorizado), sin reiniciar el servidor: puerta conectada, base íntegra, 35 vehículos y 420 fotos. Corrección en `servidor-local/android/autopublicador` con dos comprobaciones nuevas (fallan sin el cambio). Servidor 1.11.1 y contrato 6 no cambian. Falta verlo recuperarse solo en el S7 ante un corte real |
 | 2026-12-17 | **v0.39.1 PUBLICADA (`a0eda19`) y comprobada en producción; informes de la asignatura terminados.** GitHub Actions `49981539585`: servidor, seguridad, construcción y despliegue en verde (quedan dos avisos que no bloquean: acciones con Node 20 y «Pruebas contra Wikipedia real», 5 de 8 fallan en GitHub y 8 de 8 pasan en la PC; causa no demostrada). Pages sirve `a0eda19 0.39.1`. **S7 (solo lectura):** se actualizó solo a las 00:18, 1.11.1, contrato 6; base íntegra; 35 vehículos; 420 fotos en disco con el tamaño y el sha256 de la base, 0 archivos sin registro, 420/420 por HTTP; 2 copias completas; disco 69 %. Punto `2026-12-17_000654` ensayado antes de publicar. **RC-29 en producción:** 18 actualizaciones diarias «al día» y 0 «sin respuesta completa» entre las 00:18 y las 00:30. **Seguridad sobre `a0eda19`:** pentest 71/71, Bandit 0 altas, pip-audit y npm audit limpios ([AUDITORIA §16](docs/AUDITORIA-Y-PLAN.md)). **Informes** (avance APA 7, final APA 7 y final IEEE, Word y PDF): fuera del repositorio, en `AutoPublicador-evidencia/2026-12-16/informe/salida`; se rehacen con `regenerar.sh`. El bloqueo de archivos de Windows en las pruebas volvió una vez al subir esta documentación (MEJORAS PRU-17). **Pendiente:** desplegar la puerta de Cloudflare con RC-29; las tres de la AMT, de lunes a viernes de 7:00 a 22:00; en el celular del dueño, el catálogo en «Carros», un PDF real y un error de la app llegando al registro; Nmap; ZAP sobre la 0.39.1; y que el dueño cambie la clave del negocio. |

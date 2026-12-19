@@ -57,7 +57,7 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.11.2"
+VERSION = "1.11.3"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 6  # 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
@@ -1161,7 +1161,7 @@ async def datos_validos(request: web.Request, handler):
     """Encontrado en la auditoría del 2026-12-05 (fallas provocadas a propósito): un cuerpo con codificación inválida daba 500."""
     try:
         return await handler(request)
-    except (DatosNoValidos, UnicodeDecodeError, json.JSONDecodeError):
+    except (DatosNoValidos, UnicodeDecodeError, json.JSONDecodeError, RecursionError):  # RecursionError: miles de «[» anidados (RC-33)
         return json_r({"error": "Datos no válidos: el pedido no es un JSON correcto."}, 400)
 
 
@@ -1301,6 +1301,14 @@ def problema_unidad(u: dict) -> str | None:
         return "las deudas deben ser «aparte» o «incluidas»"
     if u.get("negociable") is not None and not isinstance(u["negociable"], bool):
         return "«negociable» debe ser sí o no"
+    # Lo que llenan el servidor o las fuentes también se mira: un solo vehículo con «consulta: -1» rompía los indicadores, la
+    # exportación y las uniones de todos (RC-33)
+    for campo in ("consulta", "amt", "deudaAnterior"):
+        if u.get(campo) is not None and not isinstance(u[campo], dict):
+            return f"«{campo}» no tiene el formato esperado"
+    for campo in ("agregado", "error"):
+        if u.get(campo) is not None and (not isinstance(u[campo], str) or len(u[campo]) > CARACTERES_DESTACADOS):
+            return f"«{campo}» no tiene el formato esperado"
     manual = u.get("manual")
     if manual is not None and (not isinstance(manual, dict) or any(not isinstance(v, str) or len(v) > CARACTERES_POR_DATO for v in manual.values())):
         return f"las correcciones a mano deben ser texto de hasta {CARACTERES_POR_DATO} caracteres"

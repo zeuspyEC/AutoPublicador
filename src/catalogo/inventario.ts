@@ -89,12 +89,13 @@ export const UNIDAD_VACIA: Omit<Unidad, 'placa' | 'precio' | 'agregado'> = {
   version: '', kilometraje: '', color: '', transmision: '', combustible: '', destacados: '', deudas: 'aparte', negociable: true, estado: 'disponible',
 }
 
-const esObjeto = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)
+export const esObjeto = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)
 
 /** Vehículo leído del teléfono o del servidor, con forma segura: un registro guardado por una versión anterior (o
  *  incompleto) nunca debe dejar en blanco el catálogo entero. Las fuentes que falten cuentan como «no encontrada». */
 export function normalizarUnidad(u: Unidad): Unidad {
   const x: Unidad = { ...UNIDAD_VACIA, ...u }
+  if (typeof x.precio !== 'number') x.precio = 0 // 0 = «sin precio»: se ve y se corrige; sin número la página se caía
   const c: unknown = x.consulta
   if (esObjeto(c)) {
     x.consulta = { ...c, sri: esObjeto(c.sri) ? c.sri : { encontrada: false }, atm: esObjeto(c.atm) ? c.atm : { encontrada: false } } as unknown as RespuestaConsulta

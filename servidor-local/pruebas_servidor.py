@@ -2229,6 +2229,18 @@ class Integridad(AioHTTPTestCase):
         nueva = await (await self.client.put("/catalogo/PBB1234?modo=completar", json=self.unidad("PBB1234"), headers=self.h())).json()
         self.assertTrue(nueva["creada"])
 
+    async def test_un_dato_danado_se_rechaza_y_no_rompe_lo_de_los_demas(self):
+        """RC-33: «consulta: -1» se guardaba y desde ahí fallaban con 500 los indicadores, la exportación y las uniones."""
+        await self.client.put("/catalogo/ABC1234", json=self.unidad("ABC1234"), headers=self.h())
+        for campo, valor in (("consulta", -1), ("amt", "x"), ("deudaAnterior", [1]), ("agregado", -1), ("error", {"a": 1})):
+            for modo in ("", "?modo=completar"):
+                r = await self.client.put(f"/catalogo/ABC1234{modo}", json=self.unidad("ABC1234", **{campo: valor}), headers=self.h())
+                self.assertEqual(r.status, 400, (campo, modo))
+        anidado = await self.client.put("/catalogo/ABC1234", data="[" * 100000, headers=self.h(**{"Content-Type": "application/json"}))
+        self.assertEqual(anidado.status, 400)
+        for ruta in ("/catalogo/datos/indicadores", "/catalogo/datos/exportar?formato=csv"):
+            self.assertEqual((await self.client.get(ruta, headers=self.h())).status, 200, ruta)
+
     async def test_completar_no_devuelve_avisos_viejos(self):
         """RC-31: un error de consulta o un aviso de deuda que el servidor ya quitó no vuelven con la copia de un teléfono."""
         await self.client.put("/catalogo/ABC1234", json=self.unidad("ABC1234"), headers=self.h())

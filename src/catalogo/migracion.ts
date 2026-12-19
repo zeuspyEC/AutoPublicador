@@ -39,7 +39,8 @@ export function todoEnServidor(i: InformeMigracion | null): boolean {
 const CLAVE_INFORME = 'ap.migracion.ultima'
 
 export function ultimoInforme(): InformeMigracion | null {
-  return leerJson<InformeMigracion | null>(CLAVE_INFORME, null)
+  const i = leerJson<InformeMigracion | null>(CLAVE_INFORME, null)
+  return i?.vehiculos && i.fotos && Array.isArray(i.vehiculos.completados) && Array.isArray(i.errores) ? i : null
 }
 
 function cliente(c: ConfigServidor) {

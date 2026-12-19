@@ -2,7 +2,7 @@
 // No hay servidor: nada sale del teléfono o computador del vendedor (salvo las consultas de investigación).
 import type { Investigacion } from './investigador'
 import type { Seleccion } from '../dominio/retoques'
-import { unirRespaldo, type Respaldo } from '../dominio/respaldo'
+import { esPerfil, esPlacaConsultada, esPublicacion, unirRespaldo, type Respaldo } from '../dominio/respaldo'
 import { hablaDePagos, BENEFICIOS_PREDETERMINADOS, UBICACION_PREDETERMINADA, type Ajustes, type Origenes, type Perfil, type Vehiculo } from '../dominio/tipos'
 
 export interface Publicacion {
@@ -33,9 +33,17 @@ export interface Borrador { texto: string; vehiculo: Vehiculo; origenes: Origene
 
 const CLAVES = { perfil: 'ap.perfil', ajustes: 'ap.ajustes', historial: 'ap.historial', borrador: 'ap.borrador', placas: 'ap.placas' }
 
-/** Lee un dato JSON guardado en este teléfono (o el valor por defecto si no hay, está dañado o no hay almacenamiento). */
+/** ¿Tiene la misma forma que el valor por defecto? (null = se espera un objeto) */
+const mismaForma = (x: unknown, defecto: unknown) =>
+  defecto === null ? !!x && typeof x === 'object' && !Array.isArray(x) : typeof x === typeof defecto && x !== null && Array.isArray(x) === Array.isArray(defecto)
+/** Lee un dato JSON guardado en este teléfono (o el valor por defecto si no hay, está dañado o no hay almacenamiento). Dañado
+ *  es también «un JSON correcto que no es lo esperado» (un número donde va una lista): antes dejaba la app en blanco (RC-34). */
 export function leerJson<T>(clave: string, defecto: T): T {
-  try { const s = localStorage.getItem(clave); return s ? ((JSON.parse(s) as T) ?? defecto) : defecto } catch { return defecto }
+  try {
+    const s = localStorage.getItem(clave), x: unknown = s ? JSON.parse(s) : null
+    if (!mismaForma(x, defecto)) return defecto
+    return (Array.isArray(x) ? x.filter((e) => e !== null) : x) as T
+  } catch { return defecto }
 }
 /** Texto tal cual (marcas sencillas: pestaña abierta, sí/no). */
 export function leerTexto(clave: string): string | null {
@@ -65,16 +73,17 @@ const escribir = guardarJson
 const sinClave = (a: Ajustes | null) => { if (!a) return null; const { claveGemini: _vieja, ...resto } = a as Ajustes & { claveGemini?: string }; return resto as Ajustes }
 
 export const almacen = {
-  perfil: () => leer<Perfil>(CLAVES.perfil),
+  perfil: () => { const p = leer<Perfil>(CLAVES.perfil); return esPerfil(p) ? p : null },
   guardarPerfil: (p: Perfil) => escribir(CLAVES.perfil, p),
 
   ajustes: (): Ajustes => {
     const a = leer<Partial<Ajustes>>(CLAVES.ajustes) ?? {}
-    return { beneficios: (a.beneficios ?? BENEFICIOS_PREDETERMINADOS).filter((b) => !hablaDePagos(b.texto)), ubicacion: a.ubicacion || UBICACION_PREDETERMINADA, servidorPlacas: a.servidorPlacas ?? '', etiquetas: a.etiquetas ?? [], tema: a.tema ?? 'sistema', letra: a.letra ?? 'normal', respuestas: a.respuestas ?? [] }
+    const lista = <T,>(x: T[] | undefined, defecto: T[]): T[] => (Array.isArray(x) ? x : defecto)
+    return { beneficios: lista(a.beneficios, BENEFICIOS_PREDETERMINADOS).filter((b) => typeof b?.texto === 'string' && !hablaDePagos(b.texto)), ubicacion: a.ubicacion || UBICACION_PREDETERMINADA, servidorPlacas: a.servidorPlacas ?? '', etiquetas: lista(a.etiquetas, []), tema: a.tema ?? 'sistema', letra: a.letra ?? 'normal', respuestas: lista(a.respuestas, []) }
   },
   guardarAjustes: (a: Ajustes) => escribir(CLAVES.ajustes, a),
 
-  historial: () => leer<Publicacion[]>(CLAVES.historial) ?? [],
+  historial: () => leerJson<Publicacion[]>(CLAVES.historial, []).filter(esPublicacion),
   guardarEnHistorial: (p: Publicacion) => {
     const h = almacen.historial().filter((x) => x.id !== p.id)
     escribir(CLAVES.historial, [p, ...h].slice(0, 200))
@@ -87,7 +96,7 @@ export const almacen = {
   cambiarEstado: (id: string, estado: EstadoVenta) => escribir(CLAVES.historial, almacen.historial().map((x) => (x.id === id ? { ...x, estado } : x))),
   borrarDeHistorial: (id: string) => escribir(CLAVES.historial, almacen.historial().filter((x) => x.id !== id)),
 
-  placas: () => leer<PlacaConsultada[]>(CLAVES.placas) ?? [],
+  placas: () => leerJson<PlacaConsultada[]>(CLAVES.placas, []).filter(esPlacaConsultada),
   guardarPlaca: (p: PlacaConsultada) => {
     escribir(CLAVES.placas, [p, ...almacen.placas().filter((x) => x.placa !== p.placa)].slice(0, 300))
     // También al historial del equipo en el servidor (si hay uno configurado)

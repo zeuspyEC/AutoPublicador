@@ -2,6 +2,7 @@
 // foto y «Hacer principal» pone esa y no otra. Al guardarse, la foto cambia de identificador (el de la cola por el del servidor):
 // los toques caen a propósito antes, durante y justo después de ese cambio. Servidor y Chrome de verdad (RC-13, RC-14).
 //   node pruebas/e2e/fotos-subiendo.cjs      Necesita la app compilada (npm run build)
+const fs = require('fs'), os = require('os'), path = require('path')
 const { servidorLocal, navegador, fotosDistintas, comprobar } = require('./comun.cjs')
 const BD = require('../../src/contrato.json').baseDeDatosTelefono.nombre
 const DEMORA = 700 // ms de ida y vuelta
@@ -10,7 +11,7 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
 ;(async () => {
   const s = await servidorLocal(8794, { AP_ACTUALIZAR_DIARIO: '0' })
   const h = { 'X-Clave': s.clave, 'Content-Type': 'application/json', Origin: s.base }
-  const { exigir, fallar, terminar } = comprobar('fotos-subiendo', 17)
+  const { exigir, fallar, terminar } = comprobar('fotos-subiendo', 19)
   const { b, p, errores } = await navegador(s.base + '/AutoPublicador/catalogo/')
   p.on('dialog', (d) => void d.accept())
   // [qué botón, foto que se toca, cuánto después de verla «Subiendo…»]
@@ -63,6 +64,22 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
       const maximo = await p.evaluate(() => window.maximo)
       exigir(maximo <= 4, `ninguna foto salió dos veces, ni un instante (máximo a la vez: ${maximo})`)
     }
+    // Una foto dañada en medio del grupo no detiene a las demás y se dice cuál es (RC-32)
+    const rota = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ap-rota-')), 'foto-rota.jpg')
+    fs.writeFileSync(rota, 'esto no es una foto')
+    await fetch(`${s.base}/catalogo/TST0009`, { method: 'PUT', headers: h, body: JSON.stringify({ placa: 'TST0009', precio: 3990, agregado: '2026-12-10' }) })
+    const [una, otra] = await fotosDistintas(p, 2)
+    await red.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
+    await p.reload({ waitUntil: 'networkidle0' })
+    const cerrado = () => [...document.querySelectorAll('.item-resumen')].find((e) => e.textContent.replace('-', '').includes('TST0009'))
+    await (await p.waitForFunction(cerrado, { timeout: 15000 })).click()
+    await (await p.waitForSelector('.gestor-fotos input[type=file]')).uploadFile(una, rota, otra)
+    const guardadas = async () => (await (await fetch(`${s.base}/fotos/TST0009`, { headers: h })).json()).length
+    for (let n = 0; n < 50 && await guardadas() < 2; n++) await dormir(200)
+    exigir(await guardadas() === 2, `una foto dañada en medio no detiene a las demás (llegaron ${await guardadas()} de 2 buenas)`)
+    const texto = await p.evaluate(() => document.body.innerText)
+    exigir(/1 foto no se pudo leer y no se agregó \(foto-rota\.jpg\)/.test(texto) && !/could not be decoded/.test(texto), 'el aviso, en español, dice cuál no se pudo leer')
+    fs.rmSync(path.dirname(rota), { recursive: true, force: true })
     exigir(!errores.length, `sin errores en la página ${errores.slice(0, 2)}`)
   } catch (ex) { fallar(ex) } finally { await b.close(); await s.cerrar() }
   terminar()

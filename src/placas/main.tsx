@@ -4,6 +4,7 @@ import { configurarDesdeEnlace } from '../servicios/servidorPropio'
 import { registrarTrabajoSinConexion } from '../servicios/sinConexion'
 import { recargarSiFaltaUnArchivo } from '../servicios/recargarSiFalta'
 import { iniciarUso } from '../servicios/uso'
+import { SinPantallaBlanca } from '../componentes/SinPantallaBlanca'
 import '../fuentes'
 import '../index.css'
 import './placas.css'
@@ -19,6 +20,6 @@ iniciarUso('placas')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ConsultaPlacas />
+    <SinPantallaBlanca app="placas"><ConsultaPlacas /></SinPantallaBlanca>
   </StrictMode>,
 )

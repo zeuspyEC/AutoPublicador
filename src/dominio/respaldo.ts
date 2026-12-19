@@ -14,14 +14,19 @@ export interface Respaldo {
 
 type Datos = Pick<Respaldo, 'perfil' | 'ajustes' | 'historial' | 'placas'>
 
+// Qué es un dato utilizable: vale igual para un respaldo ajeno que para lo guardado en el teléfono (puede estar dañado)
+export const esPublicacion = (p: Publicacion | null) => !!p && typeof p.id === 'string' && !!p.vehiculo && typeof p.titulo === 'string'
+export const esPlacaConsultada = (p: PlacaConsultada | null) => !!p && typeof p.placa === 'string' && !!p.resultado
+export const esPerfil = (p: Perfil | null) => !!p && typeof p.nombre === 'string' && typeof p.telefono === 'string'
+
 /** Lee un respaldo pegado o abierto desde un archivo; null si no es un respaldo de AutoPublicador. */
 export function leerRespaldo(texto: string): Respaldo | null {
   try {
     const r = JSON.parse(texto.trim())
     if (!r || r.app !== 'AutoPublicador' || !Array.isArray(r.historial) || !Array.isArray(r.placas)) return null
-    const historial = (r.historial as Publicacion[]).filter((p) => p && typeof p.id === 'string' && p.vehiculo && typeof p.titulo === 'string')
-    const placas = (r.placas as PlacaConsultada[]).filter((p) => p && typeof p.placa === 'string' && p.resultado)
-    const perfil = r.perfil && typeof r.perfil.nombre === 'string' && typeof r.perfil.telefono === 'string' ? r.perfil : null
+    const historial = (r.historial as Publicacion[]).filter(esPublicacion)
+    const placas = (r.placas as PlacaConsultada[]).filter(esPlacaConsultada)
+    const perfil = esPerfil(r.perfil) ? r.perfil : null
     return { app: 'AutoPublicador', version: +r.version || 1, fecha: String(r.fecha ?? ''), perfil, ajustes: r.ajustes && typeof r.ajustes === 'object' ? r.ajustes : null, historial, placas }
   } catch { return null }
 }

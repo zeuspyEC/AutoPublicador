@@ -47,11 +47,11 @@ export function ConsultaPlacas() {
   const [datos, setDatos] = useState<RespuestaConsulta | null>(null)
   const [error, setError] = useState('')
   useEffect(() => anotarSiEsFalla('placas', 'consulta', error), [error])
-  const [recientes, setRecientes] = useState<string[]>(() => leerJson(CLAVE_RECIENTES, []))
+  const [recientes, setRecientes] = useState<string[]>(() => leerJson<string[]>(CLAVE_RECIENTES, []).filter((x) => typeof x === 'string'))
   // Sugerencias al digitar: placas guardadas en este teléfono, de sus publicaciones y las que consultó el equipo
   const equipo = usePlacasEquipo()
   const conocidas = useMemo(() => placasConocidas(almacen.placas(), almacen.historial(), equipo), [equipo, recientes])
-  const [tema, setTema] = useState<Tema>(() => leerJson(CLAVE_TEMA, 'sistema'))
+  const [tema, setTema] = useState<Tema>(() => { const t = leerJson<Tema>(CLAVE_TEMA, 'sistema'); return Object.hasOwn(TEMAS, t) ? t : 'sistema' })
   const [estadoAmt, setEstadoAmt] = useState<EstadoAmt>('cargando')
   // Cada placa consultada queda también en «Placas consultadas» de AutoPublicador (se puede apagar aquí o en Historial)
   const [guardarEnHistorial, setGuardarEnHistorial] = useState(guardaConsultas)
