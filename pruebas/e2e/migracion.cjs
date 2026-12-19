@@ -103,14 +103,14 @@ async function pasar(p) {
       `al volver a abrir: comprobado que ya está todo, sin enviar nada ni ofrecer pasarlo otra vez (${r.pedidos.join(', ') || 'ningún pedido'})`)
     let cat = await api('/catalogo')
     exigir(cat.unidades.length === 3 && Object.values(cat.fotos).flat().length === 3, 'servidor: 3 vehículos y 3 fotos, sin duplicados')
-    // Copia vieja con avisos que el servidor ya quitó: no son datos que falten (RC-31). El color sí: y se dice cuál, sin
+    // Copia vieja con avisos que el servidor ya quitó y la marca «foto» de la 0.17, que él no guarda: no son datos que falten (RC-31). El color sí: y se dice cuál, sin
     // presentar la comprobación como un pase ya hecho
     const retocar = (campos) => navegador.evaluate((campos) => {
       const us = JSON.parse(localStorage.getItem('ap.catalogo')); Object.assign(us.find((u) => u.placa === 'TST4567'), campos); localStorage.setItem('ap.catalogo', JSON.stringify(us))
     }, campos)
-    await retocar({ error: 'sin respuesta', deudaAnterior: { total: 40, hasta: '2026-12-01' } })
+    await retocar({ foto: true, error: 'sin respuesta', deudaAnterior: { total: 40, hasta: '2026-12-01' } })
     r = await abrirYComprobar(navegador)
-    exigir(/ya están en el servidor con sus fotos/.test(r.aviso) && !r.informe.vehiculos.completados.length, `un error de consulta o un aviso de deuda viejos no cuentan como datos que faltan («${r.aviso.slice(0, 90)}»)`)
+    exigir(/ya están en el servidor con sus fotos/.test(r.aviso) && !r.informe.vehiculos.completados.length, `la marca «foto» de la 0.17 y los avisos viejos (error, deuda) no cuentan como datos que faltan («${r.aviso.slice(0, 90)}»)`)
     await retocar({ color: 'Rojo' })
     r = await abrirYComprobar(navegador)
     const recuadro = await navegador.$eval('.informe-migracion', (e) => e.textContent)

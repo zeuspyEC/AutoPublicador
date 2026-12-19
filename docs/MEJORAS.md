@@ -1,6 +1,6 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-214 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
+215 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
 [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-11 (v0.38.0 publicada).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
@@ -294,7 +294,6 @@ Hallazgos de las cuatro revisiones de §0 de [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-P
 | AUD-27 | Ningún vendedor podía armar su PDF sin quitar fotos al equipo | «En mi PDF» por foto, guardado en el teléfono; quitar para todos pide confirmación | Cat | — | B | E2E catalogo-casos | ✔ 0.24 |
 | AUD-28 | Sin historial de placas del equipo | Una fila por placa en el servidor (fechas, veces, vehículo, procedencia) | Srv, App | — | B | Srv + real | ✔ 0.24 |
 | AUD-29 | El autocompletado de placas solo existía en AutoPublicador | También en Consulta de placas y en «Agregar vehículos», con las placas del equipo | App, Cat, Placas | AUD-28 | B | E2E placas y catalogo-casos | ✔ 0.24 |
-| AUD-30 | Cloudflare borra el túnel tras un corte de red y nadie abría otro (RC-30) | El vigilante lo detecta en el registro de `cloudflared` y abre otro | Cmd | AUD-11 | B | Comando (PC); falta un corte real en el S7 | ✔ 0.39.2 |
 | AUD-30 | «Traer del historial» traía todas las publicaciones de golpe | Elegir una, varias o todas; borrar del historial lo que ya no sirve | Cat | — | B | E2E catalogo-historial | ✔ 0.24 |
 | AUD-31 | La fecha de los puntos de restauración se partía a la mitad en el celular | Fecha y hora en dos líneas limpias | Pan | — | B | Visto a 390 px | ✔ 0.24 |
 | AUD-32 | Una foto enorme o un JSON roto podían tumbar o dar 500 al servidor | Rechazo a tiempo (40 MP) y 400 claro | Srv | — | A | Defensas, test_cuerpos_rotos | ✔ 0.32 |
@@ -304,3 +303,5 @@ Hallazgos de las cuatro revisiones de §0 de [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-P
 | AUD-36 | Botones de la cola y conflictos fallaban sin decir nada | El error se ve junto al botón | Cat | — | B | Revisión React + vivo | ✔ 0.32 |
 | AUD-37 | Encuadre con el servidor caído: diálogo congelado ~20 s | Sin efecto: el diálogo se quitó en 0.33 (FOT-15) | Cat | AUD-36 | B | — | ✖ quitado 0.33 |
 | AUD-38 | Fuera de su horario (lunes a viernes, 7:00 a 22:00) la AMT responde 403 y la app dice que «no respondió» | Decir «la AMT está cerrada; abre a las 7:00» y que la actualización diaria espere a esa hora | Srv, App | — | B | Unitaria con la respuesta real | ○ |
+| AUD-39 | Cloudflare borra el túnel tras un corte de red y nadie abría otro (RC-30) | El vigilante lo detecta en el registro de `cloudflared` y abre otro | Cmd | AUD-11 | B | Comando (PC); falta un corte real en el S7 | ✔ 0.39.2 |
+| AUD-40 | La comprobación con el servidor parecía un pase hecho y pedía sin fin campos que el servidor no guarda (RC-31) | Dice que no envió nada, nombra el dato que falta y solo mira datos del vehículo | Cat, Srv | — | B | E2E migracion + Srv | ✔ 0.39.3 |
