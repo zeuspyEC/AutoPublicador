@@ -385,6 +385,10 @@ _vigilar_admin() {
   done
 }
 
+# Cloudflare borra un túnel gratuito que pasa un rato sin conexión: «cloudflared» sigue vivo y reintenta para siempre con
+# «Tunnel not found» (RC-30). Perdido = 3 o más de esos rechazos desde la última vez que se conectó.
+tunel_perdido() { awk '/Registered tunnel connection/ { n = 0 } /Tunnel not found/ { n++ } END { exit !(n >= 3) }' "$BASE/tunel.log" 2>/dev/null; }
+
 _tunel() {
   echo $$ > "$TPIDF"
   local hijo=0
@@ -409,6 +413,7 @@ _tunel() {
       sleep 60 & wait $!
       vueltas=$((vueltas + 1))
       if [ -z "$url" ]; then anotar "El túnel no dio dirección: se abre otro."; kill "$hijo" 2>/dev/null; break; fi
+      if tunel_perdido; then anotar "Cloudflare ya no reconoce el túnel: se abre otro."; kill "$hijo" 2>/dev/null; break; fi
       if [ "$registrado" = 0 ] && [ $((vueltas % 2)) -eq 0 ]; then registrar_puerta "$url" && registrado=1
       elif [ $((vueltas % 30)) -eq 0 ]; then registrar_puerta "$url" && registrado=1 || registrado=0; fi
     done

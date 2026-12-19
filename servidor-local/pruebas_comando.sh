@@ -94,6 +94,30 @@ tareas_del_minuto >/dev/null 2>&1
 exigir '[ "$GUARDAR_RESPALDOS" = 2 ]' "un ajuste cambiado se aplica en la siguiente vuelta del vigilante, sin reiniciarlo (RC-28)"
 exigir '[ "$(ls -1 "$RESPALDOS"/autopublicador-*.tar.gz | wc -l)" -eq 2 ] && tar -tzf "$(ls -1t "$RESPALDOS"/autopublicador-*.tar.gz | head -1)" | grep -q autopublicador.db' "el respaldo del día respeta GUARDAR_RESPALDOS=2: queda la copia nueva (con la base) y la más reciente"
 
+# RC-30: Cloudflare borra el túnel tras un corte de red y «cloudflared» sigue vivo reintentando. Se ejecuta la función real
+# _tunel con un cloudflared de mentira: el 1.º pierde el túnel; el 2.º tiene 2 rechazos, se reconecta y vuelve a tener 2.
+eval "$(sed -n '/^tunel_perdido() {/p' "$SCRIPT")"
+eval "$(sed -n '/^_tunel() {/,/^}/p' "$SCRIPT")"
+mkdir -p "$SIM/bin"; cat > "$SIM/bin/cloudflared" <<'EOF'
+#!/usr/bin/env bash
+echo x >> "$AP_BASE/aperturas"; n=$(($(wc -l < "$AP_BASE/aperturas")))
+no='ERR Register tunnel error from server side error="Unauthorized: Tunnel not found"'; si='INF Registered tunnel connection connIndex=0'
+echo "https://tunel-$n.trycloudflare.com"; echo "$si"
+if [ "$n" = 1 ]; then printf '%s\n' "$no" "$no" "$no"; else printf '%s\n' "$no" "$no" "$si" "$no" "$no"; fi
+exec sleep 600  # como el de verdad: no termina solo, hay que cerrarlo
+EOF
+chmod +x "$SIM/bin/cloudflared"
+(
+  PATH="$SIM/bin:$PATH"; PUERTO=1; TPIDF="$SIM/tunel.pid"; TURL="$SIM/tunel.txt"
+  sleep() { command sleep 0.2; }; notificar() { :; }; registrar_puerta() { echo "$1" >> "$SIM/registrados"; }
+  _tunel
+) & tunel=$!
+fin=$((SECONDS + 15)); while [ $SECONDS -lt $fin ] && ! grep -q tunel-2 "$SIM/registrados" 2>/dev/null; do sleep 0.5; done
+sleep 3  # varias vueltas más del vigilante: el túnel sano no se debe cerrar
+exigir '[ "$(tail -1 "$SIM/registrados" 2>/dev/null)" = "https://tunel-2.trycloudflare.com" ]' "si Cloudflare borra el túnel se abre otro y se registra en la puerta (RC-30)"
+exigir '[ "$(wc -l < "$SIM/aperturas")" -eq 2 ] && kill -0 "$tunel"' "un túnel que se reconecta tras rechazos sueltos no se cierra"
+kill "$tunel" 2>/dev/null; wait "$tunel" 2>/dev/null
+
 echo
 # Lo de verdad aquí: las funciones restaurar/importar del comando, servidor.py y respaldos.py. Encender y apagar el
 # servidor se sustituyen (para eso está la prueba real en el teléfono: servidor-local/prueba_real.sh)
