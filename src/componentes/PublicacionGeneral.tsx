@@ -22,6 +22,7 @@ import { RECUADRO_FOTO, tarjetaVehiculo, type DatosTarjeta } from '../catalogo/t
 import { entregarArchivo, guardarImagen, huellaTexto, leerImagenGuardada, respiro } from '../catalogo/pdf'
 import { recorteFoto } from '../catalogo/objetos'
 import { traerFoto } from '../catalogo/FotoServidor'
+import { fechaHace } from '../catalogo/Datos'
 
 interface Props { unidades: Unidad[]; fotos: Record<string, Foto[]>; perfil: Perfil | null; ajustes: Ajustes }
 
@@ -41,12 +42,50 @@ function ladoPara(f: Foto, r: { w: number; h: number } | null): number {
   return Math.min(1560, Math.ceil(f.ancho >= f.alto ? Math.max(alto, (ancho * f.alto) / f.ancho) : Math.max(ancho, (alto * f.ancho) / f.alto)))
 }
 
-/** Descarga cada imagen al teléfono (no un comprimido), con entregarArchivo() del catálogo; una pausa corta entre una y otra. */
-async function descargarCadaUna(archivos: { nombre: string; blob: Blob }[]) {
+// ── Todas las fotos en UN archivo .zip (v0.43.1, pedido del dueño) ── Una por una, la app instalada abría «Compartir la
+// imagen» 27 veces y saturaba el celular. Un .zip sin compresión basta: las fotos JPEG ya vienen comprimidas, así que solo
+// se juntan (con su CRC-32, como pide el formato). Solo se usa aquí: el PDF y lo demás siguen como estaban.
+const TABLA_CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })
+function crc32(b: Uint8Array): number {
+  let c = 0xffffffff
+  for (let i = 0; i < b.length; i++) c = TABLA_CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+
+/** .zip «guardado» (sin compresión) con los archivos en el orden dado; nombres en UTF-8. */
+async function crearZip(archivos: { nombre: string; blob: Blob }[], fecha = new Date()): Promise<Blob> {
+  const hora = (fecha.getHours() << 11) | (fecha.getMinutes() << 5) | (fecha.getSeconds() >> 1)
+  const dia = ((fecha.getFullYear() - 1980) << 9) | ((fecha.getMonth() + 1) << 5) | fecha.getDate()
+  const partes: BlobPart[] = [], central: Uint8Array<ArrayBuffer>[] = []
+  let desplazamiento = 0
   for (const a of archivos) {
-    await entregarArchivo(a.blob, a.nombre, false, 'image/jpeg')
-    await new Promise((ok) => setTimeout(ok, 350))
+    const datos = new Uint8Array(await a.blob.arrayBuffer())
+    const nombre = new TextEncoder().encode(a.nombre)
+    const crc = crc32(datos)
+    const local = new DataView(new ArrayBuffer(30))
+    ;[[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, hora, 2], [12, dia, 2], [14, crc, 4], [18, datos.length, 4], [22, datos.length, 4], [26, nombre.length, 2], [28, 0, 2]]
+      .forEach(([o, v, n]) => (n === 4 ? local.setUint32(o, v, true) : local.setUint16(o, v, true)))
+    const cd = new DataView(new ArrayBuffer(46))
+    ;[[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, hora, 2], [14, dia, 2], [16, crc, 4], [20, datos.length, 4], [24, datos.length, 4], [28, nombre.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, desplazamiento, 4]]
+      .forEach(([o, v, n]) => (n === 4 ? cd.setUint32(o, v, true) : cd.setUint16(o, v, true)))
+    partes.push(local.buffer, nombre, datos)
+    central.push(new Uint8Array(cd.buffer), nombre)
+    desplazamiento += 30 + nombre.length + datos.length
   }
+  const largoCentral = central.reduce((t, x) => t + x.length, 0)
+  const fin = new DataView(new ArrayBuffer(22))
+  ;[[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, archivos.length, 2], [10, archivos.length, 2], [12, largoCentral, 4], [16, desplazamiento, 4], [20, 0, 2]]
+    .forEach(([o, v, n]) => (n === 4 ? fin.setUint32(o, v, true) : fin.setUint16(o, v, true)))
+  return new Blob([...partes, ...central, fin.buffer], { type: 'application/zip' })
+}
+
+/** Junta las fotos en un .zip y lo entrega con entregarArchivo() del catálogo: en el navegador se descarga directo; en la
+ *  app instalada se abre su menú UNA vez (no puede guardar sin preguntar). Dice cómo terminó. */
+async function descargarZip(archivos: { nombre: string; blob: Blob }[], nombreZip: string): Promise<string> {
+  const r = await entregarArchivo(await crearZip(archivos), nombreZip, false, 'application/zip')
+  const cuantas = `${archivos.length} ${archivos.length === 1 ? 'foto' : 'fotos'}`
+  return r === 'app' ? `Listo: ${cuantas} en un solo archivo (${nombreZip}). Elige dónde guardarlo (por ejemplo, Archivos) y luego extráelo.`
+    : `Listo: ${cuantas} en un solo archivo (${nombreZip}), en Descargas. Ábrelo y toca «Extraer» para tenerlas sueltas.`
 }
 
 export function PublicacionGeneral({ unidades, fotos, perfil, ajustes }: Props) {
@@ -162,9 +201,8 @@ export function PublicacionGeneral({ unidades, fotos, perfil, ajustes }: Props) 
 
   async function bajarConPrecio() {
     setAviso('')
-    await descargarCadaUna(hechas)
-    setAviso(`Listo: ${hechas.length} fotos con precio descargadas en el teléfono. Si pregunta «¿Descargar varios archivos?», toca Permitir.`)
-    anotarUso('autopublicador', 'lista-compartida', { valor: hechas.length, detalle: { que: 'fotos-precio', entrega: 'descarga' } })
+    setAviso(await descargarZip(hechas, `fotos-con-precio-${clase}-${fechaHace(0)}.zip`))
+    anotarUso('autopublicador', 'lista-compartida', { valor: hechas.length, detalle: { que: 'fotos-precio', entrega: 'zip' } })
   }
   async function compartirConPrecio() {
     setAviso('')
@@ -183,9 +221,9 @@ export function PublicacionGeneral({ unidades, fotos, perfil, ajustes }: Props) 
     const bajadas = res.flatMap((b, k) => (b ? [{ nombre: nombreArchivo(k, fuentes[k].u, 'feria-'), blob: b }] : []))
     const fallas = res.flatMap((b, k) => (b ? [] : [nombreCorto(fuentes[k].u)]))
     setTrabajando('')
-    await descargarCadaUna(bajadas)
-    setAviso(`Listo: ${bajadas.length} fotos descargadas en el teléfono.${fallas.length ? ` No llegaron: ${fallas.join(', ')} (vuelve a intentarlo en un momento).` : ''}`)
-    anotarUso('autopublicador', 'lista-compartida', { valor: bajadas.length, detalle: { que: 'fotos-feria', entrega: 'descarga' } })
+    const listo = bajadas.length ? await descargarZip(bajadas, `fotos-sin-marco-${clase}-${fechaHace(0)}.zip`) : 'No llegó ninguna foto.'
+    setAviso(`${listo}${fallas.length ? ` No llegaron: ${fallas.join(', ')} (vuelve a intentarlo en un momento).` : ''}`)
+    anotarUso('autopublicador', 'lista-compartida', { valor: bajadas.length, detalle: { que: 'fotos-feria', entrega: 'zip' } })
   }
 
   return (
@@ -214,12 +252,12 @@ export function PublicacionGeneral({ unidades, fotos, perfil, ajustes }: Props) 
       </div>
 
       <h3>Fotos con precio</h3>
-      <p className="ayuda">La foto principal de cada vehículo en el marco de Tu Primer Carro, con el precio, el modelo, el año y tu número. Se preparan solas y quedan guardadas: la próxima vez solo se rehacen las que cambiaron.</p>
+      <p className="ayuda">La foto principal de cada vehículo en el marco de Tu Primer Carro, con el precio, el modelo, el año y tu número. Se preparan solas y quedan guardadas: la próxima vez solo se rehacen las que cambiaron. Se descargan todas juntas en un solo archivo .zip; para una sola, tócala.</p>
       {fuentes.length === 0 ? <p className="aviso">Ningún vehículo disponible tiene fotos: agrégalas en el <a href="catalogo/">Catálogo</a>.</p> : (
         <>
           <p className="ayuda estado-fotos-precio" role="status">{completas ? `${hechas.length} de ${fuentes.length} listas.` : `Preparando: ${hechas.length} de ${fuentes.length} listas…`}{fallidas.length > 0 && ` No llegaron: ${fallidas.join(', ')}.`}</p>
           <div className="fila">
-            <button type="button" className="boton principal" disabled={!completas || !hechas.length} onClick={() => void bajarConPrecio()}>{completas ? `Descargar las ${hechas.length} fotos con precio` : `Preparando ${hechas.length} de ${fuentes.length}…`}</button>
+            <button type="button" className="boton principal" disabled={!completas || !hechas.length} onClick={() => void bajarConPrecio()}>{completas ? `Descargar las ${hechas.length} fotos con precio (.zip)` : `Preparando ${hechas.length} de ${fuentes.length}…`}</button>
             {puedeCompartir && completas && <button type="button" className="boton secundario" onClick={() => void compartirConPrecio()}>Compartir</button>}
             {completas && fallidas.length > 0 && <button type="button" className="boton secundario" onClick={() => setReintentar((x) => x + 1)}>Reintentar las que faltan ({fallidas.length})</button>}
           </div>
@@ -229,7 +267,7 @@ export function PublicacionGeneral({ unidades, fotos, perfil, ajustes }: Props) 
             </ul>
           )}
           <div className="fila">
-            <button type="button" className="boton secundario" disabled={!!trabajando} onClick={() => void bajarSinMarco()}>{trabajando || `Descargar las fotos sin marco (${fuentes.length})`}</button>
+            <button type="button" className="boton secundario" disabled={!!trabajando} onClick={() => void bajarSinMarco()}>{trabajando || `Descargar las ${fuentes.length} fotos sin marco (.zip)`}</button>
           </div>
         </>
       )}

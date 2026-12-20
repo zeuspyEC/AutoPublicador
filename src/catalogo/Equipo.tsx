@@ -10,6 +10,7 @@ import {
   configServidor, enlaceVendedor, identidadGuardada, pedirIdentidad, pedirJson, type ConfigServidor, type Identidad,
 } from '../servicios/servidorPropio'
 import type { EstadoConexion } from './repositorio'
+import { fechaHace } from './Datos'
 
 // ── Rol de este teléfono ──
 /** Sin servidor (solo en este teléfono) el dueño del teléfono puede todo. */
@@ -37,8 +38,7 @@ export const useEsAdmin = () => useContext(RolCtx)
 
 /** Un día «AAAA-MM-DD» con `fechaCorta` (a mediodía: a medianoche UTC saldría el día anterior en Ecuador). */
 const dia = (iso: string) => fechaCorta(`${iso.slice(0, 10)}T12:00:00`)
-const hoyEc = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10)
-const diasHasta = (iso: string) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse(`${hoyEc()}T00:00:00Z`)) / 86400e3)
+const diasHasta = (iso: string) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse(`${fechaHace(0)}T00:00:00Z`)) / 86400e3)
 
 // ── Vendedores ──
 interface Vendedor { id: string; nombre: string; creado: string; revocado: string | null }
@@ -226,7 +226,7 @@ export function PagosDuenos() {
   const pendientes = p.pagos.filter((x) => !x.pagado)
   async function pagado(x: PagoDueno) {
     if (!confirm(`¿Marcar como pagado hoy a ${x.dueno || 'el dueño'} (${x.vehiculo ?? x.placa}): ${precio(x.aPagar)}?`)) return
-    await p!.guardar(x.placa, { ...p!.ingresos[x.placa], pagadoAlDueno: hoyEc() }).catch((e: Error) => alert(e.message))
+    await p!.guardar(x.placa, { ...p!.ingresos[x.placa], pagadoAlDueno: fechaHace(0) }).catch((e: Error) => alert(e.message))
   }
   return (
     <details className="tarjeta pagos-duenos" open={pendientes.some((x) => diasHasta(x.pagarEl) <= 7)}>

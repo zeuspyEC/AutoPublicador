@@ -4,6 +4,7 @@
 // cambian) y las fotos sin marco, descargadas una por una. También el enlace desde el catálogo y el aviso de vehículos sin foto antes del PDF (CAT-02). Catálogo de
 // prueba en este teléfono (placas inventadas, sin consultar fuentes).   node pruebas/e2e/feria.cjs [--url ...]
 const fs = require('fs')
+const { execFileSync } = require('child_process')
 const path = require('path')
 const { abrirApp, navegador, fotosDistintas, SALIDA, comprobar } = require('./comun.cjs')
 
@@ -16,7 +17,12 @@ const UNIDADES = [
   unidad('TST0004', 9000, { marca: 'Chevrolet', modelo: 'Sail', anio: '2018', cilindraje: '1.4' }, { estado: 'reservado' }),
   unidad('TST0005', 7000, { marca: 'Suzuki', modelo: 'Forsa', anio: '1990', cilindraje: '1.0' }, { estado: 'vendido' }),
 ]
-const jpeg = (f) => { const b = fs.readFileSync(f); return b[0] === 0xff && b[1] === 0xd8 && b.length > 20000 }
+/** Abre el .zip con el lector de Python (zipfile: comprueba el CRC de cada archivo) y dice nombre, tamaño, si es JPEG y sus medidas. */
+const abrirZip = (archivo) => {
+  const py = path.join(__dirname, '../../servidor-local', process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+  const codigo = 'import sys,zipfile,json,io\nfrom PIL import Image\nz=zipfile.ZipFile(sys.argv[1])\nassert z.testzip() is None\nr=[]\nfor i in z.infolist():\n b=z.read(i)\n im=Image.open(io.BytesIO(b))\n r.append({"nombre":i.filename,"bytes":len(b),"jpeg":b[:2]==b"\\xff\\xd8" and im.format=="JPEG","ancho":im.size[0],"alto":im.size[1]})\nprint(json.dumps(r))'
+  try { return JSON.parse(execFileSync(py, ['-c', codigo, archivo], { encoding: 'utf8' })) } catch (e) { return [{ error: String(e.message).slice(0, 200) }] }
+}
 
 ;(async () => {
   const app = await abrirApp()
@@ -99,7 +105,8 @@ const jpeg = (f) => { const b = fs.readFileSync(f); return b[0] === 0xff && b[1]
     exigir((await p.$eval('.clase-feria .pestana[aria-checked=true]', (x) => x.textContent)) === 'Motos (1)', 'la elección (Motos) se recuerda al volver')
     await pulsar('.clase-feria .pestana', 'Carros')
 
-    // Fotos con precio: se preparan solas al abrir la pestaña y se descargan una por una (sin comprimido)
+    // Fotos con precio: se preparan solas al abrir la pestaña y se descargan juntas en UN .zip (v0.43.1: una por una, la app
+    // instalada abría «Compartir» por cada foto). El .zip lo abre el lector de Python, independiente del de la app
     const cdp = await p.createCDPSession()
     await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: descargas })
     await p.evaluate(() => { navigator.canShare = () => false })
@@ -107,15 +114,18 @@ const jpeg = (f) => { const b = fs.readFileSync(f); return b[0] === 0xff && b[1]
     const medidas = await p.$$eval('.fotos-precio img', (x) => Promise.all(x.map((i) => i.decode().then(() => `${i.naturalWidth}x${i.naturalHeight}`))))
     exigir(medidas.join() === '1080x1350,1080x1350', `las 2 fotos con precio se preparan solas, en 1080 × 1350: ${medidas.join(', ')}`)
     await pulsar('.feria button', 'Descargar las 2 fotos con precio')
-    await esperar(() => /Listo: 2 fotos con precio descargadas/.test(document.querySelector('.feria .aviso')?.textContent ?? ''), undefined, 30000)
+    await esperar(() => /Listo: 2 fotos en un solo archivo \(fotos-con-precio-carros-\d{4}-\d{2}-\d{2}\.zip\)/.test(document.querySelector('.feria .aviso')?.textContent ?? ''), undefined, 30000)
     await esperar(() => false, undefined, 2000)
-    const conPrecio = bajadas(/^precio-.*\.jpg$/)
-    exigir(conPrecio.length === 2 && /^precio-01-Kia/.test(conPrecio[0]) && /^precio-02-Toyota/.test(conPrecio[1]) && conPrecio.every((f) => jpeg(path.join(descargas, f))), `cada foto con precio se descarga aparte (JPEG), en el orden de la lista: ${conPrecio.join(', ')}`)
-    await pulsar('.feria button', 'Descargar las fotos sin marco')
-    await esperar(() => /Listo: 2 fotos descargadas/.test(document.querySelector('.feria .aviso')?.textContent ?? ''), undefined, 30000)
+    const zipPrecio = bajadas(/^fotos-con-precio-carros-.*\.zip$/)
+    const conPrecio = zipPrecio.length === 1 ? abrirZip(path.join(descargas, zipPrecio[0])) : []
+    exigir(bajadas(/\.(zip|jpg)$/).length === 1 && conPrecio.length === 2 && /^precio-01-Kia/.test(conPrecio[0].nombre) && /^precio-02-Toyota/.test(conPrecio[1].nombre) && conPrecio.every((f) => f.jpeg && f.ancho === 1080 && f.alto === 1350),
+      `las fotos con precio bajan en UN .zip que se abre bien, con las JPEG de 1080 × 1350 en el orden de la lista: ${JSON.stringify(conPrecio)}`)
+    await pulsar('.feria button', 'Descargar las 2 fotos sin marco')
+    await esperar(() => /Listo: 2 fotos en un solo archivo \(fotos-sin-marco-carros-/.test(document.querySelector('.feria .aviso')?.textContent ?? ''), undefined, 30000)
     await esperar(() => false, undefined, 2000)
-    const sinMarco = bajadas(/^feria-/)
-    exigir(sinMarco.length === 2 && /^feria-01-Kia/.test(sinMarco[0]) && /^feria-02-Toyota/.test(sinMarco[1]) && sinMarco.every((f) => fs.statSync(path.join(descargas, f)).size > 10000), `fotos sin marco: ${sinMarco.join(', ')}`)
+    const zipSin = bajadas(/^fotos-sin-marco-carros-.*\.zip$/)
+    const sinMarco = zipSin.length === 1 ? abrirZip(path.join(descargas, zipSin[0])) : []
+    exigir(sinMarco.length === 2 && /^feria-01-Kia/.test(sinMarco[0].nombre) && /^feria-02-Toyota/.test(sinMarco[1].nombre) && sinMarco.every((f) => f.jpeg && f.bytes > 10000), `fotos sin marco en su .zip: ${JSON.stringify(sinMarco)}`)
 
     // Quedan guardadas en el teléfono (las 2 de carros y la de la moto): al cambiar el precio de uno, solo esa se vuelve a dibujar
     const guardadas = () => p.evaluate(() => new Promise((ok) => {
