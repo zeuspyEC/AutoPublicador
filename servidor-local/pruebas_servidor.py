@@ -272,6 +272,45 @@ class ActualizacionDiaria(unittest.TestCase):
         self.assertFalse(s.toca_actualizar({"placa": "PRB0647", "consulta": c, "estado": "vendido"}, ahora))
         self.assertTrue(s.toca_actualizar({"placa": "PRB0647"}, ahora))  # nunca consultada
 
+    def test_espera_a_que_abra_la_amt(self):
+        """AUD-38: la AMT atiende de lunes a viernes de 7:00 a 22:00 (hora de Ecuador); fuera de eso la vuelta espera."""
+        from datetime import datetime, timedelta, timezone
+        ec = lambda d, h, m=0: datetime(2026, 12, d, h, m, tzinfo=timezone.utc) + timedelta(hours=5)  # hora de Ecuador → UTC (diciembre 2026: lunes 14)
+        self.assertTrue(s.amt_abierta(ec(14, 7)))          # lunes 7:00
+        self.assertTrue(s.amt_abierta(ec(18, 21, 59)))     # viernes 21:59
+        self.assertFalse(s.amt_abierta(ec(14, 6, 59)))     # lunes 6:59
+        self.assertFalse(s.amt_abierta(ec(18, 22)))        # viernes 22:00
+        self.assertFalse(s.amt_abierta(ec(19, 12)))        # sábado
+        self.assertFalse(s.amt_abierta(ec(20, 12)))        # domingo
+        u = lambda iso: {"placa": "PRB0647", "consulta": {"consultado": iso}}
+        self.assertFalse(s.esperar_amt(u("2026-12-15T10:00:00.000Z"), ec(16, 10)))  # abierta: no espera
+        self.assertTrue(s.esperar_amt(u("2026-12-15T23:00:00.000Z"), ec(16, 23)))   # cerrada, consulta de hace 24 h: espera a las 7:00
+        self.assertTrue(s.esperar_amt(u("2026-12-18T15:00:00.000Z"), ec(20, 12)))   # domingo, consulta del viernes: espera al lunes
+        self.assertFalse(s.esperar_amt(u("2026-12-17T10:00:00.000Z"), ec(20, 12)))  # más de 72 h: el SRI se actualiza ya
+        self.assertFalse(s.esperar_amt({"placa": "PRB0647"}, ec(20, 12)))           # nunca consultada: no espera
+
+    def test_sin_amt_conserva_la_anterior(self):
+        """Si la AMT está cerrada no se le pregunta y la unidad conserva su AMT anterior."""
+        import asyncio
+        from unittest import mock
+        consulta = {"placa": "PRB0647", "consultado": "2026-12-20T10:00:00.000Z", "sri": {"encontrada": True, "rubros": []}, "atm": {"encontrada": True}}
+        anterior = {"encontrada": True, "revisiones": [{"fecha": "2026-01-01"}]}
+        guardadas = []
+
+        class Alm:
+            def unidad(self, placa): return {"placa": placa, "estado": "disponible", "amt": anterior}
+            def guardar_unidad(self, u, quien): guardadas.append(u); return u
+        app = {s.CLAVE_APP: Alm()}
+        amt = mock.AsyncMock(return_value={"amt": {"encontrada": True, "revisiones": []}})
+        with mock.patch.object(s, "consultar_sri_atm", mock.AsyncMock(return_value=consulta)), mock.patch.object(s, "consultar_amt", amt), \
+                mock.patch.object(s, "avisar", mock.AsyncMock()):
+            asyncio.run(s.actualizar_una(app, "PRB0647", con_amt=False))
+            amt.assert_not_called()
+            self.assertEqual(guardadas[-1]["amt"], anterior)
+            asyncio.run(s.actualizar_una(app, "PRB0647"))
+            amt.assert_called_once()
+            self.assertEqual(guardadas[-1]["amt"], {"encontrada": True, "revisiones": []})
+
 
 def foto_de_prueba(ancho=1200, alto=900, gps=False, orientacion=None) -> bytes:
     """JPEG real (Pillow) con un «vehículo» gris en el centro; opcionalmente con ubicación GPS y orientación EXIF."""

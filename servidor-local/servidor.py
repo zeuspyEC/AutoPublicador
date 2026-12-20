@@ -57,7 +57,7 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.11.3"
+VERSION = "1.11.4"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 6  # 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
@@ -1440,13 +1440,38 @@ def toca_actualizar(u: dict, ahora: datetime) -> bool:
     return ahora - antes >= timedelta(hours=ACTUALIZAR_CADA_H)
 
 
-async def actualizar_una(app: web.Application, placa: str) -> dict | None:
+def amt_abierta(ahora: datetime) -> bool:
+    """¿Atiende ahora la AMT de Quito? De lunes a viernes de 7:00 a 22:00, hora de Ecuador (UTC−5, sin horario de
+    verano); fuera de eso responde 403 (AUD-38). Gemelo de amtCerrada() en src/placas/informe.ts."""
+    ec = ahora.astimezone(timezone.utc) - timedelta(hours=5)
+    return ec.weekday() < 5 and 7 <= ec.hour < 22
+
+
+ESPERA_AMT_MAX_H = 72  # un fin de semana entero (viernes 22:00 a lunes 7:00 son 57 h) sin dejar el SRI más viejo que esto
+
+
+def esperar_amt(u: dict, ahora: datetime) -> bool:
+    """Con la AMT cerrada, la vuelta de esta placa espera a que abra (así sale con la AMT al día), salvo que su consulta
+    tenga más de ESPERA_AMT_MAX_H: entonces se actualiza el SRI y la ATM ya, y la AMT anterior se conserva."""
+    if amt_abierta(ahora):
+        return False
+    try:
+        antes = datetime.fromisoformat(((u.get("consulta") or {}).get("consultado") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return False  # nunca consultada: no se hace esperar
+    if antes.tzinfo is None:
+        antes = antes.replace(tzinfo=timezone.utc)
+    return ahora - antes < timedelta(hours=ESPERA_AMT_MAX_H)
+
+
+async def actualizar_una(app: web.Application, placa: str, con_amt: bool = True) -> dict | None:
     """Vuelve a consultar una placa del catálogo y guarda lo nuevo. None si el SRI no respondió completo (se deja como
-    estaba y se reintenta la próxima vuelta: nunca se borra lo que había por una consulta fallida)."""
+    estaba y se reintenta la próxima vuelta: nunca se borra lo que había por una consulta fallida). Sin `con_amt` (la
+    AMT está cerrada) no se le pregunta: se conserva la AMT anterior."""
     c = await consultar_sri_atm(app, placa)
     if not (c.get("sri") or {}).get("encontrada") or (c.get("sri") or {}).get("incompleto"):
         return None
-    a = await consultar_amt(app, placa)
+    a = await consultar_amt(app, placa) if con_amt else {}
     alm = app[CLAVE_APP]
     u = alm.unidad(placa)  # se lee recién ahora: nada de lo que cambió un teléfono mientras tanto se pisa
     if u is None or u.get("estado") == "vendido":
@@ -1477,11 +1502,11 @@ async def actualizar_catalogo(app: web.Application, tarea: "tareas.TareaDeFondo"
     while True:
         ahora = datetime.now(timezone.utc)
         for u in app[CLAVE_APP].unidades():
-            if not toca_actualizar(u, ahora):
+            if not toca_actualizar(u, ahora) or esperar_amt(u, ahora):
                 continue
             tarea.sigue()
             try:
-                r = await actualizar_una(app, u["placa"])
+                r = await actualizar_una(app, u["placa"], con_amt=amt_abierta(datetime.now(timezone.utc)))
                 print(f"Actualización diaria: {u['placa']} {'al día' if r else 'sin respuesta completa del SRI (se reintenta)'}", flush=True)
             except Exception as ex:  # una placa que falla no frena las demás
                 print(f"Actualización diaria: {u['placa']} falló: {ex}", flush=True)
