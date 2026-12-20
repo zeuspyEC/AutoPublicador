@@ -13,7 +13,6 @@ import { copiar, guardarTexto, leerTexto, useModoNegrita } from '../servicios/al
 import { anotarUso } from '../servicios/uso'
 import { conNegritas, miles } from '../dominio/formato'
 import { CLASES_FERIA, deClase, feria, type ClaseFeria } from '../dominio/plantillas'
-import { formatearTelefono } from '../dominio/telefono'
 import { VEHICULO_VACIO, type Ajustes, type Perfil } from '../dominio/tipos'
 import { itemFeria, nombreCorto, type Unidad } from '../catalogo/inventario'
 import { paraMiPdf, useFotosFuera } from '../catalogo/miSeleccion'
@@ -23,6 +22,7 @@ import { entregarArchivo, guardarImagen, huellaTexto, leerImagenGuardada, respir
 import { recorteFoto } from '../catalogo/objetos'
 import { traerFoto } from '../catalogo/FotoServidor'
 import { fechaHace } from '../catalogo/Datos'
+import { telefonoLegible } from '../catalogo/marca'
 
 interface Props { unidades: Unidad[]; fotos: Record<string, Foto[]>; perfil: Perfil | null; ajustes: Ajustes }
 
@@ -108,7 +108,9 @@ export function PublicacionGeneral({ unidades, fotos, perfil, ajustes }: Props) 
   // La foto principal de cada uno, en el orden de la lista, con todo lo que va en su foto con precio
   const fuentes = useMemo<Fuente[]>(() => {
     if (!perfil) return []
-    const telefono = formatearTelefono(perfil.telefono, perfil.estiloTelefono)
+    // En la imagen el número va normal (como en el PDF): los puntos solo sirven en el texto de Facebook, que oculta los
+    // números seguidos; en una foto no los lee (pedido del dueño, 2026-12-20)
+    const telefono = telefonoLegible(perfil.telefono)
     return disponibles.flatMap((u) => {
       const x = paraMiPdf(u.placa, fotos[u.placa] ?? [], fuera)[0]
       if (!x) return []

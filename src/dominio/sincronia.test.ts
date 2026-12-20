@@ -98,7 +98,7 @@ describe('feria de vehículos: publicación general con todos los disponibles', 
   })
   it('descripción: el listado (modelo, motor, año ➜ precio) de menor a mayor y luego el contacto como en las otras plantillas', () => {
     const { descripciones: d } = feria(cf)
-    expect(d.map((x) => x.id)).toEqual(['feria-completa', 'feria-remate', 'feria-corta'])
+    expect(d.map((x) => x.id)).toEqual(['feria-completa', 'feria-remate', 'feria-corta', 'feria-sin-lista'])
     const c = d[0].texto
     expect(c).toContain('📋 ESTOS SON ALGUNOS DE LOS VEHÍCULOS QUE DISPONEMOS AHORA MISMO:\n🏍️ Yamaha FZ 150 cc 2020 ➜ $2.300\n🚗 Kia Rio 1.4L 2016 ➜ $11.500 (antes $12.500)\n🛻 Toyota Hilux 2.5L 2014 ➜ $28.500')
     expect(c).toContain('Escríbeme directo al WhatsApp y te lo envío: 0987.654.321')
@@ -122,6 +122,38 @@ describe('feria de vehículos: publicación general con todos los disponibles', 
     const muchos = feria({ ...cf, items: Array.from({ length: MAX_FERIA + 5 }, (_, i) => it_(`Modelo ${i}`, '', '2015', 5000 + i)) })
     expect(muchos.descripciones[0].texto).toContain('…y 5 vehículos más en el catálogo completo.')
     expect(feria({ ...cf, items: [] }).titulos).toEqual([])
+  })
+  it('catálogo grande: unos pocos y «muchísimos más», ejemplos de todo el rango de precios, o sin lista (pedido del dueño)', () => {
+    const grande = Array.from({ length: 27 }, (_, i) => it_(`Modelo ${i}`, '1.6 L', '2015', 1000 + i * 500))
+    const { descripciones: d } = feria({ ...cf, items: grande })
+    expect(d.map((x) => x.id)).toEqual(['feria-completa', 'feria-muchos', 'feria-variedad', 'feria-remate', 'feria-corta', 'feria-sin-lista'])
+    const muchos = d.find((x) => x.id === 'feria-muchos')!.texto
+    expect(muchos).toContain('MÁS DE 20 VEHÍCULOS DESDE $1.000') // 27 → «más de 20»: nunca promete de más
+    expect(muchos.match(/➜/g)).toHaveLength(8) // los 8 más económicos
+    expect(muchos).toContain('Modelo 0 1.6L 2015 ➜ $1.000')
+    expect(muchos).not.toContain('Modelo 8 ')
+    expect(muchos).toContain('…¡y muchísimos más vehículos que puedes encontrar con nosotros! 😱')
+    expect(muchos).toContain('Escríbeme al WhatsApp y te envío el catálogo completo con fotos y precios: 0987.654.321')
+    const variedad = d.find((x) => x.id === 'feria-variedad')!.texto
+    expect(variedad).toContain('DE $1.000 A $14.000') // del más barato al más caro
+    expect(variedad.match(/➜/g)).toHaveLength(6)
+    expect(variedad).toContain('▪️ Modelo 0 1.6L 2015 ➜ $1.000')
+    expect(variedad).toContain('▪️ Modelo 26 1.6L 2015 ➜ $14.000')
+    const sinLista = d.find((x) => x.id === 'feria-sin-lista')!.texto
+    expect(sinLista).not.toContain('➜')
+    expect(sinLista).toContain('¡MÁS DE 20 VEHÍCULOS DESDE $1.000!')
+    for (const x of d) {
+      expect(tieneNumeroLimpio(x.texto), x.id).toBe(false)
+      expect(x.texto.split('\n')[0], x.id).toBe('📲 Juan Pérez: 0987.654.321')
+      expect(x.texto.split('0987.654.321').length - 1, x.id).toBeGreaterThanOrEqual(2)
+      expect(x.texto, x.id).not.toMatch(/undefined|null|NaN|false|\n{3,}/)
+    }
+    // Con pocos (8 o menos) no se ofrecen «unos pocos»: ya caben todos
+    expect(feria({ ...cf, items: grande.slice(0, 8) }).descripciones.map((x) => x.id)).not.toContain('feria-muchos')
+    // Motos: en femenino
+    const motos = feria({ ...cf, items: grande.map((x) => ({ ...x, tipo: 'moto' as const })) }).descripciones.find((x) => x.id === 'feria-muchos')!.texto
+    expect(motos).toContain('ALGUNAS DE LAS MÁS ECONÓMICAS')
+    expect(motos).toContain('muchísimos más motos')
   })
   it('carros (con camionetas) y motos van por separado; la feria de motos habla de motos y en femenino', () => {
     expect(deClase(items, 'carros').map((x) => x.nombre)).toEqual(['Toyota Hilux', 'Kia Rio'])

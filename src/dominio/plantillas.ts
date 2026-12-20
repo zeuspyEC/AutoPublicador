@@ -818,12 +818,57 @@ export function feria(c: ContextoFeria): { titulos: Variante[]; descripciones: V
     ...pagosFeria.slice(0, 1),
     `📍 ${ubicacion}`,
   )
+  // Para catálogos grandes (pedido del dueño, 2026-12-20: «a veces sí están muchísimos carros»): unos pocos y «muchísimos
+  // más», para que el cliente escriba por el resto. «Más de 20» redondea hacia abajo a la decena (nunca promete de más)
+  const masDe = items.length >= 10 ? `MÁS DE ${Math.floor(items.length / 10) * 10}` : String(items.length)
+  const muchosMas = `…¡y muchísimos ${motos ? 'más motos' : 'más vehículos'} que puedes encontrar con nosotros! 😱`
+  const escribeme = `📲 Escríbeme al WhatsApp y te envío el catálogo completo con fotos y precios: ${telefono}`
+  const pie = [ben.length > 0 && '', ...ben.map((b) => `✅ ${b}`), '', `📍 ${ubicacion}`, horario && `⏰ ${horario}`, nombre && `👨‍💼 ${nombre}`, `📲 ${telefono}`]
+  const POCOS = 8
+  // Repartidos de punta a punta del rango de precios (el más barato y el más caro incluidos), sin repetir
+  const repartidos = [...new Set(Array.from({ length: 6 }, (_, k) => Math.round((k * (items.length - 1)) / 5)))].map((k) => items[k])
+  const muchos = items.length > POCOS ? [
+    { id: 'feria-muchos', nombre: 'Algunos y muchísimos más', texto: lineas(
+      `${V.ic}🔥 ¡${V.feria} ${enZona}! 🔥${V.ic}`,
+      `${masDe} ${V.varios} DESDE ${desde}${todosNegociables ? ' · TODOS NEGOCIABLES' : ''}`,
+      '',
+      `👇 ${motos ? 'ALGUNAS' : 'ALGUNOS'} DE ${V.los} MÁS ${V.economicos}:`,
+      ...items.slice(0, POCOS).map((x) => lineaFeria(x)),
+      muchosMas,
+      '',
+      escribeme,
+      ...pie,
+    ) },
+    { id: 'feria-variedad', nombre: 'Variedad de precios', texto: lineas(
+      `💲 ¡${que} PARA TODO PRESUPUESTO! DE ${desde} A ${hasta} 💲`,
+      `Tenemos ${masDe.toLowerCase()} ${V.varios.toLowerCase()} disponibles en ${ubicacion}.`,
+      '',
+      '👉 Mira algunos ejemplos:',
+      ...repartidos.map((x) => lineaFeria(x, '▪️')),
+      muchosMas,
+      '',
+      escribeme,
+      ...pie,
+    ) },
+  ] : []
+  const sinLista = lineas(
+    `${V.ic} ¡${masDe} ${V.varios} DESDE ${desde}! ${V.ic}`,
+    `📍 ${V.feria} ${enZona}${todosNegociables ? ' · Todos los precios son negociables' : ''}.`,
+    '',
+    `🔥 ${V.gama} de toda gama y para todo presupuesto: de ${desde} a ${hasta}. ¡Llévate hoy mismo ${V.tuyo}!`,
+    '',
+    `👉 Son tantos que no caben aquí: ${escribeme.replace(/^📲 /, '').replace(/^E/, 'e')}`,
+    ...pie,
+  )
+
   return {
     titulos,
     descripciones: [
       { id: 'feria-completa', nombre: 'Feria completa', texto: completa },
+      ...muchos,
       { id: 'feria-remate', nombre: 'Remate: contacto primero', texto: remate },
       { id: 'feria-corta', nombre: 'Corta', texto: corta },
+      { id: 'feria-sin-lista', nombre: 'Sin lista (solo el contacto)', texto: sinLista },
     // Regla de todas las descripciones (CONTEXTO §6): el teléfono al inicio y al final
     ].map((d) => ({ ...d, texto: `${telefono ? `📲 ${nombre ? `${nombre}: ` : ''}${telefono}\n\n` : ''}${d.texto}`.replace(/\n{3,}/g, '\n\n').trim() })),
   }
