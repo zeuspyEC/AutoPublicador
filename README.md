@@ -5,7 +5,7 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
 
 **Usar ahora:** https://zeuspyec.github.io/AutoPublicador/ (pensada para el celular)
 
-![Versión](https://img.shields.io/badge/app-0.40.0-0b1f5c) ![Servidor del teléfono](https://img.shields.io/badge/servidor-1.11.3-0b1f5c) ![Contrato](https://img.shields.io/badge/contrato-6-0b1f5c) ![Licencia MIT](https://img.shields.io/badge/licencia-MIT-ffd400)
+![Versión](https://img.shields.io/badge/app-0.41.0-0b1f5c) ![Servidor del teléfono](https://img.shields.io/badge/servidor-1.11.3-0b1f5c) ![Contrato](https://img.shields.io/badge/contrato-6-0b1f5c) ![Licencia MIT](https://img.shields.io/badge/licencia-MIT-ffd400)
 
 | Publicar en segundos | Consulta de placas | Catálogo: carros y motos | Sin señal, sin perder nada |
 |---|---|---|---|
@@ -19,7 +19,12 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
    Con la placa, los datos oficiales del SRI mandan sobre el texto.
 3. Toca **Generar publicación**: ≈45 títulos en 14 tipos (todos con precio y número), 12 descripciones, etiquetas
    para Marketplace y respuestas rápidas. Los títulos van en su propia caja (se recorren sin mover la página). Corrige
-   lo que quieras: todo se actualiza en vivo. **Copiar** y pegar.
+   lo que quieras: todo se actualiza en vivo. **Copiar** y pegar (con negritas que Facebook conserva, si quieres).
+4. **General** (pestaña): una sola publicación con **todos** los disponibles del catálogo, la **feria de carros** (por
+   defecto) o la **feria de motos**: títulos de feria, la lista «modelo · motor · año ➜ precio» y la invitación a
+   escribirte por el catálogo completo. **Fotos con precio**: la foto principal de cada uno con el marco de Tu Primer
+   Carro, el precio y tu número, lista para subir. **Responder a un cliente**: con su presupuesto arma el mensaje de
+   WhatsApp con lo que le alcanza.
 
 **2. [Consulta de placas](https://zeuspyec.github.io/AutoPublicador/placas/)**
 1. Escribe la placa (`PBA1234`, motos `IA123B`).
@@ -98,7 +103,7 @@ documenta [ServidorMovil](https://github.com/zeuspyEC/ServidorMovil); este repos
 
 | Pieza | Versión | Dónde corre |
 |---|---|---|
-| App | 0.40.0 (`package.json`) | GitHub Pages; `version.txt` dice qué commit está publicado |
+| App | 0.41.0 (`package.json`) | GitHub Pages; `version.txt` dice qué commit está publicado |
 | Servidor del negocio | 1.11.3 (`servidor-local/servidor.py`) · contrato 6 | Galaxy S7 (Termux), detrás de la puerta de Cloudflare |
 | Puerta y consulta de placas | `servidor/` | Cloudflare Workers |
 

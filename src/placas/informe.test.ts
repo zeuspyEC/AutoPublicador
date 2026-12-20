@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { avisosDe, centroRtv, compararFuentes, estadoRtv, investigacionAmt, resumenRtv, tipoAmt, unirInvestigaciones, informeTexto, kilometraje, mismoModelo, nivelDeVerificacion, textoNivel, valoresPendientes, type AmtConsulta, type RespuestaConsulta } from './informe'
+import { amtCerrada, avisosDe, centroRtv, compararFuentes, estadoRtv, investigacionAmt, resumenRtv, tipoAmt, unirInvestigaciones, informeTexto, kilometraje, mismoModelo, nivelDeVerificacion, textoNivel, valoresPendientes, type AmtConsulta, type RespuestaConsulta } from './informe'
 
 // Misma forma que la respuesta real de /consulta/PLACA (valores inventados)
 const respuesta = (cambios: Partial<RespuestaConsulta> = {}): RespuestaConsulta => ({
@@ -178,5 +178,21 @@ describe('nombres oficiales legibles', () => {
     expect(titulo('AVEO FAMILY')).toBe('Aveo Family')
     expect(titulo('CORSA 5P A/C 1.4L')).toBe('Corsa 5P A/C 1.4L')
     expect(titulo('REPUBLICA DE CHINA')).toBe('Republica de China')
+  })
+})
+
+describe('horario de la AMT (AUD-38): lunes a viernes de 7:00 a 22:00, hora de Ecuador', () => {
+  // Las horas se escriben en Ecuador (−05:00) para que la prueba no dependa del huso de la computadora
+  const en = (iso: string) => new Date(`${iso}-05:00`)
+  it('abierta en horario hábil', () => {
+    expect(amtCerrada(en('2026-12-21T07:00:00'))).toBeNull() // lunes
+    expect(amtCerrada(en('2026-12-25T21:59:00'))).toBeNull() // viernes
+  })
+  it('cerrada: dice cuándo vuelve a abrir', () => {
+    expect(amtCerrada(en('2026-12-21T06:59:00'))).toBe('hoy a las 7:00') // lunes de madrugada
+    expect(amtCerrada(en('2026-12-22T22:00:00'))).toBe('mañana a las 7:00') // martes en la noche
+    expect(amtCerrada(en('2026-12-25T22:30:00'))).toBe('el lunes a las 7:00') // viernes en la noche
+    expect(amtCerrada(en('2026-12-26T12:00:00'))).toBe('el lunes a las 7:00') // sábado
+    expect(amtCerrada(en('2026-12-27T23:00:00'))).toBe('el lunes a las 7:00') // domingo
   })
 })

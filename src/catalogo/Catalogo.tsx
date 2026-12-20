@@ -4,10 +4,8 @@
 import { Bell, Camera, CloudUpload, Download, Eye, EyeOff, KeyRound, RotateCcw, Smartphone, Star, TrendingDown, Trash2, TriangleAlert, X } from 'lucide-react'
 import { Ico, Punto } from '../componentes/Ico'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Copiar, SelectorNegritas } from '../componentes/Copiar'
-import { almacen, copiar, guardarJson, leerJson, SIN_ESPACIO, useModoNegrita } from '../servicios/almacen'
-import { feria } from '../dominio/plantillas'
-import { VEHICULO_VACIO } from '../dominio/tipos'
+import { almacen, guardarJson, leerJson, SIN_ESPACIO } from '../servicios/almacen'
+import { Copiar } from '../componentes/Copiar'
 import { placasConocidas, sugerir } from '../dominio/sugerencias'
 import { usePlacasEquipo } from '../servicios/placasEquipo'
 import { SERVIDOR_PLACAS } from '../servicios/placa'
@@ -16,10 +14,10 @@ import { avisarFotosVigentes } from '../servicios/sinConexion'
 import { aplicarApariencia } from '../servicios/tema'
 import { pedirAmt, pedirConsulta } from '../placas/consulta'
 import { registrarConsulta } from '../servicios/registroPlacas'
-import { conNegritas, dinero, fechaLarga, precio } from '../dominio/formato'
+import { dinero, fechaLarga, precio } from '../dominio/formato'
 import {
   alertasDe, camposDe, candidatosHistorial, completarConHistorial, esMoto, cuentasDe, faltantesDe, filtrar, FILTRO_INICIAL, FILTRO_VACIO, fuentesDe, LIMITES, leerLista, listaFuentes,
-  itemFeria, nombreCorto, normalizarUnidad, oficialesDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
+  nombreCorto, normalizarUnidad, oficialesDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
   type Orden, type Unidad,
 } from './inventario'
 import { camposCambiados, precioAnteriorTras } from '../dominio/sincronia'
@@ -205,7 +203,7 @@ export function Catalogo() {
       )}
 
       {elegidos.length > 0 && <Exportar elegidos={elegidos} fotos={fotos} contacto={contacto} ventajas={ventajas} para={para} setPara={setPara} />}
-      {elegidos.length > 0 && <Feria elegidos={elegidos} fotos={fotos} />}
+      {cargado && <Feria lista={lista} />}
       {repo.tipo === 'servidor' && <AutomatizacionVista repo={repo} />}
       {repo.tipo === 'servidor' && <Papelera repo={repo} setAviso={setAviso} />}
       {repo.tipo === 'servidor' && configServidor() && <Datos c={configServidor()!} />}
@@ -1078,6 +1076,8 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
   })
   const total = indices.length + hojasVehiculos.length
   const texto = textoWhatsApp(elegidos, contacto, contacto.negocio)
+  // CAT-02: los que no tienen ninguna foto elegida salen sin foto en su hoja; se avisa antes de generar, con sus nombres
+  const sinFoto = hojasVehiculos.filter((h) => h.tipo === 'ficha' && !h.f.length).map((h) => nombreCorto(h.u))
 
   useLayoutEffect(() => {
     const el = caja.current
@@ -1149,6 +1149,7 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
   return (
     <section className="tarjeta exportar" aria-labelledby="t-exportar">
       <h2 id="t-exportar">Catálogo: {elegidos.length} {elegidos.length === 1 ? 'vehículo' : 'vehículos'} · {total} hojas</h2>
+      {sinFoto.length > 0 && <p className="aviso sin-foto-pdf" role="status">{sinFoto.length === 1 ? '1 vehículo no tiene' : `${sinFoto.length} vehículos no tienen`} foto y {sinFoto.length === 1 ? 'sale' : 'salen'} sin ella en el PDF: {sinFoto.slice(0, 5).join(', ')}{sinFoto.length > 5 ? ` y ${sinFoto.length - 5} más` : ''}. Agrégalas arriba o quítalos de la selección.</p>}
       {elegidos.length > 40 && <p className="aviso" role="status">Son {total} hojas: en el teléfono el PDF puede tardar varios minutos y pesar demasiado para WhatsApp. Para un cliente conviene elegir menos (filtra por precio, marca o año).</p>}
       <div className="campos-negocio">
         <fieldset className="campo para-quien">
@@ -1178,87 +1179,17 @@ function Exportar({ elegidos, fotos, contacto, ventajas, para, setPara }: {
 }
 
 /**
- * «Feria de vehículos»: una publicación general para Facebook con los disponibles elegidos arriba (títulos, descripción con
- * el listado y el contacto de siempre) y la foto principal de cada uno, para subirlas juntas. Así el cliente escribe por
- * el catálogo completo.
+ * La publicación general (feria de carros o de motos, fotos con precio y respuesta a un cliente) vive en AutoPublicador,
+ * pestaña «General», junto a las demás publicaciones; aquí solo se enlaza (antes estaba repetida en el catálogo).
  */
-function Feria({ elegidos, fotos }: { elegidos: Unidad[]; fotos: Record<string, Foto[]> }) {
-  const disponibles = useMemo(() => elegidos.filter((u) => u.estado === 'disponible' && u.precio > 0), [elegidos])
-  // Cerrada hasta que se pide: abierta suma ~15 bloques a la página y la portada del PDF mide la página entera en cada
-  // dibujo (agregar un vehículo pasaba de ~0,3 s a ~1,1 s con el procesador frenado 4×; catalogo-recarga)
-  const [abierta, setAbierta] = useState(false)
-  // Una vez por cada cambio de la lista y solo abierta, no en cada dibujo del catálogo
-  const f = useMemo(() => {
-    if (!abierta) return null
-    const perfil = almacen.perfil(), aj = almacen.ajustes()
-    return perfil ? feria({ items: disponibles.map(itemFeria), perfil, beneficios: aj.beneficios, ubicacion: aj.ubicacion, recibeCambio: VEHICULO_VACIO.recibeCambio }) : null
-  }, [disponibles, abierta])
-  const [modo, setModo] = useModoNegrita()
-  const [descId, setDescId] = useState('feria-completa')
-  const [fotosEstado, setFotosEstado] = useState('')
-  const fuera = useFotosFuera()
-  if (!disponibles.length) return null
-  const d = f && (f.descripciones.find((x) => x.id === descId) ?? f.descripciones[0])
-  // Las negritas se arman al pulsar «Copiar», no al dibujar: así abrir la feria no frena el catálogo
-  const paraPegar = (t: string, tipo: 'titulo' | 'descripcion') => () => copiar(conNegritas(t, modo, [], tipo))
-  // La foto principal de cada vehículo (la versión para Marketplace si ya está lista), en el mismo orden de la lista
-  const principales = !abierta ? [] : disponibles.map((u) => {
-    const x = paraMiPdf(u.placa, fotos[u.placa] ?? [], fuera)[0]
-    return x && { u, url: x.procesada?.estado === 'lista' ? x.procesada.url : x.url }
-  }).filter((x): x is { u: Unidad; url: string } => !!x)
-  async function compartirFotos() {
-    setFotosEstado(`Preparando ${principales.length} fotos…`)
-    try {
-      const archivos: File[] = []
-      for (const [i, p] of principales.entries()) {
-        const r = await fetch(p.url)
-        if (!r.ok) throw new Error(`la foto de ${nombreCorto(p.u)} no llegó (${r.status})`)
-        const b = await r.blob(), ext = b.type === 'image/png' ? 'png' : b.type === 'image/webp' ? 'webp' : 'jpg'
-        archivos.push(new File([b], `feria-${String(i + 1).padStart(2, '0')}-${nombreCorto(p.u).replace(/[^\p{L}\p{N}]+/gu, '-')}.${ext}`, { type: b.type || 'image/jpeg' }))
-      }
-      if (navigator.canShare?.({ files: archivos })) {
-        try { await navigator.share({ files: archivos }); setFotosEstado(`Listo: ${archivos.length} fotos compartidas.`) } catch (e) { setFotosEstado((e as Error).name === 'AbortError' ? '' : `No se pudo compartir: ${(e as Error).message}`) }
-      } else {
-        for (const a of archivos) { const url = URL.createObjectURL(a); const l = document.createElement('a'); l.href = url; l.download = a.name; l.click(); setTimeout(() => URL.revokeObjectURL(url), 10000) }
-        setFotosEstado(`Listo: ${archivos.length} fotos descargadas.`)
-      }
-      anotarUso('catalogo', 'lista-compartida', { valor: archivos.length, detalle: { que: 'fotos-feria' } })
-    } catch (e) { setFotosEstado(`No se pudieron preparar las fotos: ${(e as Error).message}`) }
-  }
+function Feria({ lista }: { lista: Unidad[] }) {
+  const n = lista.filter((u) => u.estado === 'disponible' && u.precio > 0).length
+  if (!n) return null
   return (
     <section className="tarjeta feria" aria-labelledby="t-feria">
-      <div className="feria-cabeza">
-        <h2 id="t-feria">Feria de vehículos</h2>
-        <button type="button" className="boton secundario" aria-expanded={abierta} aria-controls="feria-contenido" onClick={() => setAbierta(!abierta)}>{abierta ? 'Cerrar' : 'Armar la publicación'}</button>
-      </div>
-      <p className="ayuda"><strong>{disponibles.length} {disponibles.length === 1 ? 'disponible' : 'disponibles'}.</strong> Una sola publicación para Facebook con los vehículos elegidos y filtrados arriba (Carros, Motos o Todos): el cliente ve la lista con precios y te escribe para pedir el catálogo completo. Los reservados y vendidos no salen.</p>
-      {abierta && !f && <p className="aviso" id="feria-contenido">Escribe tu nombre y teléfono en AutoPublicador (Ajustes) para armar la publicación general.</p>}
-      {f && d && (
-        <div id="feria-contenido">
-        <SelectorNegritas modo={modo} alCambiar={setModo} />
-        <h3>Títulos</h3>
-        <ol className="lista-titulos feria-titulos">
-          {f.titulos.map((t) => (
-            <li key={t.id}>
-              <span className="tipo-titulo">{t.nombre}</span>
-              <p className="texto-titulo">{t.texto}</p>
-              <div className="fila"><span className="largo">{[...t.texto].length}/100</span><Copiar accion={paraPegar(t.texto, 'titulo')} alCopiar={() => anotarUso('catalogo', 'lista-compartida', { detalle: { que: 'titulo-feria', id: t.id, negritas: modo } })} /></div>
-            </li>
-          ))}
-        </ol>
-        <h3>Descripción</h3>
-        <div className="pestanas" role="tablist">
-          {f.descripciones.map((x) => <button key={x.id} type="button" role="tab" aria-selected={x === d} className={`pestana ${x === d ? 'activa' : ''}`} onClick={() => setDescId(x.id)}>{x.nombre}</button>)}
-        </div>
-        <pre className="texto-feria" aria-label={`Descripción ${d.nombre}`}>{d.texto}</pre>
-        <div className="acciones-catalogo">
-          <Copiar accion={paraPegar(d.texto, 'descripcion')} etiqueta="Copiar descripción" principal alCopiar={() => anotarUso('catalogo', 'lista-compartida', { valor: disponibles.length, detalle: { que: 'descripcion-feria', negritas: modo } })} />
-          {principales.length > 0 && <button type="button" className="boton secundario" disabled={fotosEstado.startsWith('Preparando')} onClick={() => void compartirFotos()}>{fotosEstado.startsWith('Preparando') ? fotosEstado : `Compartir las ${principales.length} fotos principales`}</button>}
-        </div>
-        {principales.length < disponibles.length && <p className="ayuda">{disponibles.length - principales.length} sin foto: agrégalas arriba para que salgan en la feria.</p>}
-        {fotosEstado && !fotosEstado.startsWith('Preparando') && <p className="aviso" role="status">{fotosEstado}</p>}
-        </div>
-      )}
+      <h2 id="t-feria">Publicación general para Facebook</h2>
+      <p className="ayuda"><strong>{n} {n === 1 ? 'disponible' : 'disponibles'}.</strong> La feria de carros o de motos (títulos, la lista con precios y tu contacto) y las fotos con precio se arman solas con todo el catálogo, en AutoPublicador.</p>
+      <a className="boton secundario" href="../?vista=general">Abrir la publicación general</a>
     </section>
   )
 }

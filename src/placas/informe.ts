@@ -123,6 +123,21 @@ export function tipoAmt(tipo?: string | null, subtipo?: string | null): { clase:
 }
 
 /** «CENTRO LIV.SAN ISIDRO DEL INCA» → «Centro Liv. San Isidro del Inca». */
+/**
+ * La AMT de Quito solo atiende de lunes a viernes de 7:00 a 22:00 (hora de Ecuador, UTC−5 todo el año); fuera de ese
+ * horario rechaza la consulta. Devuelve null si está abierta o, si está cerrada, cuándo vuelve a abrir (AUD-38).
+ */
+export function amtCerrada(ahora = new Date()): string | null {
+  const ec = new Date(ahora.getTime() - 5 * 3600_000) // la hora de Ecuador leída con getUTC*
+  const dia = ec.getUTCDay(), hora = ec.getUTCHours()
+  const habil = dia >= 1 && dia <= 5
+  if (habil && hora >= 7 && hora < 22) return null
+  if (habil && hora < 7) return 'hoy a las 7:00'
+  // Después de las 22:00 o en fin de semana: el siguiente día hábil
+  const siguiente = dia === 5 || dia === 6 || dia === 0 ? 'el lunes' : 'mañana'
+  return `${siguiente} a las 7:00`
+}
+
 export const centroRtv = (c?: string | null) => String(c ?? '').replace(/\.(?=\S)/g, '. ').toLowerCase()
   .replace(/(^|\s)(\p{L})/gu, (_, a, b) => a + b.toUpperCase()).replace(/(?<=\s)(De|Del|La|Las|Los|Y|En)(?=\s)/g, (m) => m.toLowerCase())
   .replace(/\b(Matriculacion|Via|Revision)\b/g, (m) => ({ Matriculacion: 'Matriculación', Via: 'Vía', Revision: 'Revisión' })[m] ?? m) // la AMT escribe sin tildes

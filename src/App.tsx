@@ -24,10 +24,11 @@ import { PanelInvestigacion, type EstadoInvestigacion } from './componentes/Pane
 import { fusionar, valorParaCampo, type Diferencia } from './dominio/fusion'
 import { migrar } from './dominio/etiquetas'
 import { Respuestas } from './componentes/Respuestas'
+import { PublicacionGeneral } from './componentes/PublicacionGeneral'
 import { etiquetasMarketplace } from './dominio/marketplace'
 import { Resultados } from './componentes/Resultados'
 import { aplicarApariencia, seguirAlSistema } from './servicios/tema'
-import { crearRepositorio } from './catalogo/repositorio'
+import { crearRepositorio, type Foto } from './catalogo/repositorio'
 import { camposCambiados, cambiosParaUnidad, cambiosParaVehiculo, filtrarCambios, precioAnteriorTras } from './dominio/sincronia'
 import { completarPublicacion, precioPublicado, unidadAlHistorial, unidadesCatalogo } from './servicios/sincronizar'
 import type { Unidad } from './catalogo/inventario'
@@ -35,10 +36,14 @@ import { CAMPOS_PENDIENTE, completarUnidad, completarVehiculo, listaCampos, pend
 import { Pendientes } from './componentes/Pendientes'
 import { LogoMarca } from './componentes/LogoMarca'
 
-type Vista = 'crear' | 'historial' | 'ajustes' | 'respuestas'
-const VISTAS: Vista[] = ['crear', 'historial', 'ajustes', 'respuestas']
-/** La pestaña abierta se recuerda al recargar (o al volver a la app). */
-const vistaGuardada = (): Vista => { const x = leerTexto('ap.vista') as Vista; return VISTAS.includes(x) ? x : 'crear' }
+type Vista = 'crear' | 'general' | 'historial' | 'ajustes' | 'respuestas'
+const VISTAS: Vista[] = ['crear', 'general', 'historial', 'ajustes', 'respuestas']
+/** La pestaña abierta se recuerda al recargar (o al volver a la app); `?vista=general` la abre desde otro lado (el catálogo). */
+const vistaGuardada = (): Vista => {
+  const pedida = new URLSearchParams(location.search).get('vista') as Vista
+  const x = VISTAS.includes(pedida) ? pedida : (leerTexto('ap.vista') as Vista)
+  return VISTAS.includes(x) ? x : 'crear'
+}
 
 interface AvisoFlotante { texto: string; deshacer?: () => void; ver?: () => void }
 
@@ -121,6 +126,7 @@ export default function App() {
   placaActual.current = placaConsultada
   const editadoAqui = useRef(false) // solo lo que el vendedor cambia aquí viaja al catálogo (abrir una publicación no lo pisa)
   const [versionCatalogo, setVersionCatalogo] = useState(0) // sube con cada cambio del catálogo: recalcula los avisos
+  const [fotosCatalogo, setFotosCatalogo] = useState<Record<string, Foto[]>>({}) // para la publicación general
   /** Una unidad del catálogo cambió: se refleja en el historial y en la publicación abierta (solo lo que cambió). */
   function recibirUnidad(u: Unidad) {
     const campos = camposCambiados(unidadesCatalogo.get(u.placa), u)
@@ -144,11 +150,13 @@ export default function App() {
       let historialCambio = false
       for (const u of d.unidades) { unidadesCatalogo.set(u.placa, u); if (unidadAlHistorial(u, camposCambiados(undefined, u))) historialCambio = true }
       if (historialCambio) setHistorial(almacen.historial())
+      setFotosCatalogo(d.fotos)
       setVersionCatalogo((x) => x + 1)
     }).catch(() => { /* sin catálogo */ })
     const fin = repoCatalogo.escuchar((e) => {
-      if (e.tipo === 'borrada') { unidadesCatalogo.delete(e.placa); setVersionCatalogo((x) => x + 1); return }
+      if (e.tipo === 'borrada') { unidadesCatalogo.delete(e.placa); setFotosCatalogo((f) => { const n = { ...f }; delete n[e.placa]; return n }); setVersionCatalogo((x) => x + 1); return }
       if (e.tipo === 'unidad') recibirUnidad(e.unidad)
+      else if (e.tipo === 'fotos') setFotosCatalogo((f) => ({ ...f, [e.placa]: e.fotos }))
       // Lo que el servidor no aceptó y los avisos (servidor desactualizado) también se ven aquí, no solo en el catálogo
       else if (e.tipo === 'cola' && e.rechazos.length) setAviso({ texto: `El catálogo no aceptó: ${e.rechazos.join(' · ')}` })
       else if (e.tipo === 'aviso') setAviso({ texto: e.texto })
@@ -158,6 +166,7 @@ export default function App() {
 
   // Avisos: vehículos con datos por completar (catálogo + historial); se completan desde el panel de la campana
   const [verPendientes, setVerPendientes] = useState(false)
+  const unidadesLista = useMemo(() => [...unidadesCatalogo.values()], [versionCatalogo]) // eslint-disable-line react-hooks/exhaustive-deps
   const listaPendientes = useMemo(() => pendientes(historial, [...unidadesCatalogo.values()]), [historial, versionCatalogo]) // eslint-disable-line react-hooks/exhaustive-deps
   const nUrgentes = urgentes(listaPendientes).length
   const urgentesAntes = useRef<number | null>(null)
@@ -509,9 +518,9 @@ export default function App() {
           </div>
         </div>
         <nav>
-          {(['crear', 'historial', 'ajustes', 'respuestas'] as Vista[]).map((x) => (
+          {VISTAS.map((x) => (
             <button key={x} type="button" className={vista === x ? 'activa' : ''} onClick={() => { setVista(x); if (x === 'respuestas') window.scrollTo(0, 0) }}>
-              {x === 'crear' ? 'Crear' : x === 'historial' ? `Historial${historial.length + placas.length ? ` (${historial.length + placas.length})` : ''}` : x === 'ajustes' ? 'Ajustes' : 'Respuestas'}
+              {x === 'crear' ? 'Crear' : x === 'general' ? 'General' : x === 'historial' ? `Historial${historial.length + placas.length ? ` (${historial.length + placas.length})` : ''}` : x === 'ajustes' ? 'Ajustes' : 'Respuestas'}
             </button>
           ))}
         </nav>
@@ -546,6 +555,10 @@ export default function App() {
             guardarAjustes={(a) => { almacen.guardarAjustes(a); setAjustes(a) }}
             borrarTodo={() => { almacen.borrarTodo(); location.reload() }}
             restaurado={() => { setHistorial(almacen.historial()); setPlacas(almacen.placas()); setAjustes(almacen.ajustes()); setPerfil(almacen.perfil()) }} />
+        )}
+
+        {vista === 'general' && (
+          <PublicacionGeneral unidades={unidadesLista} fotos={fotosCatalogo} perfil={perfil} ajustes={ajustes} />
         )}
 
         {vista === 'respuestas' && (

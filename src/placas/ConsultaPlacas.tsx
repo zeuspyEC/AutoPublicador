@@ -17,7 +17,7 @@ import { crearRepositorio } from '../catalogo/repositorio'
 import { contacto as contactoNegocio, LOGO } from '../catalogo/marca'
 import { LogoMarca } from '../componentes/LogoMarca'
 import {
-  avisosDe, centroRtv, compararFuentes, estadoRtv, plazoVencido, resumenRtv, tipoAmt, fecha, FUENTES_MANUALES, informeTexto, interpretacion, kilometraje, NOMBRE_FUENTE, nivelDeVerificacion,
+  amtCerrada, avisosDe, centroRtv, compararFuentes, estadoRtv, plazoVencido, resumenRtv, tipoAmt, fecha, FUENTES_MANUALES, informeTexto, interpretacion, kilometraje, NOMBRE_FUENTE, nivelDeVerificacion,
   textoNivel, valoresPendientes, deudasSinConfirmar, type AmtConsulta, type Fuente, type MedicionAmt, type RespuestaConsulta, type SriConsulta,
 } from './informe'
 
@@ -336,7 +336,8 @@ function RevisionesAmt({ amt, estado }: { amt?: AmtConsulta; estado: EstadoAmt }
       <section className="tarjeta" aria-labelledby="t-amt">
         <h2 id="t-amt">Revisión técnica · AMT Quito</h2>
         <p className="ayuda">{usaServidorPropio()
-          ? 'La AMT de Quito no respondió al servidor del negocio. Intenta «Actualizar datos» en un momento.'
+          ? (amtCerrada() ? `La AMT de Quito está cerrada ahora: atiende de lunes a viernes de 7:00 a 22:00. Vuelve a abrir ${amtCerrada()}; entonces pulsa «Actualizar datos».`
+            : 'La AMT de Quito no respondió al servidor del negocio. Intenta «Actualizar datos» en un momento.')
           : <>La AMT de Quito solo atiende conexiones desde Ecuador. Conéctate al <a href="../catalogo/">servidor del negocio</a> con su clave (en el Catálogo) para ver aquí las revisiones, el kilometraje y los defectos; mientras tanto, ábrela con «Otras consultas oficiales».</>}</p>
       </section>
     )

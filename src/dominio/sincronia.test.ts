@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { fichaDe, faltantesDe, formatoCilindraje, textoWhatsApp, UNIDAD_VACIA, valorFicha, type Unidad } from '../catalogo/inventario'
 import { partirLista } from './etiquetas'
 import { completarUnidad, completarVehiculo, listaCampos, pendientes, urgentes } from './pendientes'
-import { CANTIDAD_RECOMENDADOS, comentarios, descripciones, feria, GRUPOS_TITULO, MAX_FERIA, titulos, ventajas, type ItemFeria } from './plantillas'
+import { CANTIDAD_RECOMENDADOS, comentarios, deClase, descripciones, feria, GRUPOS_TITULO, MAX_FERIA, respuestaCliente, titulos, ventajas, type ItemFeria } from './plantillas'
 import { tieneNumeroLimpio } from './telefono'
 import { camposCambiados, cambiosParaUnidad, cambiosParaVehiculo, filtrarCambios, motorDeCilindraje, precioAnteriorTras } from './sincronia'
 import { BENEFICIOS_PREDETERMINADOS, VEHICULO_VACIO, type Perfil, type Vehiculo } from './tipos'
@@ -118,6 +118,66 @@ describe('feria de vehículos: publicación general con todos los disponibles', 
     const muchos = feria({ ...cf, items: Array.from({ length: MAX_FERIA + 5 }, (_, i) => it_(`Modelo ${i}`, '', '2015', 5000 + i)) })
     expect(muchos.descripciones[0].texto).toContain('…y 5 vehículos más en el catálogo completo.')
     expect(feria({ ...cf, items: [] }).titulos).toEqual([])
+  })
+  it('carros (con camionetas) y motos van por separado; la feria de motos habla de motos y en femenino', () => {
+    expect(deClase(items, 'carros').map((x) => x.nombre)).toEqual(['Toyota Hilux', 'Kia Rio'])
+    expect(deClase(items, 'motos').map((x) => x.nombre)).toEqual(['Yamaha FZ'])
+    const carros = feria({ ...cf, items: deClase(items, 'carros') })
+    expect(carros.titulos.map((x) => x.texto).join('\n')).not.toMatch(/MOTOS|🏍️/)
+    expect(carros.titulos.find((x) => x.id === 'feria-llevate')!.texto).toContain('¡LLÉVATE HOY MISMO TU CARRO!')
+    const motos = [it_('Yamaha FZ', '150 cc', '2020', 2300, { tipo: 'moto' }), it_('Honda XR', '190 cc', '2021', 2900, { tipo: 'moto' })]
+    const m = feria({ ...cf, items: motos })
+    const tm = m.titulos.map((x) => x.texto).join('\n')
+    expect(m.titulos[0].texto).toBe('🏍️ FERIA DE MOTOS AL NORTE DE QUITO 🔥 DESDE $2.300 · TODOS NEGOCIABLES 📲 0987.654.321')
+    expect(tm).toContain('MOTOS DE REMATE')
+    expect(tm).toContain('¡LLÉVATE HOY MISMO TU MOTO!')
+    expect(tm).toContain('GRAN FERIA DE MOTOS USADAS')
+    expect(tm).toContain('MOTOS ECONÓMICAS A BUEN PRECIO')
+    expect(tm).toContain('🔥 2 MOTOS DISPONIBLES')
+    expect(tm).toContain('VENDO/CAMBIO · FERIA DE MOTOS')
+    expect(tm).not.toMatch(/VEHÍCULO|CARRO|🚗|🚘/)
+    for (const x of m.titulos) expect([...x.texto].length, x.id).toBeLessThanOrEqual(100)
+    const d = m.descripciones.map((x) => x.texto).join('\n')
+    expect(d).toContain('🏍️🔥 ¡FERIA DE MOTOS AL NORTE DE QUITO! 🔥🏍️')
+    expect(d).toContain('📋 ESTOS SON ALGUNAS DE LAS MOTOS QUE DISPONEMOS AHORA MISMO:\n🏍️ Yamaha FZ 150 cc 2020 ➜ $2.300')
+    expect(d).toContain('¡Llévate hoy mismo la tuya!')
+    expect(d).toContain('TENEMOS MOTOS COMO LAS SIGUIENTES:')
+    expect(d).toContain('Algunas de las motos disponibles hoy:')
+    expect(d).not.toMatch(/vehículo|VEHÍCULO/)
+  })
+})
+
+describe('responder a un cliente según su presupuesto', () => {
+  const it_ = (nombre: string, precio: number, tipo: ItemFeria['tipo'] = 'carro', negociable = true): ItemFeria => ({ nombre, motor: '', anio: '2015', precio, tipo, negociable })
+  const items = [it_('Chevrolet Aveo', 4200), it_('Kia Rio', 5000), it_('Suzuki Forsa', 3500), it_('Mazda BT-50', 5600, 'camioneta'), it_('Yamaha FZ', 2300, 'moto'), it_('Hyundai Accent', 9000)]
+  const c = { items, perfil: { ...perfil, nombre: 'Juan Pérez' }, ubicacion: 'Sector El Inca (Norte de Quito)', recibeCambio: true }
+  it('lo que alcanza, del más cercano al presupuesto hacia abajo, y lo que pasa hasta un 15 % aparte', () => {
+    const r = respuestaCliente(c, { presupuesto: 5000, tipo: 'todos', nombre: 'MARÍA josé' })
+    expect(r.dentro.map((x) => x.nombre)).toEqual(['Kia Rio', 'Chevrolet Aveo', 'Suzuki Forsa', 'Yamaha FZ'])
+    expect(r.arriba.map((x) => x.nombre)).toEqual(['Mazda BT-50'])
+    expect(r.texto).toMatch(/^¡Hola María! 👋/)
+    expect(r.texto).toContain('Con un presupuesto de *$5.000* tengo estas opciones para ti:\n🚗 Kia Rio 2015 ➜ $5.000')
+    expect(r.texto).toContain('Un poco más arriba, por si te alcanza:\n🛻 Mazda BT-50 2015 ➜ $5.600')
+    expect(r.texto).not.toContain('Hyundai')
+    expect(r.texto).toContain('✅ Todos los precios son negociables.')
+    expect(r.texto).toContain('🔄 También recibimos tu auto o moto como parte de pago.')
+    expect(r.texto).toMatch(/👨‍💼 Juan Pérez · 📲 0987\.654\.321$/)
+  })
+  it('por tipo; si nada alcanza ofrece lo más cercano; sin presupuesto lista todo de menor a mayor', () => {
+    const motos = respuestaCliente(c, { presupuesto: 5000, tipo: 'moto' })
+    expect(motos.dentro.map((x) => x.nombre)).toEqual(['Yamaha FZ'])
+    expect(motos.texto).toMatch(/^¡Hola! 👋/)
+    const poco = respuestaCliente(c, { presupuesto: 1000, tipo: 'carro' })
+    expect(poco.dentro).toEqual([]); expect(poco.arriba).toEqual([])
+    expect(poco.cercanos.map((x) => x.nombre)).toEqual(['Suzuki Forsa', 'Chevrolet Aveo', 'Kia Rio'])
+    expect(poco.texto).toContain('Dentro de *$1.000* no tengo carros ahora mismo. Lo más cercano que tengo:')
+    const todo = respuestaCliente(c, { presupuesto: 0, tipo: 'carro' })
+    expect(todo.dentro.map((x) => x.precio)).toEqual([3500, 4200, 5000, 9000])
+    expect(todo.texto).toContain('Estos son los carros que tengo disponibles:')
+    const nada = respuestaCliente({ ...c, items: [] }, { presupuesto: 5000, tipo: 'moto' })
+    expect(nada.texto).toContain('Por ahora no tengo motos disponibles')
+    expect(nada.texto).not.toContain('negociables')
+    for (const r of [motos, poco, todo, nada]) expect(r.texto).not.toMatch(/undefined|null|NaN|\n{3,}/)
   })
 })
 
