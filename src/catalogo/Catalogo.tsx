@@ -33,6 +33,7 @@ import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type 
 import { migrarAlServidor, todoEnServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
 import { Datos } from './Datos'
+import { IngresosProveedor, IngresoVehiculo, PagosDuenos, RolCtx, useEsAdmin, useIdentidad, Vendedores } from './Equipo'
 import { FotoServidor, SERVIDOR_CONECTADO } from './FotoServidor'
 import { fecha, kilometraje } from '../placas/informe'
 
@@ -167,6 +168,12 @@ export function Catalogo() {
   const completas = useMemo(() => lista.map((u) => completarConHistorial(u, historial)), [lista, historial])
   const visibles = useMemo(() => ordenar(filtrar(completas, filtro), orden), [completas, filtro, orden])
   const elegidos = useMemo(() => visibles.filter((u) => seleccion.includes(u.placa) && u.estado !== 'vendido'), [visibles, seleccion])
+  // Roles (v0.43): un vendedor no ve lo que es solo del administrador (el servidor igual se lo negaría)
+  const identidad = useIdentidad(repo.tipo === 'servidor', conexion)
+  const esAdmin = identidad?.rol === 'admin'
+  const c = useMemo(() => (repo.tipo === 'servidor' ? configServidor() : null), [repo])
+  // Cuando algo cambia de estado (se vende), los pagos a dueños se recalculan
+  const versionIngresos = useMemo(() => lista.map((u) => `${u.placa}:${u.estado}:${u.precio}`).join('|'), [lista])
 
   async function quitar(placa: string) {
     setLista((l) => l.filter((x) => x.placa !== placa))
@@ -174,7 +181,7 @@ export function Catalogo() {
     await repo.borrar(placa).catch((e: Error) => setAviso(e.message))
   }
 
-  return (
+  const pagina = (
     <main className="pagina-catalogo">
       <header className="cabecera-catalogo">
         <LogoMarca />
@@ -189,9 +196,11 @@ export function Catalogo() {
       </header>
 
       <Conexion repo={repo} conexion={conexion} cola={cola} alCambiar={() => setRepo(crearRepositorio())} setAviso={setAviso} />
+      {c && identidad?.rol === 'vendedor' && <p className="ayuda rol-vendedor" role="status">Entraste como <strong>{identidad.nombre}</strong> (vendedor): agregas vehículos y fotos, cambias precios y marcas reservado o vendido.</p>}
+      {c && esAdmin && <Vendedores c={c} />}
       {cola.conflictos.length > 0 && <Conflictos conflictos={cola.conflictos} repo={repo} />}
       {cola.noAceptados.length > 0 && <NoAceptados lista={cola.noAceptados} repo={repo} />}
-      {repo.tipo === 'servidor' && configServidor() && <RevisionCatalogo c={configServidor()!} alCambiar={() => setRepo(crearRepositorio())} />}
+      {repo.tipo === 'servidor' && esAdmin && configServidor() && <RevisionCatalogo c={configServidor()!} alCambiar={() => setRepo(crearRepositorio())} />}
       {/* key: si los datos cambian en AutoPublicador (otra pestaña), los campos se rehacen con lo nuevo al instante */}
       <DatosNegocio key={`${contacto.negocio}|${contacto.telefono}|${contacto.ubicacion}`} contacto={contacto} alCambiar={() => setContacto(leerContacto())} />
       <Agregar lista={lista} repo={repo} setLista={setLista} setSeleccion={setSeleccion} setAviso={setAviso} />
@@ -205,9 +214,16 @@ export function Catalogo() {
       {elegidos.length > 0 && <Exportar elegidos={elegidos} fotos={fotos} contacto={contacto} ventajas={ventajas} para={para} setPara={setPara} />}
       {cargado && <Feria lista={lista} />}
       {repo.tipo === 'servidor' && <AutomatizacionVista repo={repo} />}
-      {repo.tipo === 'servidor' && <Papelera repo={repo} setAviso={setAviso} />}
-      {repo.tipo === 'servidor' && configServidor() && <Datos c={configServidor()!} />}
+      {c && esAdmin && <PagosDuenos />}
+      {repo.tipo === 'servidor' && esAdmin && <Papelera repo={repo} setAviso={setAviso} />}
+      {repo.tipo === 'servidor' && esAdmin && configServidor() && <Datos c={configServidor()!} />}
     </main>
+  )
+  // Sin servidor no hay roles: el teléfono es del dueño (puede todo). Lo privado solo se pide si es el administrador
+  return (
+    <RolCtx.Provider value={repo.tipo !== 'servidor' || esAdmin}>
+      <IngresosProveedor c={c && esAdmin ? c : null} version={versionIngresos}>{pagina}</IngresosProveedor>
+    </RolCtx.Provider>
   )
 }
 
@@ -221,7 +237,7 @@ function Conexion({ repo, conexion, cola, alCambiar, setAviso }: { repo: Reposit
   const [migrando, setMigrando] = useState('')
   const [informe, setInforme] = useState<InformeMigracion | null>(ultimoInforme)
   const locales = leerUnidadesLocales().length
-  const etiqueta = { local: 'Solo en este teléfono', conectado: 'Servidor del negocio · tiempo real', conectando: 'Conectando con el servidor del negocio…', 'sin-conexion': repo.tipo === 'servidor' ? 'Sin conexión · trabajas con la copia de este teléfono' : 'Sin conexión con el servidor del negocio · reintentando', 'clave-incorrecta': 'La clave del negocio no es correcta' }[conexion]
+  const etiqueta = { local: 'Solo en este teléfono', conectado: 'Servidor del negocio · tiempo real', conectando: 'Conectando con el servidor del negocio…', 'sin-conexion': repo.tipo === 'servidor' ? 'Sin conexión · trabajas con la copia de este teléfono' : 'Sin conexión con el servidor del negocio · reintentando', 'clave-incorrecta': 'La clave del negocio no es correcta (o te quitaron el acceso: pide tu enlace al administrador)' }[conexion]
   const punto = ({ local: 'neutro', conectado: 'ok', conectando: 'espera', 'sin-conexion': 'mal', 'clave-incorrecta': 'mal' } as const)[conexion]
 
   async function conectar() {
@@ -622,6 +638,8 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
   const fuentes = fuentesDe(u)
   const oficiales = oficialesDe(u)
   const faltan = faltantesDe(u)
+  const esAdmin = useEsAdmin()
+  const conServidor = !!configServidor()
   const kmRtv = kilometraje(u.amt).ultima // el de la última revisión técnica (AMT): la ficha lo usa si no se escribe otro
   const entrada = (campo: 'version' | 'kilometraje' | 'color', etiqueta: string, ayuda = '') => (
     <label className={`campo${faltan.includes(etiqueta.toLowerCase()) ? ' faltante' : ''}`}><span>{etiqueta}</span><input className="entrada" value={u[campo]} placeholder={ayuda} inputMode={campo === 'kilometraje' ? 'numeric' : undefined} maxLength={LIMITES.caracteresPorDato}
@@ -719,8 +737,9 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
       <p className="ayuda">Datos oficiales: {fuentes.length ? listaFuentes(fuentes) : 'sin consultar'}{u.consulta ? ` · ${new Date(u.consulta.consultado).toLocaleDateString('es-EC')}` : ''}</p>
       <div className="fila botones">
         <button type="button" className="boton secundario" disabled={reintentando} onClick={() => void reintentar()}>{reintentando ? 'Consultando…' : 'Actualizar datos oficiales'}</button>
-        <button type="button" className="boton peligro" onClick={() => { if (confirm(configServidor() ? `¿Quitar ${u.placa} del catálogo? Queda 30 días en «Quitados» con sus fotos, por si hay que devolverlo.` : `¿Quitar ${u.placa} del catálogo con sus fotos? En este teléfono no se puede deshacer.`)) quitar() }}>Quitar del catálogo</button>
+        {esAdmin && <button type="button" className="boton peligro" onClick={() => { if (confirm(configServidor() ? `¿Quitar ${u.placa} del catálogo? Queda 30 días en «Quitados» con sus fotos, por si hay que devolverlo.` : `¿Quitar ${u.placa} del catálogo con sus fotos? En este teléfono no se puede deshacer.`)) quitar() }}>Quitar del catálogo</button>}
       </div>
+      {esAdmin && conServidor && <IngresoVehiculo placa={u.placa} />}
     </div>
   )
 }

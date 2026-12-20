@@ -8,9 +8,11 @@
 - Exportación: libro de Excel (.xlsx, con tipos reales, filtros y diccionario de datos), CSV para Excel en español y JSON.
 
 Solo biblioteca estándar (lo usan el servidor y el panel). Sin datos personales: el dispositivo es un identificador al azar.
+Quién lo hizo («usuario»): «Administrador» o el nombre que el administrador le puso al vendedor (v0.43, roles).
 """
 from __future__ import annotations
 
+import contextvars
 import csv
 import io
 import json
@@ -37,7 +39,8 @@ TIPOS_USO = {
     "texto-copiado": "Copió el texto de una publicación",
     "pdf-generado": "Generó un PDF del catálogo",
     "lista-compartida": "Compartió la lista por WhatsApp",
-    "error": "Error mostrado en la app",  # src/servicios/uso.ts anotarError: también va al registro en vivo del panel
+    "error": "Error mostrado en la app",
+    "ingreso": "Datos de ingreso (privados del administrador)", "vendedor": "Vendedor creado o revocado",  # src/servicios/uso.ts anotarError: también va al registro en vivo del panel
 }
 MAX_MENSAJE_ERROR = 200  # = MAX_MENSAJE de src/servicios/uso.ts
 CLAVE_EN_TEXTO = re.compile(r"(clave=)[^&\s#]+", re.I)
@@ -61,6 +64,7 @@ CREATE TABLE IF NOT EXISTS eventos (
     placa TEXT, vehiculo TEXT, campo TEXT, antes TEXT, despues TEXT,
     valor REAL,                        -- número del hecho: precio, cantidad, milisegundos…
     dispositivo TEXT, app TEXT, version_app TEXT,
+    usuario TEXT,                      -- quién: «Administrador» o el nombre del vendedor (desde los roles, v0.43)
     fuente TEXT NOT NULL DEFAULT 'servidor',   -- servidor · app · reconstruido (de antes de la bitácora)
     detalle TEXT
 );
@@ -135,9 +139,15 @@ def ficha(u: dict) -> dict:
 
 # ───────────────────────────── Bitácora ─────────────────────────────
 
+# Quién hace el pedido que se está atendiendo (lo pone servidor.con_clave). Las tareas de fondo no tienen: queda vacío.
+USUARIO: contextvars.ContextVar[str | None] = contextvars.ContextVar("usuario", default=None)
+
+
 def crear(db: sqlite3.Connection) -> None:
     """Crea la bitácora y, la primera vez, la reconstruye con lo que ya había (historial de cambios y fechas de alta)."""
     db.executescript(ESQUEMA)
+    if "usuario" not in {c[1] for c in db.execute("PRAGMA table_info(eventos)")}:  # bitácora de antes de los roles
+        db.execute("ALTER TABLE eventos ADD COLUMN usuario TEXT")
     if db.execute("SELECT 1 FROM meta WHERE clave='eventos_reconstruidos'").fetchone():
         return
     unidades = {p: json.loads(d) for p, d in db.execute("SELECT placa, datos FROM unidades")}
@@ -162,8 +172,10 @@ def crear(db: sqlite3.Connection) -> None:
 def registrar(db: sqlite3.Connection, tipo: str, *, placa: str | None = None, unidad: dict | None = None, vehiculo: str | None = None,
               campo: str | None = None, antes: Any = None, despues: Any = None, valor: float | None = None, dispositivo: str | None = None,
               app: str | None = None, version_app: str | None = None, fuente: str = "servidor", detalle: Any = None,
-              ident: str | None = None, momento: str | None = None) -> bool:
-    """Anota un hecho. Devuelve False si ese identificador ya estaba (reintento de una app). No hace commit."""
+              ident: str | None = None, momento: str | None = None, usuario: str | None = None) -> bool:
+    """Anota un hecho. Devuelve False si ese identificador ya estaba (reintento de una app). No hace commit. Sin `usuario`,
+    el de quien hizo el pedido (USUARIO)."""
+    usuario = usuario if usuario is not None else USUARIO.get()
     momento = momento if a_local(momento) else ahora_iso()
     local = a_local(momento)
     if vehiculo is None and unidad:
@@ -173,10 +185,10 @@ def registrar(db: sqlite3.Connection, tipo: str, *, placa: str | None = None, un
         vehiculo = f[0] if f else None
     cur = db.execute(
         "INSERT OR IGNORE INTO eventos (ident, momento, fecha, hora, tipo, placa, vehiculo, campo, antes, despues, valor, dispositivo, app,"
-        " version_app, fuente, detalle) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " version_app, fuente, detalle, usuario) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (ident, momento, local.date().isoformat(), local.hour, tipo, placa, vehiculo[:120] if vehiculo else None, campo, texto(antes),
          texto(despues), valor, (dispositivo or "")[:64] or None, app, (version_app or "")[:20] or None, fuente,
-         json.dumps(detalle, ensure_ascii=False)[:2000] if detalle is not None else None))
+         json.dumps(detalle, ensure_ascii=False)[:2000] if detalle is not None else None, (usuario or "")[:60] or None))
     return cur.rowcount > 0
 
 
@@ -563,6 +575,7 @@ COL_PRECIOS: list[Columna] = [
     ("diferencia", "Diferencia", "dinero", "Nuevo menos anterior (negativo = rebaja)."), ("variacion", "Variación %", "porcentaje", ""),
     ("pasos", "Ediciones juntadas", "entero", "Cambios seguidos (menos de 5 minutos entre sí) que se juntaron en este; la bitácora los tiene uno por uno."),
     ("dispositivo", "Dispositivo", "texto", "Teléfono que hizo el cambio (identificador anónimo, 8 caracteres)."),
+    ("usuario", "Quién", "texto", "«Administrador» o el nombre del vendedor (vacío: de antes de los roles)."),
 ]
 COL_EVENTOS: list[Columna] = [
     ("id", "N.º", "entero", "Número correlativo; nunca se reutiliza."),
@@ -573,7 +586,8 @@ COL_EVENTOS: list[Columna] = [
     ("antes", "Antes", "texto", ""), ("despues", "Después", "texto", ""),
     ("valor", "Valor", "numero", "Precio, cantidad o milisegundos según el tipo."),
     ("detalle", "Detalle", "texto", "Datos del hecho: p. ej., el mensaje y el origen de un error que vio el usuario, o las hojas de un PDF."),
-    ("dispositivo", "Dispositivo", "texto", "Identificador anónimo del teléfono (8 caracteres)."), ("app", "App", "texto", ""),
+    ("dispositivo", "Dispositivo", "texto", "Identificador anónimo del teléfono (8 caracteres)."),
+    ("usuario", "Quién", "texto", "«Administrador» o el nombre del vendedor (vacío: de antes de los roles o lo hizo el servidor solo)."), ("app", "App", "texto", ""),
     ("version_app", "Versión de la app", "texto", ""),
     ("fuente", "Origen del registro", "texto", "servidor, app o reconstruido (de antes de la bitácora, a partir del historial)."),
     ("momento", "Momento UTC", "texto", "Marca de tiempo exacta, ISO 8601 en UTC."),
@@ -680,7 +694,7 @@ def conjunto(db: sqlite3.Connection, nombre: str, desde: str | None = None, hast
             filas.append({"fecha_hora": a_local(e["momento"]), "placa": e["placa"], "vehiculo": e["vehiculo"], "antes": a, "despues": b,
                           "diferencia": (b - a) if a is not None and b is not None else None,
                           "variacion": round((b - a) / a, 4) if a and b is not None else None, "pasos": e["pasos"],
-                          "dispositivo": (e["dispositivo"] or "")[:8] or None})
+                          "dispositivo": (e["dispositivo"] or "")[:8] or None, "usuario": e.get("usuario")})
     elif nombre == "eventos":
         filas = [{**e, "fecha_hora": a_local(e["momento"]), "fecha": fecha_dia(e["fecha"]), "dia_semana": DIAS_SEMANA[fecha_dia(e["fecha"]).weekday()],
                   "descripcion": DESCRIPCION.get(e["tipo"], e["tipo"]), "detalle": detalle_legible(e["detalle"]),

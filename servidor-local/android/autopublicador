@@ -532,7 +532,7 @@ clave_nueva() {
   printf '%s' "$nueva" > "$DATOS/clave.txt.nuevo" && chmod 600 "$DATOS/clave.txt.nuevo" && mv -f "$DATOS/clave.txt.nuevo" "$DATOS/clave.txt"
   anotar "Clave de la app cambiada: los enlaces y teléfonos con la clave anterior dejan de entrar."
   detener >/dev/null; AP_REVISANDO=1 iniciar >/dev/null 2>&1
-  ok "Clave nueva lista. Comparte el enlace nuevo para tu equipo (sale en «autopublicador estado»)."
+  ok "Clave de administrador nueva lista: tu enlace nuevo sale en «autopublicador estado». Los vendedores siguen con sus enlaces."
 }
 
 exportar() {
@@ -694,7 +694,7 @@ estado() {
     if puerta_lista; then
     if puerta_conectada; then echo "  Dirección del negocio: $PUERTA_URL  (https, tu IP oculta) ✔"; else echo "  Dirección del negocio: $PUERTA_URL  (sin conectar: autopublicador revisar)"; fi
   fi
-  echo "  Enlace para tu equipo (catálogo en tiempo real; compártelo solo con quien debe editar):"
+  echo "  Tu enlace de ADMINISTRADOR (no lo compartas: a cada vendedor créale el suyo en el catálogo → «Vendedores»):"
   puerta_lista && echo "    Desde cualquier lugar: $SITIO/catalogo/#clave=$(clave_visible)"
     [ -n "$ts" ] && echo "    Por Tailscale:       http://$ts:$PUERTO/AutoPublicador/catalogo/#clave=$(clave_visible)"
     [ "$APP_SOLO_TAILSCALE" = 1 ] || echo "    En el Wi-Fi:         $red/AutoPublicador/catalogo/#clave=$(clave_visible)"

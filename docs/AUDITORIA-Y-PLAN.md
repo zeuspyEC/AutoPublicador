@@ -97,8 +97,9 @@ conexión en cada uno hay que pasarlo al servidor desde ese mismo lugar («Pasar
 
 | Elemento | Qué es | Dónde vive | Vida | Control |
 |---|---|---|---|---|
-| Clave del negocio | Secreto compartido del equipo para el catálogo (cabecera `X-Clave`) | `clave.txt` del servidor (600) y `ap.servidor` de cada teléfono conectado | Hasta que se rota | `autopublicador clave-nueva`; freno: 10 claves **distintas** erradas en 10 min → espera (429); nunca va a registros ni al historial (probado) |
-| Enlace del equipo (`#clave=…`) | Forma de entregar la clave | Fragmento de la dirección: el navegador no lo envía al servidor | Se guarda al abrirlo y se quita de la barra | Rotar la clave invalida los enlaces viejos |
+| Clave del negocio | Desde v0.43 es la del **administrador** (antes, compartida por todo el equipo) para el catálogo (cabecera `X-Clave`) | `clave.txt` del servidor (600) y `ap.servidor` de cada teléfono conectado | Hasta que se rota | `autopublicador clave-nueva`; freno: 10 claves **distintas** erradas en 10 min → espera (429); nunca va a registros ni al historial (probado) |
+| Clave de cada vendedor (v0.43, SEG-10) | La crea el administrador en el catálogo; empieza por `v-` | En el servidor solo su huella SHA-256 (tabla `vendedores`); la clave se muestra una vez | Hasta que el administrador la revoca | Revocar: 401 al instante y su conexión en vivo se cierra; lo que es solo del administrador responde 403 (probado: `Roles` y E2E `roles`) |
+| Enlace (`#clave=…`) | Forma de entregar la clave (del administrador o de un vendedor) | Fragmento de la dirección: el navegador no lo envía al servidor | Se guarda al abrirlo y se quita de la barra | Rotar la clave invalida los enlaces viejos |
 | Secreto de la puerta | Registra el túnel del servidor en la dirección fija | `puerta.conf` (600) y secreto del Worker | Hasta que se cambia | Comparación en tiempo constante; sin él nadie puede apuntar la dirección a otro lado |
 | Sesión del panel | Usuario y contraseña propios (scrypt) | Cookie HttpOnly + SameSite=Strict + CSRF | 12 h (2 h sin uso) | Solo por Tailscale o red local; bloqueo tras 5 fallos por IP o 10 por usuario; auditoría |
 | SSH | Consola del servidor | Solo llaves públicas autorizadas | Hasta que se quita la llave | Puerto 8022 solo por Tailscale |
@@ -731,6 +732,6 @@ Asignatura Desarrollo de Software Seguro (SDCL + DevSecOps). Entorno autorizado:
 
 **ZAP, alertas medias:** 2 corregidas (sin CSP, sin protección contra marcos), 2 aceptadas que nacen de la CSP nueva (`style-src` en línea; `img-src`/`connect-src` abiertos a https y http) y 1 falso positivo comprobado («Bypassing 403»: con `X-Original-URL` la respuesta es idéntica). **XSS almacenado en Chrome:** la carga con `onerror` y `<script>` se guardó por la API y la ficha la mostró como texto: nada se ejecutó. **Nmap: no ejecutado**; solo se comprobó que los puertos 8790 y 8799 responden 403 por Wi-Fi y 200 por Tailscale.
 
-**Riesgo aceptado, la clave en `localStorage`:** cualquier código que se ejecutara en el origen de la app, o quien use el teléfono desbloqueado, podría leerla; al ser una sola, retirarla obliga a cambiarla a todos. Tratamiento propuesto: una credencial por dispositivo (SEG-10).
+**Riesgo aceptado, la clave en `localStorage`:** cualquier código que se ejecutara en el origen de la app, o quien use el teléfono desbloqueado, podría leerla; al ser una sola, retirarla obliga a cambiarla a todos. Tratamiento propuesto: una credencial por dispositivo (SEG-10). **Hecho en v0.43:** cada vendedor tiene la suya y se le retira sola, sin cambiar la del administrador.
 
-**Riesgo que queda:** `style-src` permite estilos en línea (los usa la generación del PDF); GitHub Pages no deja poner cabeceras (la CSP solo aplica a la app servida por el S7); una sola clave para todo el equipo (SEG-10); `puppeteer-core` de desarrollo.
+**Riesgo que queda:** `style-src` permite estilos en línea (los usa la generación del PDF); GitHub Pages no deja poner cabeceras (la CSP solo aplica a la app servida por el S7); la clave del administrador sigue en su teléfono (los vendedores ya tienen la suya desde v0.43, SEG-10); `puppeteer-core` de desarrollo.

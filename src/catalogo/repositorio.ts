@@ -292,11 +292,15 @@ class ErrorReintentable extends Error {
   estado: number
   constructor(mensaje: string, estado: number) { super(mensaje); this.estado = estado }
 }
-const reintentable = (estado: number) => estado === 401 || estado === 403 || estado === 408 || estado === 425 || estado === 429 || estado >= 500
+/** Un 403 de la puerta se reintenta; el 403 «solo el administrador» (v0.43, roles) no: reintentarlo no cambia nada, así
+ *  que el cambio va a «No aceptados» con su motivo (no se pierde: el administrador puede hacerlo desde su teléfono). */
+const reintentable = (estado: number, j?: { soloAdministrador?: boolean } | null) =>
+  estado === 401 || (estado === 403 && !j?.soloAdministrador) || estado === 408 || estado === 425 || estado === 429 || estado >= 500
 async function comprobar(r: Response, permitir404 = false): Promise<void> {
   if (r.ok || (permitir404 && r.status === 404)) return
-  const mensaje = String((await r.json().catch(() => null))?.error ?? `El servidor respondió ${r.status}`)
-  throw reintentable(r.status) ? new ErrorReintentable(mensaje, r.status) : new Error(mensaje)
+  const j = await r.json().catch(() => null)
+  const mensaje = String(j?.error ?? `El servidor respondió ${r.status}`)
+  throw reintentable(r.status, j) ? new ErrorReintentable(mensaje, r.status) : new Error(mensaje)
 }
 
 const IGNORAR = new Set(['actualizado', 'edicion'])
@@ -521,7 +525,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       }
       if (!r.ok) {
         const mensaje = String(j?.error ?? `El servidor respondió ${r.status}`)
-        throw reintentable(r.status) ? new ErrorReintentable(mensaje, r.status) : new Error(mensaje)
+        throw reintentable(r.status, j) ? new ErrorReintentable(mensaje, r.status) : new Error(mensaje)
       }
       if (!j?.placa) throw new ErrorRed(OTRO_RESPONDE) // sin el vehículo en la respuesta no hay prueba de que se guardó
       const guardada = j as Unidad

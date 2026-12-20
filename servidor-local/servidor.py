@@ -57,10 +57,10 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.11.4"
+VERSION = "1.12.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 6  # 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 7  # 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -468,6 +468,11 @@ class Almacen:
             -- Historial ACUMULADO de placas consultadas por el equipo: una fila por placa (consultarla otra vez no duplica)
             CREATE TABLE IF NOT EXISTS placas_vistas (placa TEXT PRIMARY KEY, vehiculo TEXT NOT NULL, primera TEXT NOT NULL,
                                                       ultima TEXT NOT NULL, veces INTEGER NOT NULL, origen TEXT);
+            -- Vendedores (v0.43): cada uno con su clave. Solo se guarda la huella SHA-256 de la clave (se muestra una sola vez)
+            CREATE TABLE IF NOT EXISTS vendedores (id TEXT PRIMARY KEY, nombre TEXT NOT NULL, huella TEXT NOT NULL UNIQUE,
+                                                   creado TEXT NOT NULL, revocado TEXT);
+            -- Cómo ingresó cada vehículo (CAT-09): privado del administrador; nunca va en el catálogo, el PDF ni el anuncio
+            CREATE TABLE IF NOT EXISTS ingresos (placa TEXT PRIMARY KEY, datos TEXT NOT NULL, actualizado TEXT NOT NULL);
         """)
         self._migrar_esquema()
         datos.crear(self.db)  # bitácora permanente (la primera vez se reconstruye con lo que había)
@@ -511,6 +516,59 @@ class Almacen:
         datos.registrar(self.db, "fuente", placa=placa, campo=fuente, despues=resultado, valor=round(ms),
                         detalle={"incompleto": True} if r.get("incompleto") else None)
         self.db.commit()
+
+    # ── Vendedores (roles, v0.43) ──
+    def vendedor_por_clave(self, clave: str) -> dict | None:
+        """El vendedor vigente con esa clave, o None. Se busca por la huella: la clave no está guardada en ningún lado."""
+        if not clave.startswith(PREFIJO_VENDEDOR):
+            return None
+        f = self.db.execute("SELECT id, nombre FROM vendedores WHERE huella=? AND revocado IS NULL",
+                            (hashlib.sha256(clave.encode()).hexdigest(),)).fetchone()
+        return {"id": f[0], "nombre": f[1]} if f else None
+
+    def vendedores(self) -> list[dict]:
+        filas = self.db.execute("SELECT id, nombre, creado, revocado FROM vendedores ORDER BY revocado IS NOT NULL, creado").fetchall()
+        return [{"id": i, "nombre": n, "creado": c, "revocado": r} for i, n, c, r in filas]
+
+    def crear_vendedor(self, nombre: str) -> tuple[dict, str]:
+        """(vendedor, clave). La clave se devuelve UNA vez: después solo queda su huella."""
+        if any(v["nombre"].casefold() == nombre.casefold() and not v["revocado"] for v in self.vendedores()):
+            raise ValueError(f"Ya hay un vendedor activo llamado «{nombre}».")
+        clave = PREFIJO_VENDEDOR + secrets.token_urlsafe(18)
+        v = {"id": uuid.uuid4().hex, "nombre": nombre, "creado": ahora_iso(), "revocado": None}
+        self.db.execute("INSERT INTO vendedores VALUES (?, ?, ?, ?, NULL)", (v["id"], nombre, hashlib.sha256(clave.encode()).hexdigest(), v["creado"]))
+        datos.registrar(self.db, "vendedor", campo="creado", despues=nombre)
+        self.db.commit()
+        return v, clave
+
+    def revocar_vendedor(self, ident: str) -> dict | None:
+        f = self.db.execute("SELECT nombre FROM vendedores WHERE id=? AND revocado IS NULL", (ident,)).fetchone()
+        if not f:
+            return None
+        self.db.execute("UPDATE vendedores SET revocado=? WHERE id=?", (ahora_iso(), ident))
+        datos.registrar(self.db, "vendedor", campo="revocado", despues=f[0])
+        self.db.commit()
+        return {"id": ident, "nombre": f[0]}
+
+    # ── Ingresos (CAT-09), solo del administrador ──
+    def ingresos(self) -> dict[str, dict]:
+        return {p: json.loads(d) for p, d in self.db.execute("SELECT placa, datos FROM ingresos")}
+
+    def guardar_ingreso(self, placa: str, nuevo: dict) -> dict | None:
+        """Guarda (o, si llega vacío, quita) el ingreso de un vehículo; cada dato que cambia queda en la bitácora."""
+        f = self.db.execute("SELECT datos FROM ingresos WHERE placa=?", (placa,)).fetchone()
+        antes = json.loads(f[0]) if f else {}
+        for campo in sorted(set(antes) | set(nuevo)):
+            if campo != "actualizado" and antes.get(campo) != nuevo.get(campo):
+                datos.registrar(self.db, "ingreso", placa=placa, unidad=self.unidad(placa), campo=campo, antes=antes.get(campo), despues=nuevo.get(campo))
+        if not nuevo:
+            self.db.execute("DELETE FROM ingresos WHERE placa=?", (placa,))
+            self.db.commit()
+            return None
+        nuevo = {**nuevo, "actualizado": ahora_iso()}
+        self.db.execute("INSERT OR REPLACE INTO ingresos VALUES (?, ?, ?)", (placa, json.dumps(nuevo, ensure_ascii=False), nuevo["actualizado"]))
+        self.db.commit()
+        return nuevo
 
     def placas_vistas(self, limite: int = 2000) -> list[dict]:
         filas = self.db.execute("SELECT placa, vehiculo, primera, ultima, veces FROM placas_vistas ORDER BY ultima DESC LIMIT ?", (limite,)).fetchall()
@@ -1034,6 +1092,9 @@ CLAVE_APP = web.AppKey("almacen", Almacen)
 CLAVE_FUENTES = web.AppKey("fuentes", Fuentes)
 CLAVE_ACCESO = web.AppKey("clave", str)
 CLAVE_CLIENTES = web.AppKey("clientes", set)
+CLAVE_WS_VENDEDOR = web.AppKey("ws_vendedor", dict)  # conexión en vivo de un vendedor → su id (al revocarlo se cierra)
+CLAVE_ROL = web.RequestKey("rol", str)  # «admin» o «vendedor» (lo pone revisar_clave)
+CLAVE_USUARIO = web.RequestKey("usuario", object)  # el vendedor {id, nombre}; None si es el administrador
 CLAVE_PROTEGIDAS = web.AppKey("consultas_con_clave", bool)
 CLAVE_ENCUADRADOR = web.AppKey("encuadrador", object)  # función(ruta de la foto) → encuadre o None; None si no hay detector
 CLAVE_AVISO_ENCUADRE = web.AppKey("aviso_encuadre", asyncio.Event)  # despierta al analizador (foto nueva o «automático»)
@@ -1225,6 +1286,11 @@ def revisar_clave(request: web.Request, dada: str) -> tuple[int, str] | None:
     varios teléfonos pueden compartir IP (datos móviles) y quien prueba claves al azar no puede frenar al equipo.
     Adivinar la clave (144 bits) no es posible."""
     if hmac.compare_digest(dada.encode(), request.app[CLAVE_ACCESO].encode()):
+        request[CLAVE_ROL], request[CLAVE_USUARIO] = "admin", None  # la clave del negocio de siempre: el administrador
+        return None
+    vendedor = request.app[CLAVE_APP].vendedor_por_clave(dada) if dada else None
+    if vendedor:
+        request[CLAVE_ROL], request[CLAVE_USUARIO] = "vendedor", vendedor
         return None
     cliente = quien(request)
     if bloqueado(cliente):
@@ -1236,16 +1302,43 @@ def revisar_clave(request: web.Request, dada: str) -> tuple[int, str] | None:
     return 401, "Clave de acceso incorrecta."
 
 
+def nombre_usuario(request: web.Request) -> str | None:
+    """Quién hace el pedido, para la bitácora: «Administrador» o el nombre del vendedor."""
+    if request.get(CLAVE_ROL) == "admin":
+        return "Administrador"
+    return (request.get(CLAVE_USUARIO) or {}).get("nombre")
+
+
 def con_clave(handler):
     async def envuelto(request: web.Request):
         mal = revisar_clave(request, request.headers.get("X-Clave") or "")
         if mal:
             return json_r({"error": mal[1]}, mal[0])
-        resp = await handler(request)
+        marca = datos.USUARIO.set(nombre_usuario(request))  # la bitácora anota quién (también en lo que llama este pedido)
+        try:
+            resp = await handler(request)
+        finally:
+            datos.USUARIO.reset(marca)
         if isinstance(resp, web.Response) and not resp.prepared:
             resp.headers.setdefault("Cache-Control", "no-store")  # datos del negocio: que ningún intermediario los guarde
         return resp
     return envuelto
+
+
+# Roles (v0.43, SEG-10): el administrador (la clave del negocio de siempre) puede todo. Un vendedor (su propia clave, que
+# el administrador crea y revoca desde el catálogo) agrega vehículos y fotos, cambia precios y marca reservado o vendido;
+# no quita vehículos, no usa la papelera ni la unión de duplicados, no ve «Datos y auditoría», ni los vendedores, ni los
+# ingresos. Decidido por el dueño el 2026-12-20.
+SOLO_ADMIN = "Solo el administrador puede hacer esto."
+PREFIJO_VENDEDOR = "v-"  # las claves de vendedor empiezan así: nunca coinciden con la del negocio (que no lo usa)
+
+
+def solo_admin(handler):
+    async def exige(request: web.Request):
+        if request.get(CLAVE_ROL) != "admin":
+            return json_r({"error": SOLO_ADMIN, "soloAdministrador": True}, 403)
+        return await handler(request)
+    return con_clave(exige)
 
 
 # «?nuevo=1» salta la caché y vuelve a ir a las fuentes oficiales: como mucho 30 por minuto en total
@@ -1280,10 +1373,13 @@ def sin_controles(v: Any) -> Any:
     return v
 
 
+def numero(v, maximo: float = PRECIO_MAXIMO) -> bool:
+    """Un monto válido: número de verdad (no texto ni sí/no), finito y de 0 a `maximo`. Precios e ingresos (CAT-09)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 <= v <= maximo
+
+
 def problema_unidad(u: dict) -> str | None:
     """Reglas de los datos que escribe el vendedor (lista blanca: lo que no está aquí lo llenan el servidor o las fuentes)."""
-    def numero(v):
-        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 <= v <= PRECIO_MAXIMO
     if not numero(u.get("precio")):
         return f"el precio debe estar entre 0 y {PRECIO_MAXIMO}"
     if u.get("precioAnterior") not in (None, "") and not numero(u["precioAnterior"]):
@@ -1624,7 +1720,7 @@ async def guardar_unidad(request: web.Request):
     return json_r(guardada)
 
 
-@con_clave
+@solo_admin
 @idempotente
 async def borrar_unidad(request: web.Request):
     placa, alm = placa_de(request), request.app[CLAVE_APP]
@@ -2313,12 +2409,12 @@ async def anotar_placa_vista(request: web.Request):
     return json_r(request.app[CLAVE_APP].placa_vista(placa, vehiculo, dispositivo(request)))
 
 
-@con_clave
+@solo_admin
 async def ver_papelera(request: web.Request):
     return json_r(request.app[CLAVE_APP].papelera_lista())
 
 
-@con_clave
+@solo_admin
 @idempotente
 async def devolver_papelera(request: web.Request):
     placa, alm = placa_de(request), request.app[CLAVE_APP]
@@ -2335,12 +2431,12 @@ async def devolver_papelera(request: web.Request):
     return json_r(u)
 
 
-@con_clave
+@solo_admin
 async def revision_catalogo(request: web.Request):
     return json_r(request.app[CLAVE_APP].revisar_catalogo())
 
 
-@con_clave
+@solo_admin
 async def unir_unidades(request: web.Request):
     """Une dos registros del mismo vehículo. Solo a pedido y con confirmación de la persona (la app la pide)."""
     cuerpo = await cuerpo_json(request)
@@ -2389,7 +2485,7 @@ async def anotar_uso(request: web.Request):
     return json_r({"guardados": nuevos, "descartados": descartados})
 
 
-@con_clave
+@solo_admin
 async def ver_indicadores(request: web.Request):
     try:
         d, h = fechas_pedidas(request)
@@ -2398,7 +2494,7 @@ async def ver_indicadores(request: web.Request):
     return json_r(datos.kpis(request.app[CLAVE_APP].db, d, h))
 
 
-@con_clave
+@solo_admin
 async def exportar_datos(request: web.Request):
     """Descarga para auditoría: libro de Excel completo (xlsx) o un conjunto en CSV o JSON. Cada exportación queda en la bitácora."""
     formato, nombre = request.query.get("formato", "xlsx"), request.query.get("conjunto", "vehiculos")
@@ -2448,6 +2544,8 @@ async def tiempo_real(request: web.Request):
             return ws
     clientes = request.app[CLAVE_CLIENTES]
     clientes.add(ws)
+    if request.get(CLAVE_ROL) == "vendedor":
+        request.app[CLAVE_WS_VENDEDOR][ws] = request[CLAVE_USUARIO]["id"]
     await ws.send_json({"tipo": "hola", "revision": request.app[CLAVE_APP].revision(), "conectados": len(clientes), "procesamiento": procesamiento(request.app)})
     try:
         async for msg in ws:
@@ -2455,7 +2553,139 @@ async def tiempo_real(request: web.Request):
                 await ws.send_str("pong")
     finally:
         clientes.discard(ws)
+        request.app[CLAVE_WS_VENDEDOR].pop(ws, None)
     return ws
+
+
+# Roles e ingresos (v0.43) ───────────────────────────
+
+@con_clave
+async def quien_soy(request: web.Request):
+    """Con qué rol entró este teléfono: la app muestra u oculta lo que es solo del administrador."""
+    if request[CLAVE_ROL] == "admin":
+        return json_r({"rol": "admin", "nombre": "Administrador"})
+    return json_r({"rol": "vendedor", "nombre": request[CLAVE_USUARIO]["nombre"]})
+
+
+NOMBRE_VENDEDOR = re.compile(r"[^\W\d_][\w .'-]{1,39}")
+
+
+@solo_admin
+async def ver_vendedores(request: web.Request):
+    return json_r(request.app[CLAVE_APP].vendedores())
+
+
+@solo_admin
+async def crear_vendedor(request: web.Request):
+    """Crea un vendedor y devuelve su clave UNA vez (la app arma con ella su enlace)."""
+    nombre = " ".join(str((await cuerpo_json(request)).get("nombre", "")).split())
+    if not NOMBRE_VENDEDOR.fullmatch(nombre):
+        return json_r({"error": "Escribe el nombre del vendedor (de 2 a 40 letras)."}, 400)
+    try:
+        v, clave = request.app[CLAVE_APP].crear_vendedor(nombre)
+    except ValueError as e:
+        return json_r({"error": str(e)}, 409)
+    return json_r({"vendedor": v, "clave": clave})
+
+
+@solo_admin
+async def revocar_vendedor(request: web.Request):
+    """Su enlace deja de funcionar al instante: los pedidos siguientes responden 401 y su conexión en vivo se cierra."""
+    ident = request.match_info["id"]
+    if not re.fullmatch(r"[0-9a-f]{32}", ident):
+        return json_r({"error": "Vendedor no válido."}, 400)
+    v = request.app[CLAVE_APP].revocar_vendedor(ident)
+    if not v:
+        return json_r({"error": "Ese vendedor no existe o ya estaba revocado."}, 404)
+    for ws, de in list(request.app[CLAVE_WS_VENDEDOR].items()):
+        if de == ident:
+            await ws.close(code=4401, message="Tu acceso fue revocado.".encode())
+    return json_r(v)
+
+
+FORMAS_INGRESO = ("compra", "consignacion", "parte-de-pago")
+COMISION_MAXIMA = 300  # consignación: comisión FIJA de hasta $300 sobre el valor final (nunca un porcentaje)
+DIAS_PAGO_CONSIGNACION = 40  # al dueño se le paga a los 40 días de la venta
+
+
+def limpiar_ingreso(d: dict) -> tuple[dict | None, str | None]:
+    """(ingreso limpio, None) o (None, motivo). Lista blanca: cada forma lleva solo sus datos. {} quita el ingreso."""
+    if not d:
+        return {}, None
+
+    forma = d.get("forma")
+    if forma not in FORMAS_INGRESO:
+        return None, "Elige cómo ingresó: compra, consignación o parte de pago."
+    propios = {"compra": set(), "consignacion": {"comision", "adelanto", "dueno", "telefonoDueno", "pagadoAlDueno"},
+               "parte-de-pago": {"placaCambio", "diferencia"}}[forma]
+    sobran = set(d) - {"forma", "devolucion", "notas", "actualizado"} - propios
+    if sobran:
+        return None, f"Datos que no van con esta forma de ingreso: {', '.join(sorted(sobran))}."
+    r: dict = {"forma": forma}
+    if d.get("devolucion") not in (None, False, True):
+        return None, "«Devolución» debe ser sí o no."
+    if d.get("devolucion"):
+        r["devolucion"] = True
+    for campo, maximo in (("comision", COMISION_MAXIMA), ("adelanto", PRECIO_MAXIMO), ("diferencia", PRECIO_MAXIMO)):
+        if d.get(campo) not in (None, ""):
+            if not numero(d[campo], maximo):
+                return None, f"La comisión va de $0 a ${COMISION_MAXIMA}." if campo == "comision" else f"«{campo}» debe ser un monto válido."
+            r[campo] = d[campo]
+    for campo, largo in (("dueno", 120), ("telefonoDueno", 20), ("notas", 500)):
+        v = d.get(campo)
+        if v not in (None, ""):
+            if not isinstance(v, str) or len(v) > largo:
+                return None, f"«{campo}» debe ser texto de hasta {largo} caracteres."
+            r[campo] = sin_controles(v).strip()
+    if "telefonoDueno" in r and not re.fullmatch(r"[0-9 +()-]{7,20}", r["telefonoDueno"]):
+        return None, "El teléfono del dueño solo lleva números."
+    if d.get("placaCambio") not in (None, ""):
+        p = normalizar(str(d["placaCambio"]))
+        if not placa_valida(p):
+            return None, "La placa del vehículo recibido no es válida."
+        r["placaCambio"] = p
+    if d.get("pagadoAlDueno") not in (None, ""):
+        if datos.fecha_dia(str(d["pagadoAlDueno"])) is None:
+            return None, "La fecha del pago al dueño no es válida."
+        r["pagadoAlDueno"] = str(d["pagadoAlDueno"])
+    return r, None
+
+
+def pagos_consignacion(alm: "Almacen", ingresos: dict[str, dict]) -> list[dict]:
+    """Consignaciones vendidas: cuándo se vendió, cuándo toca pagar al dueño (40 días) y cuánto (precio − comisión − adelanto)."""
+    filas = {v["placa"]: v for v in datos.vehiculos(alm.db)}
+    pagos = []
+    for placa, ing in ingresos.items():
+        v = filas.get(placa)
+        if ing.get("forma") != "consignacion" or not v or not v.get("vendido"):
+            continue
+        u = alm.unidad(placa) or {}
+        precio = u.get("precio") or 0
+        pagar_el = (v["vendido"] + timedelta(days=DIAS_PAGO_CONSIGNACION)).date().isoformat()
+        pagos.append({"placa": placa, "vehiculo": v.get("vehiculo"), "dueno": ing.get("dueno"), "telefonoDueno": ing.get("telefonoDueno"),
+                      "vendido": v["vendido"].date().isoformat(), "pagarEl": pagar_el, "pagado": ing.get("pagadoAlDueno"),
+                      "precio": precio, "comision": ing.get("comision") or 0, "adelanto": ing.get("adelanto") or 0,
+                      "aPagar": max(0, precio - (ing.get("comision") or 0) - (ing.get("adelanto") or 0))})
+    return sorted(pagos, key=lambda p: (bool(p["pagado"]), p["pagarEl"]))
+
+
+@solo_admin
+async def ver_ingresos(request: web.Request):
+    alm = request.app[CLAVE_APP]
+    ingresos = alm.ingresos()
+    return json_r({"ingresos": ingresos, "pagos": pagos_consignacion(alm, ingresos)})
+
+
+@solo_admin
+@idempotente
+async def guardar_ingreso(request: web.Request):
+    placa, alm = placa_de(request), request.app[CLAVE_APP]
+    if alm.unidad(placa) is None:
+        return json_r({"error": "Ese vehículo no está en el catálogo."}, 404)
+    limpio, problema = limpiar_ingreso(await cuerpo_json(request))
+    if problema:
+        return json_r({"error": problema}, 400)
+    return json_r({"placa": placa, "ingreso": alm.guardar_ingreso(placa, limpio)})
 
 
 # ───────────────────────────── Arranque ─────────────────────────────
@@ -2470,6 +2700,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     app[CLAVE_ENCUADRADOR] = encuadrador_del_telefono(carpeta) if encuadrador == "del-telefono" else encuadrador
     app[CLAVE_AVISO_ENCUADRE] = asyncio.Event()
     app[CLAVE_ACCESO] = clave_de_acceso(carpeta)
+    app[CLAVE_WS_VENDEDOR] = {}
     app[CLAVE_PROTEGIDAS] = CONSULTAS_CON_CLAVE
     app[CLAVE_CLIENTES] = set()
     app[CLAVE_CADENA] = cadena_del_servidor(carpeta) if cadena == "del-servidor" else cadena
@@ -2528,6 +2759,12 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_get("/catalogo/datos/indicadores", ver_indicadores)
     r.add_get("/catalogo/datos/exportar", exportar_datos)
     r.add_get("/catalogo/automatizacion", ver_automatizacion)
+    r.add_get("/catalogo/yo", quien_soy)
+    r.add_get("/catalogo/vendedores", ver_vendedores)
+    r.add_post("/catalogo/vendedores", crear_vendedor)
+    r.add_delete("/catalogo/vendedores/{id}", revocar_vendedor)
+    r.add_get("/catalogo/ingresos", ver_ingresos)
+    r.add_put("/catalogo/ingresos/{placa}", guardar_ingreso)
     r.add_get("/cambios", historial_cambios)
     r.add_put("/catalogo/{placa}", guardar_unidad)
     r.add_delete("/catalogo/{placa}", borrar_unidad)

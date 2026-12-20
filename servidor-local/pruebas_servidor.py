@@ -2590,3 +2590,152 @@ class EsquemaAnterior(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Roles(AioHTTPTestCase):
+    """v0.43 (SEG-10 y CAT-09, decidido por el dueño el 2026-12-20): la clave de siempre es el administrador; cada vendedor
+    tiene la suya, que el administrador crea y revoca. El vendedor agrega vehículos y fotos, cambia precios y marca
+    reservado o vendido; lo demás (quitar, papelera, unir, datos, vendedores e ingresos) es solo del administrador."""
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        app = s.crear_app(Path(self.tmp.name))
+        self.clave = app[s.CLAVE_ACCESO]
+        self.alm = app[s.CLAVE_APP]
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.tmp.cleanup()
+
+    def h(self, clave=None):
+        return {"X-Clave": clave or self.clave, "Origin": "https://zeuspyec.github.io"}
+
+    async def vendedor(self, nombre="Juan Pérez"):
+        r = await self.client.post("/catalogo/vendedores", json={"nombre": nombre}, headers=self.h())
+        self.assertEqual(r.status, 200, await r.text())
+        d = await r.json()
+        return d["vendedor"], d["clave"]
+
+    async def test_quien_soy_y_la_clave_solo_se_guarda_como_huella(self):
+        self.assertEqual(await (await self.client.get("/catalogo/yo", headers=self.h())).json(), {"rol": "admin", "nombre": "Administrador"})
+        v, clave = await self.vendedor()
+        self.assertTrue(clave.startswith("v-") and len(clave) > 20)
+        self.assertEqual(await (await self.client.get("/catalogo/yo", headers=self.h(clave))).json(), {"rol": "vendedor", "nombre": "Juan Pérez"})
+        guardado = self.alm.db.execute("SELECT * FROM vendedores").fetchall()
+        self.assertNotIn(clave, json.dumps(guardado))  # la clave no queda en la base: solo su huella
+        lista = await (await self.client.get("/catalogo/vendedores", headers=self.h())).json()
+        self.assertEqual([(x["nombre"], x["revocado"]) for x in lista], [("Juan Pérez", None)])
+        self.assertNotIn("huella", lista[0])
+        # Nombre repetido (activo) o vacío: no
+        self.assertEqual((await self.client.post("/catalogo/vendedores", json={"nombre": "juan  pérez"}, headers=self.h())).status, 409)
+        for malo in ("", "1", "<script>", "x" * 41):
+            self.assertEqual((await self.client.post("/catalogo/vendedores", json={"nombre": malo}, headers=self.h())).status, 400, malo)
+
+    async def test_lo_que_puede_y_no_puede_un_vendedor(self):
+        _, clave = await self.vendedor()
+        hv = self.h(clave)
+        # Puede: agregar, cambiar precio, marcar reservado y vendido
+        r = await self.client.put("/catalogo/PRB0123", json={"placa": "PRB0123", "precio": 5000}, headers=hv)
+        self.assertEqual(r.status, 200)
+        for cambio in ({"precio": 4800}, {"estado": "reservado"}, {"estado": "vendido"}):
+            u = self.alm.unidad("PRB0123")
+            r = await self.client.put("/catalogo/PRB0123", json={**u, **cambio}, headers=hv)
+            self.assertEqual(r.status, 200, cambio)
+        self.assertEqual(self.alm.unidad("PRB0123")["estado"], "vendido")
+        self.assertEqual((await self.client.get("/catalogo", headers=hv)).status, 200)
+        # No puede: quitar, papelera, unir, datos, vendedores, ingresos
+        prohibidos = [("delete", "/catalogo/PRB0123", None), ("get", "/catalogo/papelera", None), ("post", "/catalogo/papelera/PRB0123", {"quitado": "x"}),
+                      ("get", "/catalogo/revision", None), ("post", "/catalogo/unir", {"de": "PRB123", "a": "PRB0123", "confirmado": True}),
+                      ("get", "/catalogo/datos/indicadores", None), ("get", "/catalogo/datos/exportar?formato=json", None),
+                      ("get", "/catalogo/vendedores", None), ("post", "/catalogo/vendedores", {"nombre": "Otro"}),
+                      ("delete", "/catalogo/vendedores/" + "a" * 32, None), ("get", "/catalogo/ingresos", None),
+                      ("put", "/catalogo/ingresos/PRB0123", {"forma": "compra"})]
+        for metodo, ruta, cuerpo in prohibidos:
+            r = await getattr(self.client, metodo)(ruta, json=cuerpo, headers=hv)
+            self.assertEqual(r.status, 403, ruta)
+            self.assertEqual((await r.json())["error"], "Solo el administrador puede hacer esto.")
+        self.assertIsNotNone(self.alm.unidad("PRB0123"))  # no se quitó
+        # El administrador sí puede
+        self.assertEqual((await self.client.get("/catalogo/datos/indicadores", headers=self.h())).status, 200)
+
+    async def test_revocar_corta_al_instante_incluso_la_conexion_en_vivo(self):
+        v, clave = await self.vendedor()
+        ws = await self.client.ws_connect("/ws")
+        await ws.send_json({"tipo": "clave", "clave": clave})
+        self.assertEqual((await ws.receive_json())["tipo"], "hola")
+        r = await self.client.delete(f"/catalogo/vendedores/{v['id']}", headers=self.h())
+        self.assertEqual(r.status, 200)
+        msg = await ws.receive(timeout=5)
+        self.assertIn(msg.type.name, ("CLOSE", "CLOSED", "CLOSING"))
+        self.assertEqual((await self.client.get("/catalogo", headers=self.h(clave))).status, 401)
+        self.assertEqual((await self.client.delete(f"/catalogo/vendedores/{v['id']}", headers=self.h())).status, 404)  # ya revocado
+        lista = await (await self.client.get("/catalogo/vendedores", headers=self.h())).json()
+        self.assertTrue(lista[0]["revocado"])
+        # Puede volver a crearse con el mismo nombre (otra clave); la vieja sigue sin servir
+        _, nueva = await self.vendedor()
+        self.assertNotEqual(nueva, clave)
+        self.assertEqual((await self.client.get("/catalogo", headers=self.h(clave))).status, 401)
+
+    async def test_la_bitacora_dice_quien_hizo_cada_cambio(self):
+        _, clave = await self.vendedor("María")
+        await self.client.put("/catalogo/PRB0123", json={"placa": "PRB0123", "precio": 5000}, headers=self.h(clave))
+        await self.client.put("/catalogo/PRB0123", json={**self.alm.unidad("PRB0123"), "precio": 4500}, headers=self.h())
+        filas = self.alm.db.execute("SELECT tipo, usuario FROM eventos WHERE placa='PRB0123' ORDER BY id").fetchall()
+        self.assertIn(("alta", "María"), filas)
+        self.assertIn(("precio", "Administrador"), filas)
+        r = await self.client.get("/catalogo/datos/exportar?formato=json&conjunto=eventos", headers=self.h())
+        self.assertIn("María", await r.text())
+
+    async def test_ingresos_privados_y_pago_al_dueno_a_los_40_dias(self):
+        from datetime import date, timedelta
+        _, clave = await self.vendedor()
+        await self.client.put("/catalogo/PRB0123", json={"placa": "PRB0123", "precio": 5000}, headers=self.h())
+        ing = {"forma": "consignacion", "comision": 300, "adelanto": 500, "dueno": "Carlos", "telefonoDueno": "0991234567", "notas": "llaves en oficina"}
+        r = await self.client.put("/catalogo/ingresos/PRB0123", json=ing, headers=self.h())
+        self.assertEqual(r.status, 200, await r.text())
+        # Reglas: comisión hasta $300, cada forma con sus datos, placa válida
+        for malo in ({"forma": "regalo"}, {**ing, "comision": 301}, {"forma": "compra", "comision": 100},
+                     {"forma": "parte-de-pago", "placaCambio": "X"}, {**ing, "adelanto": -1}, {**ing, "devolucion": "si"}):
+            self.assertEqual((await self.client.put("/catalogo/ingresos/PRB0123", json=malo, headers=self.h())).status, 400, malo)
+        self.assertEqual((await self.client.put("/catalogo/ingresos/NOE0000", json=ing, headers=self.h())).status, 404)
+        # Nunca en el catálogo que ve el equipo (ni el vendedor ni el administrador lo reciben ahí)
+        for clave_ in (clave, self.clave):
+            self.assertNotIn("consignacion", await (await self.client.get("/catalogo", headers=self.h(clave_))).text())
+        # Se vende: toca pagar al dueño a los 40 días, el precio menos la comisión y el adelanto
+        await self.client.put("/catalogo/PRB0123", json={**self.alm.unidad("PRB0123"), "estado": "vendido"}, headers=self.h(clave))
+        d = await (await self.client.get("/catalogo/ingresos", headers=self.h())).json()
+        self.assertEqual(d["ingresos"]["PRB0123"]["dueno"], "Carlos")
+        p = d["pagos"][0]
+        hoy = date.fromisoformat(p["vendido"])
+        self.assertEqual(p["pagarEl"], (hoy + timedelta(days=40)).isoformat())
+        self.assertEqual((p["aPagar"], p["pagado"]), (4200, None))
+        await self.client.put("/catalogo/ingresos/PRB0123", json={**ing, "pagadoAlDueno": hoy.isoformat()}, headers=self.h())
+        self.assertEqual((await (await self.client.get("/catalogo/ingresos", headers=self.h())).json())["pagos"][0]["pagado"], hoy.isoformat())
+        # Parte de pago: placa del recibido normalizada; la bitácora guarda cada cambio con quién lo hizo
+        r = await self.client.put("/catalogo/ingresos/PRB0123", json={"forma": "parte-de-pago", "placaCambio": "abc-1234", "diferencia": 2000, "devolucion": True}, headers=self.h())
+        self.assertEqual((await r.json())["ingreso"]["placaCambio"], "ABC1234")
+        campos = {c for (c,) in self.alm.db.execute("SELECT campo FROM eventos WHERE tipo='ingreso' AND usuario='Administrador'")}
+        self.assertTrue({"forma", "comision", "placaCambio", "devolucion"} <= campos)
+        # Vacío: se quita
+        self.assertIsNone((await (await self.client.put("/catalogo/ingresos/PRB0123", json={}, headers=self.h())).json())["ingreso"])
+        self.assertEqual((await (await self.client.get("/catalogo/ingresos", headers=self.h())).json())["ingresos"], {})
+
+    async def test_la_bitacora_de_antes_de_los_roles_se_actualiza_sin_perder_nada(self):
+        """La base del teléfono-servidor ya tiene bitácora sin «usuario»: al arrancar la 1.12 se agrega la columna y lo
+        anterior queda intacto (sin quién: entonces solo existía la clave del negocio)."""
+        carpeta = Path(self.tmp.name) / "vieja"
+        carpeta.mkdir()
+        app = s.crear_app(carpeta)
+        db = app[s.CLAVE_APP].db
+        s.datos.registrar(db, "alta", placa="OLD0001", campo="precio", despues=1000)
+        db.execute("ALTER TABLE eventos DROP COLUMN usuario")  # así era antes de los roles
+        db.commit()
+        antes = db.execute("SELECT COUNT(*) FROM eventos").fetchone()[0]
+        db.close()
+        app2 = s.crear_app(carpeta)
+        db2 = app2[s.CLAVE_APP].db
+        self.assertIn("usuario", {c[1] for c in db2.execute("PRAGMA table_info(eventos)")})
+        self.assertEqual(db2.execute("SELECT COUNT(*) FROM eventos").fetchone()[0], antes)
+        self.assertEqual(db2.execute("SELECT usuario FROM eventos WHERE placa='OLD0001'").fetchone(), (None,))
+        db2.close()

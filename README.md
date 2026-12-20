@@ -5,7 +5,7 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
 
 **Usar ahora:** https://zeuspyec.github.io/AutoPublicador/ (pensada para el celular)
 
-![Versión](https://img.shields.io/badge/app-0.42.1-0b1f5c) ![Servidor del teléfono](https://img.shields.io/badge/servidor-1.11.4-0b1f5c) ![Contrato](https://img.shields.io/badge/contrato-6-0b1f5c) ![Licencia MIT](https://img.shields.io/badge/licencia-MIT-ffd400)
+![Versión](https://img.shields.io/badge/app-0.43.0-0b1f5c) ![Servidor del teléfono](https://img.shields.io/badge/servidor-1.12.0-0b1f5c) ![Contrato](https://img.shields.io/badge/contrato-7-0b1f5c) ![Licencia MIT](https://img.shields.io/badge/licencia-MIT-ffd400)
 
 | Publicar en segundos | Consulta de placas | Catálogo: carros y motos | Sin señal, sin perder nada |
 |---|---|---|---|
@@ -56,8 +56,10 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
 Con el servidor de la carpeta [`servidor-local`](servidor-local/) el catálogo y las fotos se comparten **en tiempo
 real** entre todos los teléfonos del equipo y las consultas incluyen la AMT de Quito. Puede correr en una PC o en un
 **teléfono Android 24/7** (ver [ServidorMovil](https://github.com/zeuspyEC/ServidorMovil)). En el teléfono,
-`autopublicador estado` muestra el **enlace del equipo**: quien lo abre queda conectado al catálogo compartido sin
-configurar nada.
+`autopublicador estado` muestra el **enlace del administrador** (el dueño): quien lo abre queda conectado al catálogo
+compartido sin configurar nada. Desde v0.43 cada **vendedor** tiene su propio enlace, que el administrador crea y revoca en
+el catálogo («Vendedores»): agrega vehículos y fotos, cambia precios y marca reservado o vendido; lo demás (quitar, datos,
+cómo ingresó cada vehículo y los pagos a dueños) es solo del administrador.
 
 | Pasar lo de cada teléfono al servidor (sin duplicar) y revisar duplicados | Respaldos y recuperación (panel del servidor) |
 |---|---|
@@ -103,8 +105,8 @@ documenta [ServidorMovil](https://github.com/zeuspyEC/ServidorMovil); este repos
 
 | Pieza | Versión | Dónde corre |
 |---|---|---|
-| App | 0.42.1 (`package.json`) | GitHub Pages; `version.txt` dice qué commit está publicado |
-| Servidor del negocio | 1.11.4 (`servidor-local/servidor.py`) · contrato 6 | Galaxy S7 (Termux), detrás de la puerta de Cloudflare |
+| App | 0.43.0 (`package.json`) | GitHub Pages; `version.txt` dice qué commit está publicado |
+| Servidor del negocio | 1.12.0 (`servidor-local/servidor.py`) · contrato 7 | Galaxy S7 (Termux), detrás de la puerta de Cloudflare |
 | Puerta y consulta de placas | `servidor/` | Cloudflare Workers |
 
 Qué se comprobó, qué falta y en qué quedó cada trabajo: [`CONTEXTO.md` §0](CONTEXTO.md) y la bitácora (§11).

@@ -142,3 +142,41 @@ export async function probarServidor(c: ConfigServidor): Promise<{ salud?: Salud
     return { error: 'No se pudo conectar. Revisa que el servidor esté encendido y la dirección.' }
   }
 }
+
+// ── Roles (v0.43, SEG-10) ── La clave de siempre es la del administrador (el dueño); cada vendedor entra con la suya, que
+// el administrador crea y revoca en el catálogo («Vendedores»). El servidor es quien decide qué puede hacer cada uno; la app
+// solo esconde lo que no le toca. Sin servidor (catálogo solo en este teléfono) no hay roles: el teléfono es del dueño.
+export type Rol = 'admin' | 'vendedor'
+export interface Identidad { rol: Rol; nombre: string }
+const CLAVE_ROL = 'ap.servidor.rol'
+const marcaDe = (c: ConfigServidor) => c.clave.slice(-8) // para no usar el rol guardado de OTRA clave
+
+/** El rol que se supo la última vez con esta clave (sirve sin conexión); null si no se sabe. */
+export function identidadGuardada(c: ConfigServidor | null = configServidor()): Identidad | null {
+  const g = leerJson<(Identidad & { de: string }) | null>(CLAVE_ROL, null)
+  return c && g && g.de === marcaDe(c) && (g.rol === 'admin' || g.rol === 'vendedor') ? { rol: g.rol, nombre: g.nombre } : null
+}
+
+/** Pregunta al servidor con qué rol entra esta clave y lo guarda. Un servidor anterior a los roles (sin /catalogo/yo)
+ *  solo tiene la clave del negocio: es el administrador. */
+export async function pedirIdentidad(c: ConfigServidor): Promise<Identidad> {
+  let i: Identidad
+  try {
+    const r = await pedirJson<Partial<Identidad>>(c, '/catalogo/yo', {}, 20000)
+    // Algo que no es la respuesta del servidor (un portal del Wi-Fi, datos dañados) no cambia el rol que ya se sabía
+    if ((r.rol !== 'admin' && r.rol !== 'vendedor') || typeof r.nombre !== 'string') throw new Error(SIN_RESPUESTA)
+    i = { rol: r.rol, nombre: r.nombre }
+  } catch (e) {
+    if (!/respondió 404/.test((e as Error).message)) throw e
+    i = { rol: 'admin', nombre: 'Administrador' }
+  }
+  guardarJson(CLAVE_ROL, { ...i, de: marcaDe(c) })
+  return i
+}
+
+/** Enlace de un vendedor: el mismo del administrador con la clave del vendedor (por la dirección fija del negocio, o por
+ *  el propio servidor si así está conectado este teléfono). */
+export function enlaceVendedor(c: ConfigServidor, clave: string): string {
+  const base = c.url === SERVIDOR_PLACAS ? 'https://zeuspyec.github.io/AutoPublicador/catalogo/' : `${c.url}/AutoPublicador/catalogo/`
+  return `${base}#clave=${encodeURIComponent(clave)}`
+}
