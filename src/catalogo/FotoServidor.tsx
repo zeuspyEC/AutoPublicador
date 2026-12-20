@@ -48,6 +48,26 @@ function soltarTurno() {
 }
 
 /**
+ * La misma foto, pero como archivo (para dibujarla en otra imagen: las fotos con precio de la publicación general). Usa
+ * los mismos turnos que las fotos de la pantalla, el tamaño justo (`?lado=`, guardado en el teléfono por public/sw.js) y
+ * los mismos reintentos (a los 2, 4 y 8 s); un pedido colgado se corta a los 20 s.
+ */
+export async function traerFoto(src: string, lado: number): Promise<Blob> {
+  const base = fotoAlTamano(src, lado)
+  for (let intento = 0; ; intento++) {
+    await pedirTurno(null)
+    try {
+      const r = await fetch(intento ? `${base}${base.includes('?') ? '&' : '?'}reintento=${intento}` : base, { mode: 'cors', signal: AbortSignal.timeout(TURNO_MAXIMO_MS) })
+      if (!r.ok) throw new Error(`el servidor respondió ${r.status}`)
+      return await r.blob()
+    } catch (e) {
+      if (intento >= REINTENTOS) throw e
+    } finally { soltarTurno() }
+    await new Promise((ok) => setTimeout(ok, 2000 * 2 ** intento))
+  }
+}
+
+/**
  * `lado`: lado corto que se pide al servidor, en px. `'medir'`: el doble del lado mayor del recuadro donde va (las hojas del
  * PDF se dibujan al doble: así son los mismos píxeles y al hacer zoom no hay diferencia).
  * `encuadre` (con `ancho` y `alto` de la foto original): el vehículo queda entero y centrado en el recuadro (objetos.ts:

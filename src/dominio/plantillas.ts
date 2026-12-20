@@ -824,7 +824,8 @@ export function feria(c: ContextoFeria): { titulos: Variante[]; descripciones: V
       { id: 'feria-completa', nombre: 'Feria completa', texto: completa },
       { id: 'feria-remate', nombre: 'Remate: contacto primero', texto: remate },
       { id: 'feria-corta', nombre: 'Corta', texto: corta },
-    ].map((d) => ({ ...d, texto: d.texto.replace(/\n{3,}/g, '\n\n').trim() })),
+    // Regla de todas las descripciones (CONTEXTO §6): el teléfono al inicio y al final
+    ].map((d) => ({ ...d, texto: `${telefono ? `📲 ${nombre ? `${nombre}: ` : ''}${telefono}\n\n` : ''}${d.texto}`.replace(/\n{3,}/g, '\n\n').trim() })),
   }
 }
 

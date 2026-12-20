@@ -107,7 +107,11 @@ describe('feria de vehículos: publicación general con todos los disponibles', 
     expect(c).toContain('🚫 NO DAMOS FINANCIAMIENTO.')
     for (const x of d) {
       expect(tieneNumeroLimpio(x.texto), x.id).toBe(false)
-      expect(x.texto, x.id).toContain('0987.654.321')
+      // Como todas las descripciones: el teléfono al inicio y al final
+      expect(x.texto.split('\n')[0], x.id).toBe('📲 Juan Pérez: 0987.654.321')
+      expect(x.texto.split('\n')[1], x.id).toBe('')
+      expect(x.texto.trim().split('\n').at(-1), x.id).toMatch(/0987\.654\.321|📍/)
+      expect(x.texto.split('0987.654.321').length - 1, x.id).toBeGreaterThanOrEqual(2)
       expect(x.texto, x.id).not.toMatch(/undefined|null|NaN|\n{3,}/)
     }
   })

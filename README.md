@@ -23,8 +23,8 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
 4. **General** (pestaña): una sola publicación con **todos** los disponibles del catálogo, la **feria de carros** (por
    defecto) o la **feria de motos**: títulos de feria, la lista «modelo · motor · año ➜ precio» y la invitación a
    escribirte por el catálogo completo. **Fotos con precio**: la foto principal de cada uno con el marco de Tu Primer
-   Carro, el precio y tu número, lista para subir. **Responder a un cliente**: con su presupuesto arma el mensaje de
-   WhatsApp con lo que le alcanza.
+   Carro, el precio y tu número: se preparan solas, quedan guardadas (solo se rehacen las que cambian) y se descargan
+   todas, cada una aparte.
 
 **2. [Consulta de placas](https://zeuspyec.github.io/AutoPublicador/placas/)**
 1. Escribe la placa (`PBA1234`, motos `IA123B`).

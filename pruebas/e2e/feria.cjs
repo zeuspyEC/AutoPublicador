@@ -1,7 +1,7 @@
 // Publicación general (pestaña «General» de AutoPublicador): la feria de carros (por defecto) o de motos con TODOS los
 // disponibles del catálogo (títulos, descripción con el listado modelo · motor · año ➜ precio y el contacto de siempre),
-// las fotos con precio (1080 × 1350, marco de Tu Primer Carro), las fotos sin marco y la respuesta a un cliente según su
-// presupuesto. También el enlace desde el catálogo y el aviso de vehículos sin foto antes del PDF (CAT-02). Catálogo de
+// las fotos con precio (1080 × 1350, marco de Tu Primer Carro: se preparan solas, se guardan y solo se rehacen las que
+// cambian) y las fotos sin marco, descargadas una por una. También el enlace desde el catálogo y el aviso de vehículos sin foto antes del PDF (CAT-02). Catálogo de
 // prueba en este teléfono (placas inventadas, sin consultar fuentes).   node pruebas/e2e/feria.cjs [--url ...]
 const fs = require('fs')
 const path = require('path')
@@ -75,6 +75,7 @@ const jpeg = (f) => { const b = fs.readFileSync(f); return b[0] === 0xff && b[1]
     exigir(desc.includes('ESTOS SON ALGUNOS DE LOS VEHÍCULOS QUE DISPONEMOS AHORA MISMO:\n🚗 Kia Rio 1.4L 2016 ➜ $11.500 (antes $12.500)\n🛻 Toyota Hilux 2.5L 2014 ➜ $28.500\n'),
       'el listado: modelo, motor y año con el precio a la derecha, de menor a mayor, solo carros y camionetas')
     exigir(!/Sail|Forsa|Yamaha|TST000|TS003A/.test(desc), 'ni el reservado, ni el vendido, ni la moto, ni ninguna placa')
+    exigir(desc.startsWith('📲 Vendedor de Prueba: 0987.654.321\n\n') && desc.trim().endsWith('📲 0987.654.321'), 'el teléfono al inicio y al final, como en todas las descripciones')
     exigir(desc.includes('Escríbeme directo al WhatsApp y te lo envío: 0987.654.321') && desc.includes('📍 UBICACIÓN: Sector El Inca (Norte de Quito)') && desc.includes('👨‍💼 ASESOR: VENDEDOR DE PRUEBA') && desc.includes('⏰ HORARIO: Todos los días de 08:30 a 17:30'),
       'pide que escriban por el catálogo completo y cierra con el contacto de siempre (sector, horario, asesor)')
 
@@ -98,36 +99,38 @@ const jpeg = (f) => { const b = fs.readFileSync(f); return b[0] === 0xff && b[1]
     exigir((await p.$eval('.clase-feria .pestana[aria-checked=true]', (x) => x.textContent)) === 'Motos (1)', 'la elección (Motos) se recuerda al volver')
     await pulsar('.clase-feria .pestana', 'Carros')
 
-    // Fotos con precio: sin menú de compartir (computadora) se descargan; en el celular se comparten juntas (no se prueba aquí)
+    // Fotos con precio: se preparan solas al abrir la pestaña y se descargan una por una (sin comprimido)
     const cdp = await p.createCDPSession()
     await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: descargas })
     await p.evaluate(() => { navigator.canShare = () => false })
-    await esperar(() => [...document.querySelectorAll('.feria button')].some((x) => x.textContent === 'Fotos con precio (2)'))
-    await pulsar('.feria button', 'Fotos con precio')
-    await esperar(() => /Listo: 2 fotos con precio/.test(document.querySelector('.feria .aviso')?.textContent ?? ''), undefined, 60000)
+    await esperar(() => document.querySelector('.estado-fotos-precio')?.textContent === '2 de 2 listas.', undefined, 60000)
     const medidas = await p.$$eval('.fotos-precio img', (x) => Promise.all(x.map((i) => i.decode().then(() => `${i.naturalWidth}x${i.naturalHeight}`))))
-    exigir(medidas.join() === '1080x1350,1080x1350', `las 2 fotos con precio quedan a la vista en 1080 × 1350: ${medidas.join(', ')}`)
+    exigir(medidas.join() === '1080x1350,1080x1350', `las 2 fotos con precio se preparan solas, en 1080 × 1350: ${medidas.join(', ')}`)
+    await pulsar('.feria button', 'Descargar las 2 fotos con precio')
+    await esperar(() => /Listo: 2 fotos con precio descargadas/.test(document.querySelector('.feria .aviso')?.textContent ?? ''), undefined, 30000)
     await esperar(() => false, undefined, 2000)
     const conPrecio = bajadas(/^precio-.*\.jpg$/)
-    exigir(conPrecio.length === 2 && /^precio-01-Kia/.test(conPrecio[0]) && /^precio-02-Toyota/.test(conPrecio[1]) && conPrecio.every((f) => jpeg(path.join(descargas, f))), `fotos con precio descargadas (JPEG), en el orden de la lista: ${conPrecio.join(', ')}`)
-    await pulsar('.feria button', 'Fotos sin marco')
+    exigir(conPrecio.length === 2 && /^precio-01-Kia/.test(conPrecio[0]) && /^precio-02-Toyota/.test(conPrecio[1]) && conPrecio.every((f) => jpeg(path.join(descargas, f))), `cada foto con precio se descarga aparte (JPEG), en el orden de la lista: ${conPrecio.join(', ')}`)
+    await pulsar('.feria button', 'Descargar las fotos sin marco')
     await esperar(() => /Listo: 2 fotos descargadas/.test(document.querySelector('.feria .aviso')?.textContent ?? ''), undefined, 30000)
     await esperar(() => false, undefined, 2000)
     const sinMarco = bajadas(/^feria-/)
     exigir(sinMarco.length === 2 && /^feria-01-Kia/.test(sinMarco[0]) && /^feria-02-Toyota/.test(sinMarco[1]) && sinMarco.every((f) => fs.statSync(path.join(descargas, f)).size > 10000), `fotos sin marco: ${sinMarco.join(', ')}`)
 
-    // Responder a un cliente según su presupuesto (busca en carros y motos)
-    const escribir = async (etiqueta, texto) => { const h = await p.evaluateHandle((t) => [...document.querySelectorAll('.campos-cliente label')].find((x) => x.textContent.startsWith(t)).querySelector('input'), etiqueta); await h.asElement().type(texto) }
-    await escribir('Presupuesto', '12000')
-    await escribir('Nombre', 'maría josé')
-    await escribir('Su WhatsApp', '0991234567')
-    await esperar(() => document.querySelector('.responder-cliente .texto-feria')?.textContent.includes('$12.000'))
-    const msg = await p.$eval('.responder-cliente .texto-feria', (x) => x.textContent)
-    console.log('    ' + msg.split('\n').join('\n    '))
-    exigir(msg.startsWith('¡Hola María! 👋') && msg.includes('Con un presupuesto de *$12.000* tengo estas opciones para ti:\n🚗 Kia Rio 1.4L 2016 ➜ $11.500 (antes $12.500)\n🏍️ Yamaha FZ 150 cc 2020 ➜ $2.300') && !/Hilux|Sail|Forsa/.test(msg) && /📲 0987\.654\.321$/.test(msg),
-      'la respuesta lista lo que le alcanza, del más cercano al presupuesto hacia abajo, y cierra con el contacto')
-    const enlace = await p.$eval('.responder-cliente a.boton', (x) => [x.textContent, x.href])
-    exigir(enlace[0] === 'Abrir su chat de WhatsApp' && enlace[1].startsWith('https://wa.me/593991234567?text=') && decodeURIComponent(enlace[1].split('text=')[1]) === msg, 'abre el chat del cliente con el mensaje listo')
+    // Quedan guardadas en el teléfono (las 2 de carros y la de la moto): al cambiar el precio de uno, solo esa se vuelve a dibujar
+    const guardadas = () => p.evaluate(() => new Promise((ok) => {
+      const r = indexedDB.open('ap.pdf', 1)
+      r.onsuccess = () => { const q = r.result.transaction('hojas').objectStore('hojas').getAllKeys(); q.onsuccess = () => ok(q.result.filter((k) => String(k).startsWith('img:'))) }
+      r.onerror = () => ok([])
+    }))
+    const antes = await guardadas()
+    await p.evaluate(() => { const u = JSON.parse(localStorage.getItem('ap.catalogo')); u.find((x) => x.placa === 'TST0002').precio = 11000; localStorage.setItem('ap.catalogo', JSON.stringify(u)) })
+    await p.reload({ waitUntil: 'networkidle0' })
+    await esperar(() => document.querySelector('.estado-fotos-precio')?.textContent === '2 de 2 listas.', undefined, 60000)
+    const despues = await guardadas()
+    const nuevas = despues.filter((k) => !antes.includes(k))
+    exigir(antes.length === 3 && despues.length === 4 && nuevas.length === 1 && (await p.$eval('.feria .texto-feria', (x) => x.textContent)).includes('Kia Rio 1.4L 2016 ➜ $11.000'),
+      `guardadas en el teléfono; con otro precio solo se rehace esa (antes ${antes.length}, después ${despues.length}, nuevas ${nuevas.length})`)
 
     await p.$eval('.feria', (x) => x.scrollIntoView()); await p.screenshot({ path: path.join(SALIDA, 'feria.png'), fullPage: true })
     exigir(await p.evaluate(() => Math.max(document.documentElement.scrollWidth, innerWidth) <= 391 && [...document.querySelectorAll('.barra nav button')].every((x) => x.getBoundingClientRect().right <= innerWidth)) && !errores.length,

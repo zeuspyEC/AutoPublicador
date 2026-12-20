@@ -65,8 +65,10 @@ let cola: Promise<unknown> = Promise.resolve() // se dibuja de una hoja a la vez
 let fuentesIncrustadas: Promise<string> | null = null
 
 /** Huella del contenido de la hoja (cyrb53 sobre su HTML): la misma huella = el mismo dibujo. */
-function huella(hoja: HTMLElement): string {
-  const t = __VERSION__ + sinDireccionesTemporales(hoja.outerHTML) // con la versión: un cambio solo de estilos no reusa dibujos viejos
+const huella = (hoja: HTMLElement) => huellaTexto(sinDireccionesTemporales(hoja.outerHTML))
+/** cyrb53 de un texto, con la versión de la app: un cambio solo de estilos o de dibujo no reusa dibujos viejos. */
+export function huellaTexto(texto: string): string {
+  const t = __VERSION__ + texto
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57
   for (let i = 0; i < t.length; i++) {
     const c = t.charCodeAt(i)
@@ -123,7 +125,7 @@ async function leerDeDisco(firma: string): Promise<HojaDibujada | undefined> {
   if (Date.now() - r.usado > 86400000) void enDisco('readwrite', (s) => s.put({ ...r, usado: Date.now() })) // como mucho una vez al día
   return r.d
 }
-async function guardarEnDisco(firma: string, d: HojaDibujada) {
+async function guardarEnDisco(firma: string, d: unknown) {
   await enDisco('readwrite', (s) => s.put({ k: firma, d, usado: Date.now() }))
   const n = await enDisco<number>('readonly', (s) => s.count())
   if (n && n > MAX_DISCO) {
@@ -134,6 +136,18 @@ async function guardarEnDisco(firma: string, d: HojaDibujada) {
     })
   }
 }
+
+/**
+ * Otras imágenes armadas en el teléfono (las fotos con precio de la publicación general) en el mismo almacén que las hojas,
+ * con el mismo límite y orden por uso. La clave lleva un prefijo propio: nunca coincide con la huella de una hoja.
+ */
+export async function leerImagenGuardada(clave: string): Promise<Blob | undefined> {
+  const r = await enDisco<{ k: string; d: unknown; usado: number }>('readonly', (s) => s.get(`img:${clave}`))
+  if (!(r?.d instanceof Blob)) return undefined
+  if (Date.now() - r.usado > 86400000) void enDisco('readwrite', (s) => s.put({ ...r, usado: Date.now() }))
+  return r.d
+}
+export const guardarImagen = (clave: string, b: Blob) => guardarEnDisco(`img:${clave}`, b)
 
 /** ¿Esta hoja ya está dibujada tal como se ve ahora? (en memoria) */
 export const hojaLista = (hoja: HTMLElement) => listas.has(huella(hoja))
@@ -441,7 +455,7 @@ function iniciarDibujo(hoja: HTMLElement): Promise<Paso> {
   })
 }
 
-const respiro = () => new Promise<void>((ok) => {
+export const respiro = () => new Promise<void>((ok) => {
   const w = window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void }
   if (w.requestIdleCallback) w.requestIdleCallback(() => ok(), { timeout: 150 }); else setTimeout(ok, 30)
 })

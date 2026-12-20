@@ -1,15 +1,18 @@
 // Foto con precio: la foto principal de un vehículo dentro de un marco de Tu Primer Carro (logo, nombre, año, precio y
 // el teléfono para más información), lista para subir a Facebook. Colores y letras de la marca (los del PDF y la app):
-// azul marino, amarillo y Barlow Condensed en cursiva gruesa. El vehículo siempre se ve ENTERO: nada lo tapa salvo el
-// logo pequeño en una esquina y el nombre sobre un degradado en la parte baja.
+// azul marino, amarillo y Barlow Condensed en cursiva gruesa. El vehículo siempre se ve ENTERO (el encuadre del PDF):
+// solo el nombre va encima, sobre un degradado en la parte baja de la foto.
 // Se dibuja en un lienzo del navegador, sin servicios externos.
 import { LOGO } from './marca'
+import type { Recorte } from './objetos'
 
 export const ANCHO_TARJETA = 1080
 export const ALTO_TARJETA = 1350 // 4:5, el formato vertical que Facebook muestra más grande en el celular
 
 export interface DatosTarjeta {
   foto: Blob
+  /** Parte de la foto que se muestra (fracciones; `recorteFoto` con el encuadre del servidor). Sin él, centrada. */
+  recorte?: Recorte | null
   nombre: string // «Kia Rio 1.4L»
   anio: string
   detalles: string[] // «85.000 km», «Manual»
@@ -54,18 +57,19 @@ function placaLogo(ctx: Ctx, marca: ImageBitmap, x: number, y: number, alto: num
   return ancho
 }
 
-/** La foto ENTERA y centrada en su recuadro; lo que sobra se llena con la misma foto ampliada y desenfocada. */
-function zonaFoto(ctx: Ctx, foto: ImageBitmap, x: number, y: number, w: number, h: number, r = 28, borde = true) {
-  ctx.save(); redondo(ctx, x, y, w, h, r); ctx.clip()
-  const cubre = Math.max(w / foto.width, h / foto.height)
-  // Si llenar el recuadro recorta poco (menos del 12 %), se llena; si no, la foto va entera con el relleno desenfocado
-  const cabe = cubre / Math.min(w / foto.width, h / foto.height) < 1.12 ? cubre : Math.min(w / foto.width, h / foto.height)
-  ctx.filter = 'blur(28px) brightness(0.7)'
-  ctx.drawImage(foto, x + (w - foto.width * cubre) / 2 - 40, y + (h - foto.height * cubre) / 2 - 40, foto.width * cubre + 80, foto.height * cubre + 80)
-  ctx.filter = 'none'
-  ctx.drawImage(foto, x + (w - foto.width * cabe) / 2, y + (h - foto.height * cabe) / 2, foto.width * cabe, foto.height * cabe)
-  ctx.restore()
-  if (borde) { ctx.lineWidth = 8; ctx.strokeStyle = AMARILLO; redondo(ctx, x, y, w, h, r); ctx.stroke() }
+/** Tamaño del recuadro de la foto (lo usa también quien pide la foto, para pedirla al tamaño justo). */
+export const RECUADRO_FOTO = { ancho: ANCHO_TARJETA, alto: 900 }
+
+/**
+ * La foto llenando su recuadro con el mismo encuadre del catálogo y el PDF (`recorteFoto`: el vehículo entero y centrado);
+ * sin encuadre, centrada («cover», como las miniaturas).
+ */
+function zonaFoto(ctx: Ctx, foto: ImageBitmap, recorte: Recorte | null | undefined, x: number, y: number, w: number, h: number) {
+  const r = recorte ?? (() => {
+    const a = w / h, fa = foto.width / foto.height
+    return fa > a ? { x: (1 - a / fa) / 2, y: 0, w: a / fa, h: 1 } : { x: 0, y: (1 - fa / a) / 2, w: 1, h: fa / a }
+  })()
+  ctx.drawImage(foto, r.x * foto.width, r.y * foto.height, r.w * foto.width, r.h * foto.height, x, y, w, h)
 }
 
 /** «PRECIO NEGOCIABLE», «PRECIO» o «ANTES $12.500» tachado. */
@@ -98,12 +102,11 @@ function pie(ctx: Ctx, d: DatosTarjeta, alto = 150) {
 
 /**
  * Diseño elegido por el dueño (2026-12-20, «Portada»): cabecera delgada con el logo y «DISPONIBLE»; la foto grande de
- * borde a borde (las fotos para Marketplace son 4:3 con el vehículo centrado: solo se recortan ~60 px por lado, dentro
- * del margen del encuadre) con el nombre y el año sobre un degradado; una banda delgada con el precio en una placa
+ * borde a borde (con el encuadre del PDF) con el nombre y el año sobre un degradado; una banda delgada con el precio en una placa
  * amarilla inclinada con sombra dura (el número marino liso, como en el catálogo) y los datos al lado; y el contacto en el pie.
  */
 function portada(ctx: Ctx, d: DatosTarjeta, foto: ImageBitmap, marca: ImageBitmap) {
-  const altoCab = 112, fh = 900, altoPie = 132
+  const altoCab = 112, fh = RECUADRO_FOTO.alto, altoPie = 132
   // Cabecera
   ctx.fillStyle = PROFUNDO; ctx.fillRect(0, 0, W, altoCab)
   placaLogo(ctx, marca, M - 10, 14, altoCab - 28)
@@ -114,7 +117,7 @@ function portada(ctx: Ctx, d: DatosTarjeta, foto: ImageBitmap, marca: ImageBitma
   ctx.textBaseline = 'alphabetic'
   // Foto con el nombre y el año sobre el degradado
   const fy = altoCab
-  zonaFoto(ctx, foto, 0, fy, W, fh, 0, false)
+  zonaFoto(ctx, foto, d.recorte, 0, fy, W, fh)
   const g = ctx.createLinearGradient(0, fy + fh - 220, 0, fy + fh)
   g.addColorStop(0, 'rgba(6,14,51,0)'); g.addColorStop(1, 'rgba(6,14,51,0.9)')
   ctx.fillStyle = g; ctx.fillRect(0, fy + fh - 220, W, 220)

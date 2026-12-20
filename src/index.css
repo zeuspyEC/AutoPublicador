@@ -365,9 +365,6 @@ textarea.entrada { font-size: 1.05rem; }
   border: 1px solid var(--borde); border-radius: 12px; padding: .6rem; background: var(--fondo); margin: .4rem 0 .6rem; }
 .fotos-precio { list-style: none; padding: 0; margin: .6rem 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: .4rem; }
 .fotos-precio img { display: block; width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 8px; border: 1px solid var(--borde); }
-.campos-cliente { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: .5rem; margin: .4rem 0 .6rem; }
-.campos-cliente label { display: grid; gap: .2rem; font-size: .85rem; color: var(--texto-2); font-weight: 600; min-width: 0; }
-.campos-cliente input { min-height: 42px; width: 100%; min-width: 0; }
 .guardar { margin-top: 1.2rem; display: flex; flex-direction: column; gap: .3rem; align-items: flex-start; }
 
 /* ---------- ajustes e historial ---------- */
