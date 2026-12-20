@@ -77,6 +77,9 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
     const guardadas = async () => (await (await fetch(`${s.base}/fotos/TST0009`, { headers: h })).json()).length
     for (let n = 0; n < 50 && await guardadas() < 2; n++) await dormir(200)
     exigir(await guardadas() === 2, `una foto dañada en medio no detiene a las demás (llegaron ${await guardadas()} de 2 buenas)`)
+    // El aviso sale al terminar de preparar todas, y el servidor puede tener ya las 2 buenas: se espera hasta 5 s (PRU-18,
+    // decidido por el dueño el 2026-12-20). Tiene que salir igual, en español y con el nombre de la foto
+    await p.waitForFunction(() => /no se pudo leer/.test(document.body.innerText), { timeout: 5000, polling: 100 }).catch(() => {})
     const texto = await p.evaluate(() => document.body.innerText)
     exigir(/1 foto no se pudo leer y no se agregó \(foto-rota\.jpg\)/.test(texto) && !/could not be decoded/.test(texto), 'el aviso, en español, dice cuál no se pudo leer')
     fs.rmSync(path.dirname(rota), { recursive: true, force: true })
