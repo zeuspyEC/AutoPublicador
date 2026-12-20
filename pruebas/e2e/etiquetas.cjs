@@ -11,6 +11,8 @@ const { abrirApp, navegador, clic, placa, SALIDA, comprobar } = require('./comun
   const vista = async (n) => { await clic(p, 'nav button', n); await espera(200) }
   const textos = async () => {
     const r = await p.evaluate(async () => {
+      // Todos los títulos, no solo los ⭐ Recomendados con que abre (v0.40)
+      ;[...document.querySelectorAll('.grupos-titulo .pestana')].find((x) => x.textContent.startsWith('Todos'))?.click(); await new Promise((r) => setTimeout(r, 60))
       const o = [...document.querySelectorAll('.texto-titulo')].map((x) => x.value)
       for (const t of document.querySelectorAll('.pestanas:not(.grupos-titulo) .pestana')) { t.click(); await new Promise((r) => setTimeout(r, 60)); o.push(document.querySelector('.descripcion textarea').value) }
       return o

@@ -4,7 +4,7 @@
 import { formatearTelefono } from './telefono'
 import { aplicarCambios, type Seleccion } from './retoques'
 import { beneficiosCoherentes, contradice, faltanEn, notasCoherentes, propias, vigentes } from './etiquetas'
-import { TIPO_MOTO, UBICACION_PREDETERMINADA, type Beneficio, type Perfil, type RespuestaPropia, type Vehiculo } from './tipos'
+import { TIPO_MOTO, UBICACION_PREDETERMINADA, VEHICULO_VACIO, type Beneficio, type Perfil, type RespuestaPropia, type Vehiculo } from './tipos'
 import { dinero, miles } from './formato'
 
 export interface Variante {
@@ -12,6 +12,7 @@ export interface Variante {
   nombre: string
   texto: string
   grupo?: string // tipo de título («Remate», «Llévate»…): las variantes se muestran agrupadas
+  recomendado?: string // por qué la app lo recomienda para este vehículo («destaca el bajo kilometraje…»)
 }
 
 export interface Contexto {
@@ -95,6 +96,52 @@ export const GRUPOS_TITULO: { id: string; nombre: string }[] = [
   { id: 'pregunta', nombre: 'Pregunta' },
   { id: 'directo', nombre: 'Directo' },
   { id: 'destacado', nombre: 'Lo destacado' },
+  { id: 'ventajas', nombre: 'Con ventajas' },
+  { id: 'atencion', nombre: 'Llama la atención' },
+  { id: 'listo', nombre: 'Listo para rodar' },
+  { id: 'precio', nombre: 'Precio al frente' },
+  { id: 'anio', nombre: 'Año primero' },
+  { id: 'ideal', nombre: 'Ideal para…' },
+  { id: 'emocion', nombre: 'Estrena' },
+]
+
+/** Pestaña con las mejores opciones para este vehículo (no es un tipo de título: reúne los recomendados). */
+export const RECOMENDADOS = 'recomendados'
+/** Cuántos títulos se recomiendan (de tipos distintos, para que haya de dónde elegir). */
+export const CANTIDAD_RECOMENDADOS = 6
+
+/**
+ * Lo que mejor vende de este vehículo, de más a menos fuerte, en el texto que va en el título y en el que explica la
+ * recomendación. Solo lo que los datos afirman: nada se inventa.
+ */
+export function ventajas(c: Contexto): { titulo: string; motivo: string }[] {
+  const v = c.v
+  const r: { titulo: string; motivo: string }[] = []
+  if (bajoDePrecio(v)) r.push({ titulo: `REBAJADO ${`$${miles(String(+v.precioAnterior - +v.precio))}`}`, motivo: 'la rebaja' })
+  if (v.kilometraje && +v.kilometraje > 0 && +v.kilometraje < 100000) r.push({ titulo: `SOLO ${miles(v.kilometraje)} KM`, motivo: 'el bajo kilometraje' })
+  if (/único dueño/i.test(v.notas)) r.push({ titulo: 'ÚNICO DUEÑO', motivo: 'que es de único dueño' })
+  if (v.aTodaPrueba) r.push({ titulo: 'A TODA PRUEBA', motivo: 'que está a toda prueba' })
+  if (v.matricula) r.push({ titulo: 'PAPELES AL DÍA', motivo: 'los papeles al día' })
+  if (v.ceroMultas) r.push({ titulo: 'CERO MULTAS', motivo: 'cero multas' })
+  // Lo que el vendedor escribió en las notas y más se repite en las publicaciones de Ecuador (Marketplace, 2026-12-20)
+  for (const [re, titulo, motivo] of NOTAS_QUE_VENDEN) if (re.test(v.notas)) r.push({ titulo, motivo })
+  if (v.fullEquipo) r.push({ titulo: 'FULL EQUIPO', motivo: 'que es full equipo' })
+  else if (v.equipamiento.length) r.push({ titulo: equipoTitulo(v), motivo: 'el equipamiento' })
+  if (/autom/i.test(v.transmision)) r.push({ titulo: 'AUTOMÁTICO', motivo: 'que es automático (muy buscado)' })
+  if (/4x4/i.test(v.traccion)) r.push({ titulo: '4X4', motivo: 'el 4x4' })
+  if (ofrece(c, /entrega inmediata/i)) r.push({ titulo: 'ENTREGA INMEDIATA', motivo: 'la entrega inmediata' })
+  if (v.recibeCambio) r.push({ titulo: 'RECIBO TU AUTO O MOTO', motivo: 'que recibes su carro como parte de pago' })
+  if (v.negociable && +v.precio > 0) r.push({ titulo: 'NEGOCIABLE', motivo: 'el precio negociable' })
+  return r
+}
+
+/** Frases de las notas que dan confianza al comprador: solo salen en el título si el vendedor las escribió. */
+const NOTAS_QUE_VENDEN: [RegExp, string, string][] = [
+  [/pintura original/i, 'PINTURA ORIGINAL', 'la pintura original'],
+  [/(cero|sin|nunca) choques?|nunca choc/i, 'CERO CHOQUES', 'que no tiene choques'],
+  [/bien conservad/i, 'BIEN CONSERVADO', 'que está bien conservado'],
+  [/mantenimientos? .{0,25}(concesionari|casa comercial|agencia)/i, 'MANTENIMIENTOS DE CASA', 'los mantenimientos en concesionario'],
+  [/llantas nuevas/i, 'LLANTAS NUEVAS', 'las llantas nuevas'],
 ]
 
 /** Parte que nunca se quita al recortar el título (gancho, vehículo y precio). */
@@ -116,6 +163,9 @@ function armarTitulo(partes: Parte[], telefono: string, icono = '📲'): string 
   }
   return armar()
 }
+
+/** Palabras que en las negritas «Lo importante» quedan normales para que Facebook las encuentre al buscar. */
+export const protegidasDe = (v: Vehiculo) => [v.marca, v.modelo, v.version, v.anio]
 
 /** Precio con el formato de Ecuador: «$11.500». */
 export const precioTitulo = (v: Vehiculo) => (+v.precio > 0 ? `$${miles(v.precio)}` : '')
@@ -150,6 +200,9 @@ export function titulos(c: Contexto): (Variante & { grupo: string })[] {
   agregar('vendo', 'gancho-cambio', [v.recibeCambio ? 'VENDO//CAMBIO 🔥' : 'VENDO 🔥', fijo(N), fijo(A), M, conP((p) => p), mat, T, prueba, '💯'])
   agregar('vendo', 'explosion', [v.recibeCambio ? 'VENDO//CAMBIO 💥' : 'EN VENTA 💥', fijo(NV), fijo(A), conP((p) => p), v.matricula ? matriculaCorta(v) : '', prueba, '💯✅'])
   agregar('vendo', 'se-vende', ['SE VENDE', fijo(NV), fijo(A), conP((p) => `EN ${p}`), '✅', M, T, km])
+  // Lo más usado en Ecuador: «VENDO FLAMANTE…» y el modelo con el año al inicio (se ve aunque Marketplace corte el título)
+  agregar('vendo', 'flamante', [`VENDO FLAMANTE`, fijo(N), fijo(A), conP((p) => p), ventajas(c)[0]?.titulo, '✅'])
+  agregar('vendo', 'modelo-vendo', [fijo(`${N}${A ? ` ${A}` : ''}`), v.recibeCambio ? 'VENDO O CAMBIO 🔄' : 'VENDO 🔥', conP((p) => p), v.negociable ? 'PRECIO NEGOCIABLE' : 'PRECIO FIJO', mat], '📞')
   agregar('vendo', 'vendo-hermoso', [`${icono(v)} VENDO HERMOSO`, fijo(N), fijo(A), conP((p) => `· ${p}`), M, T, v.color ? mayus(v.color) : ''], '📞')
   if (v.recibeCambio) {
     agregar('cambio', 'recibo-auto', ['💥 RECIBO TU AUTO O MOTO 🔄', fijo(N), fijo(A), conP((p) => p), M])
@@ -184,6 +237,7 @@ export function titulos(c: Contexto): (Variante & { grupo: string })[] {
   agregar('confianza', 'traspaso', ['✅', fijo(NV), fijo(A), conP((p) => p), v.matricula ? 'PAPELES AL DÍA 📄' : '', 'LISTO PARA TRASPASO'])
   if (v.matricula) agregar('confianza', 'matricula', ['📄 MATRÍCULA', fijo(matriculaCorta(v)), '✅', fijo(N), fijo(A), conP((p) => p), v.ceroMultas ? 'CERO MULTAS' : ''])
   if (v.ceroMultas) agregar('confianza', 'cero-multas', ['✅ CERO MULTAS', fijo(NV), fijo(A), conP((p) => p), M, mat])
+  if (v.matricula) agregar('confianza', 'todo-al-dia', ['✅ TODO AL DÍA', fijo(N), fijo(A), conP((p) => p), prueba, v.ceroMultas ? 'CERO MULTAS' : ''], '💬')
   if (ofrece(c, /mec[aá]nico/i)) agregar('confianza', 'mecanico', ['🔧 TRAE TU MECÁNICO', fijo(N), fijo(A), conP((p) => p), M, '| SIN COMPROMISO'], '💬')
   agregar('equipo', 'full-equipo', ['🔥', fijo(NV), fijo(A), M, conP((p) => p), v.fullEquipo ? 'FULL EQUIPO' : '', eq ? '/ ' + eq : '', '🚗'])
   agregar('equipo', 'equipado', ['⭐', fijo(N), fijo(A), conP((p) => p), eq || (v.fullEquipo ? 'FULL EQUIPO' : T), entrega ? '| ENTREGA INMEDIATA 🔑' : ''])
@@ -202,13 +256,105 @@ export function titulos(c: Contexto): (Variante & { grupo: string })[] {
   if (/único dueño/i.test(v.notas)) agregar('destacado', 'unico-dueno', ['👤 ÚNICO DUEÑO', fijo(NV), fijo(A), conP((p) => p), M, mat, '💯'])
   if (v.aTodaPrueba) agregar('destacado', 'toda-prueba', ['💯 A TODA PRUEBA', fijo(N), fijo(A), conP((p) => p), M, T], '💬')
   if (/suv|jeep|camioneta|pickup/i.test(v.carroceria) || /4x4/i.test(v.traccion)) agregar('destacado', 'familia', ['🚙', fijo(N), fijo(A), conP((p) => p), v.traccion ? mayus(v.traccion) : '', 'IDEAL PARA LA FAMILIA Y EL CAMPO ✅', M, T])
+  // Títulos con las ventajas reales del vehículo (de la más fuerte a la menos): más comerciales y nunca inventados
+  const vs = ventajas(c).map((x) => x.titulo)
+  const [v1, v2, v3] = vs
+  const ESTE = carro === 'MOTO' ? 'ESTA' : 'ESTE'
+  if (vs.length >= 2) {
+    agregar('ventajas', 'ventajas-check', [fijo(N), fijo(A), conP((p) => p), `✅ ${v1}`, `✅ ${v2}`, v3 && `✅ ${v3}`])
+    agregar('ventajas', 'ventajas-barra', [fijo(N), fijo(A), `| ${v1}`, `| ${v2}`, conP((p) => `| ${p}`)], '📞')
+  }
+  if (vs.length) {
+    agregar('ventajas', 'ventajas-mas', [icono(v), fijo(NV), fijo(A), conP((p) => `· ${p}`), `· ${vs.slice(0, 3).join(' + ')}`])
+    agregar('ventajas', 'ventajas-estrella', ['⭐', fijo(N), fijo(A), conP((p) => p), `⭐ ${v1}`, v2 && `⭐ ${v2}`], '💬')
+  }
+  agregar('atencion', 'mira-este', [fijo(`👀 ¡MIRA ${ESTE} ${N}${A ? ` ${A}` : ''}!`), conP((p) => `POR ${p}`), v1, v2])
+  agregar('atencion', 'atencion', ['🚨 ATENCIÓN 🚨', fijo(N), fijo(A), conP((p) => `A ${p}`), v1, v2])
+  agregar('atencion', 'imperdible', ['🔥 IMPERDIBLE 🔥', fijo(NV), fijo(A), conP((p) => p), v1 && `| ${v1}`], '📞')
+  agregar('atencion', 'joyita', ['💎 JOYITA', fijo(N), fijo(A), conP((p) => p), v1, '💎'], '💬')
+  if (v.aTodaPrueba || v.matricula) {
+    agregar('listo', 'listo-rodar', ['🔑 LISTO PARA RODAR', fijo(N), fijo(A), conP((p) => p), prueba, v.matricula ? 'PAPELES AL DÍA' : ''])
+    agregar('listo', 'subete', [carro === 'MOTO' ? '🏍️ SÚBETE Y RUEDA' : '🚗 SÚBETE Y MANEJA', fijo(N), fijo(A), conP((p) => p), mat, prueba])
+    agregar('listo', 'listo-viajar', ['🛣️ LISTO PARA VIAJAR', fijo(NV), fijo(A), conP((p) => p), prueba || T], '💬')
+  }
+  if (P) {
+    agregar('precio', 'precio-grande', [fijo(`💲${P}💲`), fijo(N), fijo(A), v1, M])
+    agregar('precio', 'por-solo', [fijo(`POR SOLO ${P}`), '➡️', fijo(NV), fijo(A), v1], '📞')
+    agregar('precio', 'precio-trato-ventaja', [fijo(`${P} ${v.negociable ? 'NEGOCIABLE' : 'PRECIO FIJO'}`), fijo(`| ${N}`), fijo(A), vs.find((x) => x !== 'NEGOCIABLE'), '🤝'])
+    if (ANT) agregar('precio', 'precio-ahora', [fijo(`AHORA ${P}`), fijo(`(ANTES ${ANT})`), '🔻', fijo(N), fijo(A), v1 !== vs.find((x) => x.startsWith('REBAJADO')) ? v1 : v2])
+  }
+  if (A) {
+    agregar('anio', 'anio-modelo', [fijo(`${A} ${NV}`), conP((p) => `· ${p}`), M, T, v1])
+    agregar('anio', 'modelo-anio', [fijo(`MODELO ${A}:`), fijo(N), conP((p) => p), v1, v2], '📞')
+    if (km) agregar('anio', 'anio-km', [fijo(`${A} · ${N} · ${km}`), conP((p) => `· ${p}`), T, v.matricula ? '· PAPELES AL DÍA' : ''])
+  }
+  const uso = carro === 'MOTO' ? 'MOVERTE POR LA CIUDAD'
+    : /camioneta|pickup/i.test(v.carroceria) || /4x4/i.test(v.traccion) ? 'EL TRABAJO Y EL CAMPO'
+      : /suv|jeep|van|minivan|familiar/i.test(v.carroceria) ? 'LA FAMILIA'
+        : /hatchback/i.test(v.carroceria) ? 'LA CIUDAD'
+          : /sed[aá]n/i.test(v.carroceria) ? 'LA FAMILIA Y LA CIUDAD' : 'TU DÍA A DÍA'
+  agregar('ideal', 'ideal-para', [`👌 IDEAL PARA ${uso}`, fijo(N), fijo(A), conP((p) => p), v1])
+  agregar('ideal', 'perfecto-para', [`${icono(v)} PERFECTO PARA ${uso}:`, fijo(N), fijo(A), conP((p) => p), v2 ?? v1], '💬')
+  agregar('ideal', 'ideal-primero', [carro === 'MOTO' ? '✅ IDEAL COMO PRIMERA MOTO' : '✅ IDEAL COMO PRIMER CARRO', fijo(N), fijo(A), conP((p) => p), v1], '📞')
+  agregar('emocion', 'estrena', [carro === 'MOTO' ? '✨ ESTRENA MOTO' : '✨ ESTRENA CARRO', fijo(N), fijo(A), conP((p) => p), v1])
+  agregar('emocion', 'cumple-sueno', ['🎉 CUMPLE TU SUEÑO:', fijo(N), fijo(A), conP((p) => p), v1], '📞')
+  agregar('emocion', 'date-gusto', ['😍 DATE EL GUSTO', fijo(NV), fijo(A), conP((p) => p), v1, v2])
+  agregar('emocion', 'hazlo-tuyo', ['🔑 HAZLO TUYO HOY', fijo(N), fijo(A), conP((p) => `POR ${p}`), v1], '💬')
   const telefono = tel(c)
   const nombres = Object.fromEntries(GRUPOS_TITULO.map((g) => [g.id, g.nombre]))
-  return lista
+  const salida: (Variante & { grupo: string })[] = lista
     .map(([grupo, id, partes, icono]) => ({ id, grupo, nombre: nombres[grupo] ?? grupo, texto: armarTitulo(partes, telefono, icono) }))
     // Red de seguridad: ningún título puede afirmar lo que las etiquetas niegan
     .filter((x) => !contradice(v, x.texto))
     .filter((x, i, arr) => arr.findIndex((y) => y.texto === x.texto) === i)
+  for (const [id, motivo] of recomendar(c, salida)) salida.find((x) => x.id === id)!.recomendado = motivo
+  return salida
+}
+
+const EMOJI = /\p{Extended_Pictographic}/gu
+/** Palabras con que cada ventaja puede aparecer en un título (p. ej., los papeles también como «MATRÍCULA» o «AL DÍA»). */
+const DICHO: Record<string, RegExp> = { 'PAPELES AL DÍA': /PAPELES AL DÍA|MATRÍCULA|AL DÍA \d{4}/, 'RECIBO TU AUTO O MOTO': /RECIBO|CAMBIO|PARTE DE PAGO/ }
+
+/**
+ * Elige los títulos más comerciales para ESTE vehículo y dice por qué: los que nombran sus ventajas más fuertes, con un
+ * largo que se lee entero en Marketplace y pocos emojis. Uno por tipo, para que el vendedor tenga de dónde elegir.
+ */
+function recomendar(c: Contexto, ts: Variante[]): [string, string][] {
+  const vs = ventajas(c)
+  const puntos = (t: Variante) => {
+    const texto = t.texto.toLocaleUpperCase('es')
+    const dichas = vs.filter((x) => (DICHO[x.titulo] ?? new RegExp(x.titulo.replace(/[$.+*?()[\]{}|\\^/]/g, '\\$&'))).test(texto))
+    let s = dichas.reduce((n, x) => n + Math.max(6 - vs.indexOf(x), 1), 0)
+    if (bajoDePrecio(c.v) && texto.includes(`$${miles(c.v.precioAnterior)}`)) s += 6
+    const largo = [...t.texto].length, emojis = t.texto.match(EMOJI)?.length ?? 0
+    // Marketplace corta el título en la cuadrícula del celular: el modelo debe leerse en los primeros ~40 caracteres
+    const nombre = mayus(nombreVehiculo(c.v, false))
+    const dondeNombre = nombre ? [...texto.slice(0, Math.max(0, texto.indexOf(nombre)))].length : 0
+    if (nombre && texto.includes(nombre)) s += dondeNombre <= 25 ? 2 : dondeNombre <= 40 ? 0 : -3
+    if (largo >= 60 && largo <= LIMITE_TITULO) s += 2
+    else if (largo < 45) s -= 2
+    if (emojis >= 2 && emojis <= 4) s += 1
+    else if (emojis > 5) s -= 2
+    const motivos = [...(bajoDePrecio(c.v) && texto.includes(`$${miles(c.v.precioAnterior)}`) ? ['el antes y el ahora del precio'] : []), ...dichas.map((x) => x.motivo)]
+    return { s, motivo: motivos.length ? `Destaca ${motivos.slice(0, 2).join(' y ')}` : 'Claro y completo' }
+  }
+  const tieneP = +c.v.precio > 0
+  const candidatos = ts.map((t, i) => ({ t, i, ...puntos(t) })).filter((x) => !tieneP || x.t.texto.includes(precioTitulo(c.v)))
+  // Uno por tipo y, a igual calidad, con ventajas distintas: así los recomendados no dicen todos lo mismo
+  const grupos = new Set<string>(), vecesMotivo = new Map<string, number>(), elegidos: [string, string][] = []
+  while (elegidos.length < CANTIDAD_RECOMENDADOS) {
+    let mejor: (typeof candidatos)[number] | undefined, nota = -Infinity
+    for (const x of candidatos) {
+      if (grupos.has(x.t.grupo ?? '')) continue
+      const n = x.s - 3 * (vecesMotivo.get(x.motivo) ?? 0)
+      if (n > nota || (n === nota && mejor && x.i < mejor.i)) { mejor = x; nota = n }
+    }
+    if (!mejor) break
+    grupos.add(mejor.t.grupo ?? '')
+    vecesMotivo.set(mejor.motivo, (vecesMotivo.get(mejor.motivo) ?? 0) + 1)
+    elegidos.push([mejor.t.id, mejor.motivo])
+  }
+  return elegidos
 }
 
 // ---------- descripciones ----------
@@ -554,4 +700,124 @@ export function rellenarRespuesta(c: Contexto, texto: string): string {
     const clave = k.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
     return clave in valores ? valores[clave] : m
   }).replace(/[ \t]{2,}/g, ' ').trim()
+}
+
+// ---------- feria de vehículos: una publicación general con todos los disponibles ----------
+/** Un vehículo de la lista de la feria (sin placa: la publicación es pública). */
+export interface ItemFeria { nombre: string; motor: string; anio: string; precio: number; precioAnterior?: number; tipo: 'moto' | 'camioneta' | 'carro'; negociable: boolean }
+export interface ContextoFeria { items: ItemFeria[]; perfil: Perfil; beneficios: Beneficio[]; ubicacion?: string; recibeCambio: boolean }
+/** Cuántos vehículos se listan en la descripción; los demás se ofrecen en el catálogo completo por WhatsApp. */
+export const MAX_FERIA = 30
+
+const ICONO_FERIA = { moto: '🏍️', camioneta: '🛻', carro: '🚗' } as const
+const precioFeria = (n: number) => `$${miles(n)}`
+/** «Kia Rio 1.4L 2016 ➜ $11.500 (antes $12.500)»: modelo, motor y año, y el precio a la derecha. */
+export function lineaFeria(x: ItemFeria, prefijo: string = ICONO_FERIA[x.tipo]): string {
+  const motor = x.motor.replace(/\s+L$/i, 'L')
+  const antes = (x.precioAnterior ?? 0) > x.precio ? ` (antes ${precioFeria(x.precioAnterior!)})` : ''
+  return limpiar(`${prefijo} ${x.nombre} ${motor} ${x.anio} ➜ ${precioFeria(x.precio)}${antes}`)
+}
+
+/**
+ * Títulos y descripciones de la «Feria de vehículos»: lo mismo que las plantillas de un vehículo (contacto, pagos,
+ * ubicación solo por sector, asesor), pero con la lista de los disponibles para que el cliente escriba por el catálogo.
+ */
+export function feria(c: ContextoFeria): { titulos: Variante[]; descripciones: Variante[] } {
+  const items = c.items.filter((x) => x.precio > 0).sort((a, b) => a.precio - b.precio)
+  if (!items.length) return { titulos: [], descripciones: [] }
+  const telefono = formatearTelefono(c.perfil.telefono, c.perfil.estiloTelefono)
+  const nombre = c.perfil.nombre.trim(), NOMBRE = mayus(nombre), horario = c.perfil.horario.trim()
+  const ubicacion = c.ubicacion || UBICACION_PREDETERMINADA
+  // «Sector El Inca (Norte de Quito)» → «NORTE DE QUITO»; «al norte», «al sur», «en el centro…»
+  const zona = mayus(/\(([^)]+)\)/.exec(ubicacion)?.[1] ?? ubicacion)
+  const enZona = /^(NORTE|SUR)\b/.test(zona) ? `AL ${zona}` : `EN ${zona}`
+  const desde = precioFeria(items[0].precio), hasta = precioFeria(items.at(-1)!.precio)
+  const todosNegociables = items.every((x) => x.negociable)
+  const hayMotos = items.some((x) => x.tipo === 'moto'), hayCarros = items.some((x) => x.tipo !== 'moto')
+  const que = hayMotos && hayCarros ? 'CARROS Y MOTOS' : hayMotos ? 'MOTOS' : 'CARROS'
+  // Los mismos beneficios activos que las publicaciones (sin formas de pago: van en su bloque); «negociable» solo si lo son todos
+  const ben = beneficiosCoherentes({ ...VEHICULO_VACIO, negociable: todosNegociables, recibeCambio: c.recibeCambio }, c.beneficios)
+  const entrega = ben.some((b) => /entrega inmediata/i.test(b))
+  const pagosFeria = pagos({ ...VEHICULO_VACIO, recibeCambio: c.recibeCambio })
+  const lista = (prefijo?: string, max = MAX_FERIA) => [...items.slice(0, max).map((x) => lineaFeria(x, prefijo)),
+    ...(items.length > max ? [`…y ${items.length - max} ${items.length - max === 1 ? 'vehículo más' : 'vehículos más'} en el catálogo completo.`] : [])]
+
+  const t: [string, string, Parte[], string?][] = [
+    ['feria', 'Feria', [fijo('🚗 FERIA DE VEHÍCULOS'), fijo(enZona), fijo(`🔥 DESDE ${desde}`), todosNegociables && '· TODOS NEGOCIABLES']],
+    ['remate', 'Remate', [fijo(`💥 ${que} DE REMATE`), fijo(`DESDE ${desde}`), `📍 ${zona}`, entrega && '· ENTREGA INMEDIATA 🔑'], '📞'],
+    ['disponibles', 'Disponibles', [fijo(`🔥 ${items.length} ${items.length === 1 ? 'VEHÍCULO DISPONIBLE' : 'VEHÍCULOS DISPONIBLES'}`), fijo(`DESDE ${desde}`), '· AL CONTADO 💵', `· ${zona}`]],
+    ['llevate', 'Llévate hoy', [fijo('🔑 ¡LLÉVATE HOY MISMO TU CARRO!'), fijo(`DESDE ${desde}`), todosNegociables && '· NEGOCIABLES ✅', `📍 ${zona}`], '💬'],
+    ['gran-feria', 'Gran feria', [fijo('📣 GRAN FERIA DE CARROS USADOS'), fijo(enZona), fijo(`· DESDE ${desde}`)]],
+    ['toda-gama', 'Toda gama', [fijo(`🚘 ${que} DE TODA GAMA`), fijo(`DESDE ${desde}`), entrega && '· ENTREGA INMEDIATA', `📍 ${zona}`], '📞'],
+    ['presupuesto', 'Para todo presupuesto', [fijo(items.length > 1 ? `💲 DE ${desde} A ${hasta}` : `💲 ${desde}`), fijo(`${que} PARA TODO PRESUPUESTO`), `📍 ${zona}`]],
+  ]
+  // Más coloquiales (pedido del dueño: «vende más así»): el sector por su nombre, económicos, oportunidad, de remate
+  const sector = mayus((ubicacion.split('(')[0] ?? '').replace(/^\s*sector\s+/i, '').trim()) || zona
+  t.push(
+    ['sector', 'Feria en el sector', [fijo(`🚗 FERIA DE ${que} EN ${sector}`), fijo(`🔥 DESDE ${desde}`), sector !== zona && `· ${zona}`]],
+    ['economicos', 'Económicos', [fijo(`💰 ${que} ECONÓMICOS A BUEN PRECIO`), fijo(`DESDE ${desde}`), `📍 ${sector}`, todosNegociables && '· NEGOCIABLES'], '📞'],
+    ['oportunidad', 'De oportunidad', [fijo('⚡ FERIA DE OPORTUNIDAD ⚡'), fijo(`${items.length} ${items.length === 1 ? 'VEHÍCULO' : 'VEHÍCULOS'} DESDE ${desde}`), `📍 ${sector}`]],
+    ['llevate-remate', 'Llévate de remate', [fijo('🔥 ¡LLÉVATE DE REMATE!'), fijo(`${que} DESDE ${desde}`), `📍 ${zona}`, '· AL CONTADO'], '💬'],
+  )
+  if (items.length >= 5) t.push(['escoger', 'Para escoger', [fijo(`🚘 ¡${items.length} ${que} PARA ESCOGER!`), fijo(`DESDE ${desde}`), `📍 ${sector}`, todosNegociables && '· TODOS NEGOCIABLES']])
+  if (c.recibeCambio) t.push(['vendo-cambio', 'Vendo/cambio', [fijo(`🔄 VENDO/CAMBIO · FERIA DE ${que}`), fijo(`DESDE ${desde}`), `📍 ${sector}`], '📞'])
+  if (c.recibeCambio) t.push(['cambio', 'Recibo tu carro', [fijo('🔄 FERIA DE VEHÍCULOS'), fijo(`DESDE ${desde}`), '· RECIBIMOS TU AUTO O MOTO COMO PARTE DE PAGO'], '💬'])
+  const titulos = t.map(([id, n, partes, ic]) => ({ id: `feria-${id}`, nombre: n, texto: armarTitulo(partes, telefono, ic) }))
+
+  const pideCatalogo = `📲 ¿Quieres ver el catálogo completo con fotos y precios? Escríbeme directo al WhatsApp y te lo envío: ${telefono}`
+  const completa = lineas(
+    `🚗🔥 ¡FERIA DE VEHÍCULOS ${enZona}! 🔥🚗`,
+    `${que === 'CARROS' ? 'Vehículos' : capitalizar(que.toLowerCase())} de toda gama desde ${desde}.${todosNegociables ? ' Todos los precios son negociables.' : ''} ¡Llévate hoy mismo el tuyo!`,
+    '',
+    '📋 ESTOS SON ALGUNOS DE LOS VEHÍCULOS QUE DISPONEMOS AHORA MISMO:',
+    ...lista(),
+    '',
+    pideCatalogo,
+    '',
+    ben.length > 0 && '🤝 BENEFICIOS EXCLUSIVOS:',
+    ...ben.map((b) => `✅ ${b}`),
+    ben.length > 0 && '',
+    ...pagosFeria,
+    '',
+    `📍 UBICACIÓN: ${ubicacion}`,
+    horario && `⏰ HORARIO: ${horario}`,
+    nombre && `👨‍💼 ASESOR: ${NOMBRE}`,
+    `📲 ${telefono}`,
+  )
+  const remate = lineas(
+    `📍 ${zona} | ${NOMBRE || 'VENTA DIRECTA'} 👨‍💼`,
+    '',
+    `💥 ¡${que} DE REMATE! PRECIOS DESDE ${desde} ‼️✅`,
+    ...ben.map((b) => `✅ ${mayus(b)}`),
+    '',
+    'TENEMOS VEHÍCULOS COMO LOS SIGUIENTES:',
+    ...lista('▪️'),
+    '',
+    '👉 Escríbeme al WhatsApp y te envío fotos, precios y el catálogo completo.',
+    '',
+    ...pagosFeria.map(mayus),
+    '',
+    nombre && `👨‍💼 ${nombre}: Vendedor Autorizado 💯`,
+    horario && `⏰ Horario de atención: ${horario}.`,
+    `📍 Ubicación: ${ubicacion}.`,
+    `📲 ${telefono}`,
+  )
+  const corta = lineas(
+    `🔥 FERIA DE VEHÍCULOS · DESDE ${desde} 🔥`,
+    '',
+    'Algunos de los vehículos disponibles hoy:',
+    ...lista('✅', 12),
+    '',
+    pideCatalogo,
+    ...pagosFeria.slice(0, 1),
+    `📍 ${ubicacion}`,
+  )
+  return {
+    titulos,
+    descripciones: [
+      { id: 'feria-completa', nombre: 'Feria completa', texto: completa },
+      { id: 'feria-remate', nombre: 'Remate: contacto primero', texto: remate },
+      { id: 'feria-corta', nombre: 'Corta', texto: corta },
+    ].map((d) => ({ ...d, texto: d.texto.replace(/\n{3,}/g, '\n\n').trim() })),
+  }
 }

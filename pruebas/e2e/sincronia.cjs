@@ -54,6 +54,8 @@ const AUTO = placa('MCW0516') // en vivo: la real de referencias/privado/placas.
     exigir(await valorCampo('Precio ($)') === '3790' && await valorCampo('Precio anterior') === '3990', 'AutoPublicador: precio $3.790 y precio anterior $3.990 llegaron del catálogo')
     exigir(await valorCampo('Motor') === '1.6', 'AutoPublicador: el cilindraje corregido en el catálogo llegó como motor 1.6')
     exigir(await p.evaluate(() => /Bajó de precio: antes \$3\.990 → ahora \$3\.790/.test(document.body.innerText)), 'AutoPublicador: avisa la rebaja junto al formulario')
+    // Abre en «⭐ Recomendados» (v0.40): se revisan todos
+    await p.evaluate(() => [...document.querySelectorAll('.grupos-titulo .pestana')].find((x) => x.textContent.startsWith('Todos')).click()); await espera(150)
     const titulos = await p.evaluate(() => [...document.querySelectorAll('.texto-titulo')].map((x) => x.value))
     exigir(titulos.length >= 40, `AutoPublicador: ${titulos.length} títulos`)
     exigir(todas(titulos, (t) => t.includes('$3.790') && t.endsWith('0987.654.321')), 'todos los títulos llevan el precio y el número')

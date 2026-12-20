@@ -164,6 +164,9 @@
 | UI-13 | Revisión del catálogo con teclado | Foco y orden de tabulación | App | — | B | E2E | ◇ D |
 | UI-14 | Las cifras del informe necesitan explicación | Ayuda breve junto a cada cifra | App | MIG-04 | B | Manual | ◇ E |
 | UI-15 | El historial de cambios solo se ve por la API | Historial por vehículo en la app | App | OBS-01 | B | E2E | ◇ E |
+| UI-16 | Títulos «vagos y simples» (pedido del dueño, 2026-12-20): casi todos eran gancho + vehículo + año + precio | 7 tipos nuevos (Con ventajas, Llama la atención, Listo para rodar, Precio al frente, Año primero, Ideal para…, Estrena) + «VENDO FLAMANTE», «MODELO AÑO VENDO O CAMBIO» y «TODO AL DÍA» del estudio de Marketplace Ecuador; ventajas solo de los datos y notas del vendedor; ≈70–75 títulos en 21 tipos | App | — | B | sincronia.test + E2E negritas | ✔ 0.40.0 |
+| UI-17 | Elegir entre 70 títulos sin saber cuál conviene | Pestaña «⭐ Recomendados» (abre la primera vez): 6 de tipos distintos, con su motivo («Destaca el bajo kilometraje y…»), puntaje por ventajas reales, largo, emojis y modelo en los primeros 40 caracteres | App | UI-16 | B | sincronia.test + E2E negritas | ✔ 0.40.0 |
+| UI-18 | Las publicaciones no resaltan en Facebook (no acepta formato al pegar) | «Negritas al copiar»: Lo importante (recomendado: gancho, precio, encabezados y etiquetas; marca, modelo y año normales), Todo o Sin negritas; letras Unicode que se conservan al pegar; teléfono y enlaces nunca cambian; también en el historial y la feria | App, Cat | — | B | formato.test + E2E negritas (portapapeles real) + Bloc de notas de Windows | ✔ 0.40.0 |
 
 ## CAT · Catálogo y PDF
 
@@ -178,6 +181,7 @@
 | CAT-07 | Un vehículo con datos de consulta incompletos (p. ej., guardado por una versión anterior) dejaba en blanco todo el catálogo | Se normaliza al leerlo del teléfono, del servidor y del tiempo real: la fuente que falte cuenta como «no encontrada» | App (inventario.ts, repositorio.ts) | — | B | inventario.test + captura real | ✔ 0.22 |
 | CAT-08 | El catálogo abría en «Todos» (pedido del dueño, 2026-12-16) | Abre en «Carros» (`FILTRO_INICIAL`); «Quitar filtros» vuelve a «Carros»; ir a un vehículo oculto muestra «Todos» | Cat | — | B | inventario.test + E2E catalogo y catalogo-casos | ✔ 0.39 |
 | CAT-09 | No se registra cómo ingresó cada vehículo (pedido del dueño, 2026-12-16; se hace después del cierre en curso) | Forma de ingreso interna (nunca en el PDF ni en el anuncio) para carros, camionetas y motos: **compra** (del patio), **consignación** (comisión fija de hasta $300 sobre el valor final, adelanto opcional, pago al dueño a los 40 días de la venta con recordatorio) o **parte de pago** (placa del vehículo por el que se cambió y diferencia pagada; en lo descargado solo la placa y una etiqueta «parte de pago»); casilla **devolución** combinable con consignación o parte de pago. Traspaso de papeles: $150 que paga el comprador. Todo queda en la bitácora para indicadores; más adelante se enlaza con la página de Tu Primer Carro | Contrato, Srv, App, Cat | — | M | Contrato + Srv + E2E + S7 real | ○ diseño acordado |
+| CAT-10 | No había cómo publicar todos los carros juntos (pedido del dueño, 2026-12-20) | «🎪 Feria de vehículos» en el catálogo: títulos de feria («desde $X», zona, negociables), descripción con «Estos son algunos de los vehículos que disponemos ahora mismo» (modelo · motor · año ➜ precio, de menor a mayor), invitación a pedir el catálogo completo por WhatsApp y el contacto de siempre; fotos principales juntas para subirlas | Cat | — | B | sincronia.test + E2E feria | ✔ 0.40.0 |
 
 ## PDF · Rendimiento y calidad del PDF del catálogo (v0.26 a v0.30)
 
@@ -241,7 +245,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | PRU-14 | El monitor solo cubre agregar y quitar vehículos | Llevarlo a edición, fotos y sincronización entre teléfonos | Pruebas | PRU-13 | B | Fallos provocados | ◇ E |
 | PRU-15 | «Pruebas contra Wikipedia real» falla en GitHub (5 de 8) y pasa en la PC (8 de 8); el registro no guarda la respuesta HTTP | Anotar código y cuerpo de la respuesta, y con eso decidir | Pruebas | — | B | Flujo de GitHub | ○ |
 | PRU-16 | Las acciones de GitHub usan Node 20, en retiro | Pasar a las versiones con Node vigente | CI | — | B | Flujo de GitHub | ○ |
-| PRU-17 | En Windows, las pruebas de la caché de fotos fallaron 2 veces por un archivo en uso (2026-12-16 y 17; WinError 5 y 32) | Saber qué proceso lo tiene abierto. Al buscarlo no se repitió: 3 de 3 corridas completas y 1142 vueltas de la prueba (10 278 reemplazos) sin fallo; causa no demostrada. No se cambió ni la prueba ni el código | Pruebas | — | B | Repetición con registro de quién tiene el archivo | ○ |
+| PRU-17 | En Windows, las pruebas de la caché de fotos fallaron 2 veces por un archivo en uso (2026-12-16 y 17; WinError 5 y 32); el 2026-12-20, una vez `LlavesSsh` al renombrar `authorized_keys` (WinError 5), y repetida sola pasó 3 de 3 | Saber qué proceso lo tiene abierto. Al buscarlo no se repitió: 3 de 3 corridas completas y 1142 vueltas de la prueba (10 278 reemplazos) sin fallo; causa no demostrada. No se cambió ni la prueba ni el código | Pruebas | — | B | Repetición con registro de quién tiene el archivo | ○ |
 
 ## DOC · Documentación
 

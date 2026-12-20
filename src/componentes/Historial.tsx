@@ -1,19 +1,19 @@
 import { FileText, Trash2, TrendingDown } from 'lucide-react'
 import { Ico } from './Ico'
 import { useMemo, useState } from 'react'
-import { publicacionVigente } from '../dominio/plantillas'
+import { protegidasDe, publicacionVigente } from '../dominio/plantillas'
 import { migrar } from '../dominio/etiquetas'
 import { buscarEnHistorial, contarEstados, diasDesde, estadoDe, ESTADOS, haceCuanto } from '../dominio/historial'
 import { etiquetasMarketplace } from '../dominio/marketplace'
 import { VEHICULO_VACIO } from '../dominio/tipos'
-import type { EstadoVenta, PlacaConsultada, Publicacion } from '../servicios/almacen'
+import { leerModoNegrita, type EstadoVenta, type PlacaConsultada, type Publicacion } from '../servicios/almacen'
 import { Copiar } from './Copiar'
 import { VariasPlacas } from './VariasPlacas'
 import { unidadesCatalogo } from '../servicios/sincronizar'
 import { guardaConsultas, ponerGuardaConsultas } from '../servicios/registroPlacas'
 
 import type { Ajustes, Perfil } from '../dominio/tipos'
-import { fechaHora, miles, plano } from '../dominio/formato'
+import { conNegritas, fechaHora, miles, plano } from '../dominio/formato'
 
 interface Props {
   lista: Publicacion[]
@@ -88,8 +88,8 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
                 </div>
                 {!p.seleccion && <p className="ayuda">Guardada con una versión anterior: ábrela y cambia algo para que se mantenga al día.</p>}
                 <div className="fila">
-                  <Copiar texto={p.titulo} etiqueta="Copiar título" />
-                  <Copiar texto={p.descripcion} etiqueta="Copiar descripción" />
+                  <Copiar texto={conNegritas(p.titulo, leerModoNegrita(), protegidasDe(p.vehiculo))} etiqueta="Copiar título" />
+                  <Copiar texto={conNegritas(p.descripcion, leerModoNegrita(), [], 'descripcion')} etiqueta="Copiar descripción" />
                   {p.etiquetas.length > 0 && <Copiar texto={p.etiquetas.join(', ')} etiqueta="Copiar etiquetas" />}
                 </div>
                 <div className="fila">

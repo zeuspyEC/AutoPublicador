@@ -4,6 +4,8 @@ import type { Investigacion } from './investigador'
 import type { Seleccion } from '../dominio/retoques'
 import { esPerfil, esPlacaConsultada, esPublicacion, unirRespaldo, type Respaldo } from '../dominio/respaldo'
 import { hablaDePagos, BENEFICIOS_PREDETERMINADOS, UBICACION_PREDETERMINADA, type Ajustes, type Origenes, type Perfil, type Vehiculo } from '../dominio/tipos'
+import { MODOS_NEGRITA, type ModoNegrita } from '../dominio/formato'
+import { useState } from 'react'
 
 export interface Publicacion {
   id: string
@@ -128,6 +130,18 @@ export const almacen = {
 }
 
 /** Copia al portapapeles (con alternativa para navegadores que no permiten la API moderna). */
+/** Cómo se copian títulos y descripciones (se recuerda en este teléfono; lo usan la publicación y el historial). */
+export function leerModoNegrita(): ModoNegrita {
+  const m = leerTexto('ap.negritas')
+  return MODOS_NEGRITA.some((x) => x.id === m) ? (m as ModoNegrita) : 'destacado'
+}
+
+/** El modo de negritas elegido y cómo cambiarlo (se guarda al instante): lo comparten la publicación y la feria. */
+export function useModoNegrita(): [ModoNegrita, (m: ModoNegrita) => void] {
+  const [modo, setModo] = useState<ModoNegrita>(leerModoNegrita)
+  return [modo, (m) => { setModo(m); guardarTexto('ap.negritas', m) }]
+}
+
 export async function copiar(texto: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(texto); return true } catch {
     const t = document.createElement('textarea')

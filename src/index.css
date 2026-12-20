@@ -328,6 +328,13 @@ textarea.entrada { font-size: 1.05rem; }
 .insignia { font-size: .76rem; font-weight: 700; padding: .05rem .5rem; border-radius: 999px; background: var(--superficie-2); color: var(--texto); border: 1px solid var(--borde); }
 .insignia.rebaja { background: var(--exito-claro); color: var(--exito); border-color: var(--exito); }
 .tipo-titulo { font-size: .8rem; font-weight: 600; color: var(--texto-2); }
+.motivo-recomendado { display: block; font-size: .8rem; font-weight: 700; color: var(--exito); }
+/* Lo que se pega con negritas (solo el título elegido): así el vendedor ve el resultado antes de copiar */
+.vista-negrita { margin: .3rem 0 0; padding: .35rem .5rem; border-radius: 8px; background: var(--superficie-2); font-size: .9rem; overflow-wrap: anywhere; }
+.negritas { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: 0 0 .6rem; }
+.negritas-etiqueta { font-size: .88rem; font-weight: 700; }
+.negritas .ayuda { flex-basis: 100%; margin: 0; }
+.pestana.recomendados { font-weight: 800; }
 /* Íconos de línea (un solo juego, del color del texto) y punto de estado */
 .ico { flex: none; display: inline-block; vertical-align: -3px; }
 .punto { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; background: var(--texto-2); }

@@ -441,3 +441,13 @@
 .descargas-datos { border-top: 1px dashed var(--borde); margin-top: 1rem; padding-top: .25rem; display: grid; gap: .5rem; justify-items: start; }
 .descargas-datos .campo { width: 100%; max-width: 420px; }
 
+
+/* Feria de vehículos: publicación general (títulos, descripción con el listado y fotos principales) */
+.feria .lista-titulos { list-style: none; padding: 0; margin: 0 0 .8rem; display: flex; flex-direction: column; gap: .5rem; }
+.feria .lista-titulos li { border: 1px solid var(--borde); border-radius: 12px; padding: .5rem .6rem; }
+.feria .texto-titulo { margin: .2rem 0; font-weight: 700; overflow-wrap: anywhere; }
+.feria .lista-titulos .fila { justify-content: space-between; }
+.texto-feria { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: .92rem; max-height: 26rem; overflow-y: auto;
+  border: 1px solid var(--borde); border-radius: 12px; padding: .6rem; background: var(--fondo); margin: .4rem 0 .6rem; }
+.feria-cabeza { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.feria-cabeza h2 { margin: 0; }

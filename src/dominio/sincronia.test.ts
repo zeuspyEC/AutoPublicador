@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { fichaDe, faltantesDe, formatoCilindraje, textoWhatsApp, UNIDAD_VACIA, valorFicha, type Unidad } from '../catalogo/inventario'
 import { partirLista } from './etiquetas'
 import { completarUnidad, completarVehiculo, listaCampos, pendientes, urgentes } from './pendientes'
-import { comentarios, descripciones, GRUPOS_TITULO, titulos } from './plantillas'
+import { CANTIDAD_RECOMENDADOS, comentarios, descripciones, feria, GRUPOS_TITULO, MAX_FERIA, titulos, ventajas, type ItemFeria } from './plantillas'
+import { tieneNumeroLimpio } from './telefono'
 import { camposCambiados, cambiosParaUnidad, cambiosParaVehiculo, filtrarCambios, motorDeCilindraje, precioAnteriorTras } from './sincronia'
 import { BENEFICIOS_PREDETERMINADOS, VEHICULO_VACIO, type Perfil, type Vehiculo } from './tipos'
 
@@ -37,6 +38,86 @@ describe('precio anterior automático', () => {
       expect(titulos(ctx(w)).some((x) => x.grupo === 'rebaja')).toBe(false)
       expect(descripciones(ctx(w)).some((x) => x.id === 'rebaja')).toBe(false)
     }
+  })
+})
+
+describe('títulos comerciales con las ventajas reales y recomendados', () => {
+  const completo = { ...kia, matricula: 'Al día 2025', ceroMultas: true, aTodaPrueba: true, kilometraje: '85000', transmision: 'Automática' as const, equipamiento: ['Aire acondicionado', 'Pantalla Android', 'Aros'] }
+  it('tipos nuevos con varias redacciones cada uno', () => {
+    const porGrupo = Object.groupBy(titulos(ctx(completo)), (x) => x.grupo)
+    for (const g of ['ventajas', 'atencion', 'listo', 'precio', 'anio', 'ideal', 'emocion']) expect(porGrupo[g]?.length ?? 0, g).toBeGreaterThanOrEqual(3)
+    expect(titulos(ctx(completo)).length).toBeGreaterThanOrEqual(70)
+  })
+  it('las ventajas salen de los datos, de la más fuerte a la menos, y sin datos no hay ninguna', () => {
+    expect(ventajas(ctx({ ...completo, precioAnterior: '12500' })).map((x) => x.titulo).slice(0, 3)).toEqual(['REBAJADO $1.000', 'SOLO 85.000 KM', 'A TODA PRUEBA'])
+    const sin = { ...kia, negociable: false, recibeCambio: false }
+    expect(ventajas({ ...ctx(sin), beneficios: [] })).toEqual([])
+    expect(titulos({ ...ctx(sin), beneficios: [] }).some((x) => x.grupo === 'ventajas' || x.grupo === 'listo')).toBe(false)
+    expect(ventajas(ctx({ ...kia, negociable: false })).map((x) => x.titulo)).not.toContain('NEGOCIABLE')
+  })
+  it(`recomienda ${CANTIDAD_RECOMENDADOS}, de tipos distintos, con su motivo y con la ventaja más fuerte`, () => {
+    for (const v of [completo, { ...completo, precioAnterior: '12500' }, { ...kia, kilometraje: '40000' }]) {
+      const r = titulos(ctx(v)).filter((x) => x.recomendado)
+      expect(r.length).toBe(CANTIDAD_RECOMENDADOS)
+      expect(new Set(r.map((x) => x.grupo)).size).toBe(CANTIDAD_RECOMENDADOS)
+      const fuerte = ventajas(ctx(v))[0].titulo
+      for (const x of r) { expect(x.recomendado, x.id).toMatch(/^\p{Lu}/u); expect(x.texto, x.id).toContain('$11.500') }
+      expect(r.filter((x) => x.texto.includes(fuerte) || x.texto.includes('ANTES')).length, fuerte).toBeGreaterThanOrEqual(3)
+    }
+    // Con rebaja, el primero recomendado muestra el antes y el ahora
+    expect(titulos(ctx({ ...completo, precioAnterior: '12500' })).find((x) => x.recomendado)!.texto).toMatch(/\$12\.500/)
+  })
+})
+
+describe('lo que funciona en Marketplace Ecuador (estudio de publicaciones reales, 2026-12-20)', () => {
+  it('«VENDO FLAMANTE» y el modelo con el año al inicio', () => {
+    const t = titulos(ctx({ ...kia, recibeCambio: true, negociable: true }))
+    expect(t.find((x) => x.id === 'flamante')!.texto).toMatch(/^VENDO FLAMANTE KIA RIO 2016 \$11\.500/)
+    expect(t.find((x) => x.id === 'modelo-vendo')!.texto).toMatch(/^KIA RIO 2016 VENDO O CAMBIO 🔄 \$11\.500 PRECIO NEGOCIABLE/)
+  })
+  it('las ventajas de las notas salen solo si el vendedor las escribió', () => {
+    const conNotas = ventajas(ctx({ ...kia, notas: 'Pintura original, nunca chocado, bien conservado, mantenimientos en concesionario y llantas nuevas' })).map((x) => x.titulo)
+    expect(conNotas).toEqual(expect.arrayContaining(['PINTURA ORIGINAL', 'CERO CHOQUES', 'BIEN CONSERVADO', 'MANTENIMIENTOS DE CASA', 'LLANTAS NUEVAS']))
+    expect(ventajas(ctx({ ...kia, notas: 'con un choque leve, pintura retocada' })).map((x) => x.titulo)).not.toEqual(expect.arrayContaining(['PINTURA ORIGINAL']))
+  })
+  it('los recomendados muestran el modelo en los primeros 40 caracteres (lo que se ve en la cuadrícula)', () => {
+    for (const x of titulos(ctx({ ...kia, aTodaPrueba: true, kilometraje: '60000', matricula: 'Al día 2025' })).filter((y) => y.recomendado)) expect(x.texto.indexOf('KIA RIO'), x.texto).toBeLessThanOrEqual(40)
+  })
+})
+
+describe('feria de vehículos: publicación general con todos los disponibles', () => {
+  const it_ = (nombre: string, motor: string, anio: string, precio: number, extra: Partial<ItemFeria> = {}): ItemFeria => ({ nombre, motor, anio, precio, tipo: 'carro', negociable: true, ...extra })
+  const items = [it_('Toyota Hilux', '2.5 L', '2014', 28500, { tipo: 'camioneta' }), it_('Kia Rio', '1.4 L', '2016', 11500, { precioAnterior: 12500 }), it_('Yamaha FZ', '150 cc', '2020', 2300, { tipo: 'moto' })]
+  const cf = { items, perfil: { ...perfil, nombre: 'Juan Pérez', horario: 'Todos los días de 08:30 a 17:30' }, beneficios: BENEFICIOS_PREDETERMINADOS, ubicacion: 'Sector El Inca (Norte de Quito)', recibeCambio: true }
+  it('títulos de feria: desde el precio más bajo, la zona y el número al final, en 100 caracteres', () => {
+    const { titulos: t } = feria(cf)
+    expect(t.length).toBeGreaterThanOrEqual(8)
+    expect(t[0].texto).toBe('🚗 FERIA DE VEHÍCULOS AL NORTE DE QUITO 🔥 DESDE $2.300 · TODOS NEGOCIABLES 📲 0987.654.321')
+    for (const x of t) { expect(x.texto, x.id).toContain('$2.300'); expect(x.texto, x.id).toMatch(/0987\.654\.321$/); expect([...x.texto].length, x.id).toBeLessThanOrEqual(100) }
+    expect(t.some((x) => x.texto.includes('CARROS Y MOTOS'))).toBe(true)
+  })
+  it('descripción: el listado (modelo, motor, año ➜ precio) de menor a mayor y luego el contacto como en las otras plantillas', () => {
+    const { descripciones: d } = feria(cf)
+    expect(d.map((x) => x.id)).toEqual(['feria-completa', 'feria-remate', 'feria-corta'])
+    const c = d[0].texto
+    expect(c).toContain('📋 ESTOS SON ALGUNOS DE LOS VEHÍCULOS QUE DISPONEMOS AHORA MISMO:\n🏍️ Yamaha FZ 150 cc 2020 ➜ $2.300\n🚗 Kia Rio 1.4L 2016 ➜ $11.500 (antes $12.500)\n🛻 Toyota Hilux 2.5L 2014 ➜ $28.500')
+    expect(c).toContain('Escríbeme directo al WhatsApp y te lo envío: 0987.654.321')
+    expect(c).toContain('📍 UBICACIÓN: Sector El Inca (Norte de Quito)')
+    expect(c).toContain('👨‍💼 ASESOR: JUAN PÉREZ')
+    expect(c).toContain('🚫 NO DAMOS FINANCIAMIENTO.')
+    for (const x of d) {
+      expect(tieneNumeroLimpio(x.texto), x.id).toBe(false)
+      expect(x.texto, x.id).toContain('0987.654.321')
+      expect(x.texto, x.id).not.toMatch(/undefined|null|NaN|\n{3,}/)
+    }
+  })
+  it('si alguno es de precio fijo no dice «todos negociables»; sin precio no se lista; muchos: se ofrecen en el catálogo', () => {
+    const r = feria({ ...cf, items: [...items, it_('Chevrolet Aveo', '1.6 L', '2012', 0)].map((x, i) => (i === 0 ? { ...x, negociable: false } : x)) })
+    expect(r.titulos.map((x) => x.texto).join('\n')).not.toMatch(/NEGOCIABLE/)
+    expect(r.descripciones[0].texto).not.toMatch(/negociable|Aveo/i)
+    const muchos = feria({ ...cf, items: Array.from({ length: MAX_FERIA + 5 }, (_, i) => it_(`Modelo ${i}`, '', '2015', 5000 + i)) })
+    expect(muchos.descripciones[0].texto).toContain('…y 5 vehículos más en el catálogo completo.')
+    expect(feria({ ...cf, items: [] }).titulos).toEqual([])
   })
 })
 

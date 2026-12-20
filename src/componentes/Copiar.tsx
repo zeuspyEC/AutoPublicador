@@ -2,6 +2,7 @@ import { Check } from 'lucide-react'
 import { Ico } from './Ico'
 import { useEffect, useRef, useState } from 'react'
 import { copiar } from '../servicios/almacen'
+import { MODOS_NEGRITA, type ModoNegrita } from '../dominio/formato'
 
 interface Props {
   texto?: string
@@ -42,5 +43,20 @@ export function Copiar({ texto = '', etiqueta = 'Copiar', principal = false, eti
       <span className="solo-lectores">{etiqueta}</span>
       <span className="solo-lectores" aria-live="polite">{estado === 'ok' ? etiquetaOk : estado === 'error' ? 'No se pudo copiar' : ''}</span>
     </button>
+  )
+}
+
+/** «Negritas al copiar»: Lo importante (recomendado), Todo o Sin negritas. Lo usan la publicación y la feria del catálogo. */
+export function SelectorNegritas({ modo, alCambiar }: { modo: ModoNegrita; alCambiar: (m: ModoNegrita) => void }) {
+  return (
+    <div className="negritas" role="radiogroup" aria-label="Negritas al copiar">
+      <span className="negritas-etiqueta">Negritas al copiar:</span>
+      {MODOS_NEGRITA.map((m) => (
+        <button key={m.id} type="button" role="radio" aria-checked={modo === m.id} title={m.ayuda} className={`chip ${modo === m.id ? 'activo' : ''}`} onClick={() => alCambiar(m.id)}>
+          {m.nombre}{m.id === 'destacado' && <small> (recomendado)</small>}
+        </button>
+      ))}
+      <p className="ayuda">{MODOS_NEGRITA.find((m) => m.id === modo)!.ayuda} Funciona al pegar en Facebook, Marketplace y WhatsApp.</p>
+    </div>
   )
 }

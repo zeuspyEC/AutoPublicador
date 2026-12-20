@@ -12,7 +12,8 @@ const { abrirApp, navegador, clic, SALIDA, comprobar } = require('./comun.cjs')
   const desc = () => p.$eval('.descripcion textarea', (x) => x.value)
   const hist = async () => { await vista('Historial'); const r = await p.evaluate(() => document.querySelector('.historial')?.innerText ?? ''); await vista('Crear'); return r }
   // Texto que de verdad se copiaría del historial
-  const copiaHist = async () => { await vista('Historial'); await p.evaluate(() => { window.__c = ''; navigator.clipboard.writeText = async (t) => { window.__c = t } }); await clic(p, '.historial button', 'Copiar descripción'); await espera(200); const r = await p.evaluate(() => window.__c); await vista('Crear'); return r }
+  const copiaHist = async () => { await vista('Historial'); await p.evaluate(() => { window.__c = ''; navigator.clipboard.writeText = async (t) => { window.__c = t } }); await clic(p, '.historial button', 'Copiar descripción'); await espera(200); // Se copia con negritas (v0.40): se comparan las letras normales, igual que en la prueba de negritas
+    const r = await p.evaluate(() => window.__c.replace(/[\u{1D400}-\u{1D7FF}]/gu, (x) => x.normalize('NFKC'))); await vista('Crear'); return r }
   try {
     p.on('dialog', (d) => d.accept())
     await p.type('textarea.entrada', 'Chevrolet Corsa 1.4 2002 manual rojo 3990'); await clic(p, 'button', 'Generar publicación')
@@ -47,7 +48,7 @@ const { abrirApp, navegador, clic, SALIDA, comprobar } = require('./comun.cjs')
     const q = await b.newPage(); await q.goto(app.url, { waitUntil: 'networkidle0' }); await p.bringToFront()
     await campo('Precio ($)', '5100'); await q.bringToFront(); await clic(q, 'nav button', 'Historial'); await espera(400)
     await q.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.__c = t } }); await clic(q, '.historial button', 'Copiar descripción'); await espera(300)
-    exigir(/5\.100/.test(await q.evaluate(() => window.__c)), 'la otra pestaña se entera'); await p.bringToFront()
+    exigir(/5\.100/.test(await q.evaluate(() => window.__c.replace(/[\u{1D400}-\u{1D7FF}]/gu, (x) => x.normalize('NFKC')))), 'la otra pestaña se entera'); await p.bringToFront()
     await p.evaluate(() => scrollTo(0, 1e6)); await espera(300); await p.screenshot({ path: path.join(SALIDA, 'tiempo-real.png') })
     exigir(await p.evaluate(() => JSON.parse(localStorage.getItem('ap.historial')).length === 1), 'una sola publicación (no se duplica)')
     exigir(!errores.length, 'sin errores ' + errores.join('|'))

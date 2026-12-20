@@ -9,6 +9,7 @@ import { titulo } from '../placas/consulta'
 import { estadoRtv, fecha, fuentesConDatos, interpretacion, kilometraje, resumenRtv, tipoAmt, NOMBRE_FUENTE, nivelDeVerificacion, valoresPendientes, deudasSinConfirmar, type AmtConsulta, type Fuente, type RespuestaConsulta } from '../placas/informe'
 import { dinero, km as kmTexto, plano, precio } from '../dominio/formato' // km: aquí «km» es una variable local
 import contrato from '../contrato.json'
+import type { ItemFeria } from '../dominio/plantillas'
 
 /** Lo que el servidor acepta en cada dato (src/contrato.json): los campos de la ficha no dejan escribir más. */
 export const LIMITES = contrato.limites
@@ -382,6 +383,17 @@ export const ordenar = (lista: Unidad[], por: Orden) => [...lista].sort((a, b) =
 
 
 export const nombreCorto = (u: Unidad) => { const f = fichaDe(u); return [f.marca, f.modelo, f.anio].filter(Boolean).join(' ') || u.placa }
+
+/** Un vehículo para la «Feria de vehículos» (publicación general): nombre, motor, año y precio, sin la placa. */
+export function itemFeria(u: Unidad): ItemFeria {
+  const o = oficialesDe(u), f = fichaDe(u)
+  const carroceria = valorFicha(u, 'carroceria', o)
+  return {
+    nombre: [f.marca, f.modelo, u.version].filter(Boolean).join(' ') || 'Vehículo', motor: valorFicha(u, 'cilindraje', o), anio: f.anio,
+    precio: u.precio, precioAnterior: u.precioAnterior, negociable: u.negociable,
+    tipo: f.moto ? 'moto' : /camioneta|pick ?up|doble cabina|cabina simple/i.test(carroceria) ? 'camioneta' : 'carro',
+  }
+}
 
 /** Texto del catálogo para WhatsApp: una línea por vehículo, en el orden elegido. */
 export function textoWhatsApp(lista: Unidad[], contacto: { telefono: string; ubicacion?: string }, negocio: string): string {
