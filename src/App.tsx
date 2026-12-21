@@ -33,7 +33,7 @@ import { Resultados } from './componentes/Resultados'
 import { aplicarApariencia, seguirAlSistema } from './servicios/tema'
 import { crearRepositorio, type Foto } from './catalogo/repositorio'
 import { camposCambiados, cambiosParaUnidad, cambiosParaVehiculo, filtrarCambios, precioAnteriorTras } from './dominio/sincronia'
-import { completarPublicacion, precioPublicado, unidadAlHistorial, unidadesCatalogo } from './servicios/sincronizar'
+import { completarPublicacion, precioPublicado, publicacionDeUnidad, unidadAlHistorial, unidadesCatalogo } from './servicios/sincronizar'
 import type { Unidad } from './catalogo/inventario'
 import { CAMPOS_PENDIENTE, completarUnidad, completarVehiculo, listaCampos, pendientes, urgentes, type CampoPendiente, type Pendiente } from './dominio/pendientes'
 import { Pendientes } from './componentes/Pendientes'
@@ -89,6 +89,7 @@ export default function App() {
   const vActual = useRef(v)
   vActual.current = v
   const resultadosRef = useRef<HTMLElement>(null)
+  const listaRef = useRef<HTMLElement>(null) // «Publicación lista»: ahí se abre un vehículo del catálogo, para copiar
 
   // Apariencia: tema y letra al instante; con «Automático» sigue al teléfono si cambia de modo
   useEffect(() => { aplicarApariencia(ajustes); return seguirAlSistema(() => aplicarApariencia(ajustes)) }, [ajustes.tema, ajustes.letra]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -129,6 +130,19 @@ export default function App() {
   placaActual.current = placaConsultada
   const editadoAqui = useRef(false) // solo lo que el vendedor cambia aquí viaja al catálogo (abrir una publicación no lo pisa)
   const [versionCatalogo, setVersionCatalogo] = useState(0) // sube con cada cambio del catálogo: recalcula los avisos
+  // `?placa=` (botón «Títulos y descripciones» del catálogo): se abre con el catálogo ya cargado; si demora (sin señal), con la
+  // copia de este teléfono
+  const [placaPedida, setPlacaPedida] = useState(() => normalizarPlaca(new URLSearchParams(location.search).get('placa') ?? ''))
+  const [cargaCatalogo, setCargaCatalogo] = useState<'cargando' | 'demora' | 'lista'>('cargando')
+  useEffect(() => { const t = setTimeout(() => setCargaCatalogo((x) => (x === 'cargando' ? 'demora' : x)), 4000); return () => clearTimeout(t) }, [])
+  useEffect(() => {
+    if (!placaPedida || !perfil || cargaCatalogo === 'cargando') return
+    const u = unidadesCatalogo.get(placaPedida)
+    if (!u && cargaCatalogo !== 'lista') return
+    setPlacaPedida('')
+    window.history.replaceState(null, '', location.pathname) // recargar no la vuelve a abrir
+    if (u) abrirDelCatalogo(u); else setAviso({ texto: `${placaPedida} no está en el catálogo.` })
+  }, [placaPedida, perfil, cargaCatalogo]) // eslint-disable-line react-hooks/exhaustive-deps
   const [fotosCatalogo, setFotosCatalogo] = useState<Record<string, Foto[]>>({}) // para la publicación general
   /** Una unidad del catálogo cambió: se refleja en el historial y en la publicación abierta (solo lo que cambió). */
   function recibirUnidad(u: Unidad) {
@@ -155,7 +169,7 @@ export default function App() {
       if (historialCambio) setHistorial(almacen.historial())
       setFotosCatalogo(d.fotos)
       setVersionCatalogo((x) => x + 1)
-    }).catch(() => { /* sin catálogo */ })
+    }).catch(() => { /* sin catálogo */ }).finally(() => { if (vivo) setCargaCatalogo('lista') })
     const fin = repoCatalogo.escuchar((e) => {
       if (e.tipo === 'borrada') { unidadesCatalogo.delete(e.placa); setFotosCatalogo((f) => { const n = { ...f }; delete n[e.placa]; return n }); setVersionCatalogo((x) => x + 1); return }
       if (e.tipo === 'unidad') recibirUnidad(e.unidad)
@@ -461,15 +475,31 @@ export default function App() {
 
   /** Empezar otro vehículo: si la publicación en pantalla no está guardada, se puede deshacer. */
   function nuevoConAviso() {
-    if (!guardada && generado) {
-      const antes = { texto, v, origenes, placa, placaConsultada, seleccion, id: idPublicacion }
-      nuevo()
-      setAviso({ texto: 'Se empezó un vehículo nuevo.', deshacer: () => {
-        textoGenerado.current = antes.texto
-        setTexto(antes.texto); setV(antes.v); setOrigenes(antes.origenes); setPlaca(antes.placa); setPlacaConsultada(antes.placaConsultada)
-        setSeleccion(antes.seleccion); setIdPublicacion(antes.id); setGenerado(true)
-      } })
-    } else nuevo()
+    const deshacer = volverAlActual()
+    nuevo()
+    if (deshacer) setAviso({ texto: 'Se empezó un vehículo nuevo.', deshacer })
+  }
+
+  /** Para «Deshacer»: vuelve a la publicación en pantalla si no estaba guardada (null = no se perdería nada). */
+  function volverAlActual(): (() => void) | null {
+    if (guardada || !generado) return null
+    const antes = { texto, v, origenes, placa, placaConsultada, seleccion, id: idPublicacion }
+    return () => {
+      ronda.current++
+      textoGenerado.current = antes.texto
+      claveInvestigada.current = `${antes.v.marca}|${antes.v.modelo}|${antes.v.anio}`
+      setTexto(antes.texto); setV(antes.v); setOrigenes(antes.origenes); setPlaca(antes.placa); setPlacaConsultada(antes.placaConsultada)
+      setSeleccion(antes.seleccion); setIdPublicacion(antes.id); setGenerado(true)
+    }
+  }
+
+  /** Un vehículo del catálogo, directo a sus títulos y descripciones para copiar. Solo se mira: no cambia el catálogo ni guarda. */
+  function abrirDelCatalogo(u: Unidad) {
+    const p = publicacionDeUnidad(u, historial, perfil, ajustes)
+    const deshacer = p.id === idPublicacion ? null : volverAlActual()
+    abrir(p)
+    if (deshacer) setAviso({ texto: `Se abrió ${u.placa}. Lo que tenías sin guardar se puede recuperar.`, deshacer })
+    setTimeout(() => listaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100)
   }
 
   /** Nueva publicación con los mismos datos de otra (p. ej., otro carro igual o para publicarla otra vez). */
@@ -582,7 +612,7 @@ export default function App() {
         )}
 
         {vista === 'historial' && (
-          <Historial lista={historial} placas={placas} abrir={abrir} usarPlaca={usarPlaca} duplicar={duplicar}
+          <Historial lista={historial} placas={placas} unidades={unidadesLista} abrirUnidad={abrirDelCatalogo} abrir={abrir} usarPlaca={usarPlaca} duplicar={duplicar}
             cambiarEstado={(id, e) => { almacen.cambiarEstado(id, e); setHistorial(almacen.historial()) }}
             perfil={perfil} ajustes={ajustes} refrescar={() => { setHistorial(almacen.historial()); setPlacas(almacen.placas()) }}
             borrar={borrarPublicacion} borrarPlaca={borrarPlacaConAviso} />
@@ -632,7 +662,7 @@ export default function App() {
                   <PanelInvestigacion v={v} placa={placaConsultada} sri={sri} wikipedia={wiki} pegarSri={pegarSri} aplicar={aplicar} />
                 </section>
 
-                <section className="tarjeta paso">
+                <section className="tarjeta paso" ref={listaRef}>
                   <h2><span className="numero">4</span> Publicación lista</h2>
                   <Resultados v={v} titulos={titulos} descripciones={descripciones}
                     seleccion={seleccion} cambiar={setSeleccion} guardada={guardada} etiquetas={etiquetasFB}

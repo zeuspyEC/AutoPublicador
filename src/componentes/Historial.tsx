@@ -9,7 +9,9 @@ import { VEHICULO_VACIO } from '../dominio/tipos'
 import { leerModoNegrita, type EstadoVenta, type PlacaConsultada, type Publicacion } from '../servicios/almacen'
 import { Copiar } from './Copiar'
 import { VariasPlacas } from './VariasPlacas'
-import { unidadesCatalogo } from '../servicios/sincronizar'
+import { publicacionDeUnidad, unidadesCatalogo } from '../servicios/sincronizar'
+import { nombreCorto, type Unidad } from '../catalogo/inventario'
+import { normalizarPlaca } from '../servicios/placa'
 import { guardaConsultas, ponerGuardaConsultas } from '../servicios/registroPlacas'
 
 import type { Ajustes, Perfil } from '../dominio/tipos'
@@ -18,6 +20,8 @@ import { conNegritas, fechaHora, miles, plano } from '../dominio/formato'
 interface Props {
   lista: Publicacion[]
   placas: PlacaConsultada[]
+  unidades: Unidad[]
+  abrirUnidad: (u: Unidad) => void
   abrir: (p: Publicacion) => void
   duplicar: (p: Publicacion) => void
   borrar: (id: string) => void
@@ -32,7 +36,7 @@ interface Props {
 /** Pasada una semana conviene volver a subir la publicación en Marketplace para que aparezca otra vez arriba. */
 const DIAS_RECORDAR = 7
 
-export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstado, usarPlaca, borrarPlaca, perfil, ajustes, refrescar }: Props) {
+export function Historial({ lista, placas, unidades, abrirUnidad, abrir, duplicar, borrar, cambiarEstado, usarPlaca, borrarPlaca, perfil, ajustes, refrescar }: Props) {
   const [consulta, setConsulta] = useState('')
   const [filtro, setFiltro] = useState<EstadoVenta | 'todos'>('todos')
   const [consultaPlacas, setConsultaPlacas] = useState('')
@@ -47,10 +51,40 @@ export function Historial({ lista, placas, abrir, duplicar, borrar, cambiarEstad
     const palabras = plano(consultaPlacas).replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(Boolean)
     return palabras.length ? placas.filter((p) => palabras.every((w) => plano(`${p.placa} ${p.resumen}`).includes(w))) : placas
   }, [placas, consultaPlacas])
+  // Los que entraron solos (carpeta compartida) o desde el catálogo no tienen publicación guardada: aquí se copian o se abren
+  const sinPublicar = useMemo(() => {
+    const con = new Set(lista.map((p) => normalizarPlaca(p.placa ?? '')))
+    return unidades.filter((u) => u.estado !== 'vendido' && !con.has(u.placa)).map((u) => ({ u, nombre: nombreCorto(u), p: publicacionDeUnidad(u, [], perfil, ajustes) }))
+      .sort((a, b) => b.u.agregado.localeCompare(a.u.agregado))
+  }, [unidades, lista, perfil, ajustes])
 
   return (
     <div className="ajustes">
       {perfil && <VariasPlacas perfil={perfil} ajustes={ajustes} alGuardar={refrescar} />}
+      {sinPublicar.length > 0 && (
+        <section className="tarjeta" aria-labelledby="t-del-catalogo">
+          <h2 id="t-del-catalogo">Del catálogo, por publicar ({sinPublicar.length})</h2>
+          <p className="ayuda">Vehículos del catálogo que todavía no tienen una publicación guardada, los más nuevos primero. Copia su texto o ábrelos para ver todas las variaciones.</p>
+          <ul className="historial">
+            {sinPublicar.map(({ u, nombre, p }) => (
+              <li key={u.placa} className="tarjeta">
+                <div className="cabecera-historial">
+                  <strong><span className="chapa">{u.placa}</span> {nombre}</strong>
+                  <div className="meta-historial">
+                    <span className="insignia">{u.precio > 0 ? `$${miles(u.precio)}` : 'Precio pendiente'}</span>
+                    {u.estado === 'reservado' && <span className="estado reservado">Reservado</span>}
+                  </div>
+                </div>
+                <div className="fila">
+                  {p.vehiculo.modelo && <Copiar texto={conNegritas(p.titulo, leerModoNegrita(), protegidasDe(p.vehiculo))} etiqueta="Copiar título" />}
+                  {p.vehiculo.modelo && <Copiar texto={conNegritas(p.descripcion, leerModoNegrita(), [], 'descripcion')} etiqueta="Copiar descripción" />}
+                  <button type="button" className="boton secundario" onClick={() => abrirUnidad(u)}>Ver títulos y descripciones</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="tarjeta" aria-labelledby="t-publicaciones">
         <h2 id="t-publicaciones">Publicaciones guardadas</h2>
         {!lista.length && <p className="vacio">Todavía no has guardado publicaciones. Genera una y pulsa «Guardar en el historial».</p>}

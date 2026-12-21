@@ -620,6 +620,7 @@ function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbri
         </button>
       </div>
       {u.error && <p className="aviso error item-aviso">{u.error} <button type="button" className="boton secundario" disabled={reintentando} onClick={() => void reintentar()}>{reintentando ? 'Consultando…' : 'Reintentar'}</button></p>}
+      {abierta && <p className="fila"><a className="boton principal" href={`../?placa=${u.placa}`}>Títulos y descripciones para publicar</a></p>}
       {abierta && (
         <EditorUnidad u={u} cambiar={cambiar} quitar={quitar} reintentar={reintentar} reintentando={reintentando} alertas={alertas}>
           <GestorFotos placa={u.placa} fotos={fotos} detenidas={detenidas} repo={repo} alFotos={alFotos} setAviso={setAviso} />
