@@ -58,10 +58,10 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.15.0"
+VERSION = "1.16.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 9  # 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 10  # 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -471,6 +471,10 @@ class Almacen:
             -- Foto con precio de cada vehículo (v0.45): la dibuja la app en «General» y la sube; Órbita la manda por WhatsApp
             CREATE TABLE IF NOT EXISTS tarjetas (placa TEXT PRIMARY KEY, huella TEXT NOT NULL, archivo TEXT NOT NULL,
                                                  precio INTEGER NOT NULL, hecha TEXT NOT NULL, foto TEXT);
+            -- Catálogo en PDF (v0.47): el general y la ficha de cada vehículo, dibujados por la app con las hojas del
+            -- catálogo y subidos para que Órbita los mande tal cual. clave: «general» o la placa
+            CREATE TABLE IF NOT EXISTS pdfs (clave TEXT PRIMARY KEY, huella TEXT NOT NULL, archivo TEXT NOT NULL,
+                                             firma TEXT NOT NULL, hecho TEXT NOT NULL);
         """)
         self._migrar_esquema()
         datos.crear(self.db)  # bitácora permanente (la primera vez se reconstruye con lo que había)
@@ -747,6 +751,7 @@ class Almacen:
         self.db.execute("DELETE FROM tarjetas WHERE placa=?", (placa,))  # la foto con precio se rehace si vuelve
         self.db.commit()
         shutil.rmtree(self.carpeta.parent / "fotos-tarjetas" / placa, ignore_errors=True)
+        self.quitar_pdf(placa)  # su ficha en PDF; el general deja de valer solo (cambió el inventario)
 
     def papelera_lista(self) -> list[dict]:
         filas = self.db.execute("SELECT placa, quitado, datos, fotos FROM papelera ORDER BY quitado DESC").fetchall()
@@ -972,6 +977,62 @@ class Almacen:
         u, fotos = self.unidad(placa), self.fotos(placa)
         return bool(u and (u.get("estado") or "disponible") == "disponible" and int(u.get("precio") or 0) == precio
                     and foto and fotos and fotos[0]["id"] == foto)
+
+    # Catálogo en PDF (v0.47, pedido del dueño 2026-12-21 para Órbita): la app dibuja con las hojas del catálogo el general
+    # (su filtro inicial: carros, sin vendidos y sin la hoja de fotos) y la ficha de cada vehículo, y los sube. Solo valen
+    # mientras el inventario sea el mismo con que se dibujaron: la «firma» es placa:precio:estado de cada vehículo (de
+    # todos para el general, del suyo para una ficha). Si algo cambia, dejan de anunciarse y la app sube los nuevos.
+    def firma_pdf(self, placa: str | None = None) -> str:
+        unidades = self.unidades() if placa is None else [u for u in [self.unidad(placa)] if u]
+        return ",".join(sorted(f"{u['placa']}:{round(float(u.get('precio') or 0))}:{u.get('estado') or 'disponible'}" for u in unidades))
+
+    def ruta_pdf(self, clave: str, archivo: str) -> Path:
+        if not ((clave == "general" or placa_valida(clave)) and re.fullmatch(r"[0-9a-f]{12}", archivo or "")):
+            raise ValueError("PDF no válido")
+        return self.carpeta.parent / "pdfs" / f"{clave}-{archivo}.pdf"
+
+    def pdf_vigente(self, clave: str, firma: str) -> bool:
+        if clave == "general":
+            return firma == self.firma_pdf()
+        u = self.unidad(clave)
+        return bool(u and (u.get("estado") or "disponible") != "vendido" and firma == self.firma_pdf(clave))
+
+    def pdfs(self, con_huella: bool = False) -> dict:
+        """Los vigentes que existen de verdad: {general: {url, hecho} | None, fichas: {placa: {url, hecho}}}."""
+        r: dict = {"general": None, "fichas": {}}
+        for clave, huella, archivo, firma, hecho in self.db.execute("SELECT clave, huella, archivo, firma, hecho FROM pdfs").fetchall():
+            if not (self.ruta_pdf(clave, archivo).exists() and self.pdf_vigente(clave, firma)):
+                continue
+            x = {"url": f"/catalogo/pdf-{archivo}.pdf" if clave == "general" else f"/fotos/{clave}/ficha-{archivo}.pdf", "hecho": hecho,
+                 **({"huella": huella} if con_huella else {})}
+            if clave == "general":
+                r["general"] = x
+            else:
+                r["fichas"][clave] = x
+        return r
+
+    def guardar_pdf(self, clave: str, datos_pdf: bytes, huella: str, firma: str) -> bool:
+        """Guarda el PDF y quita el anterior. Devuelve si era nuevo (el mismo otra vez no cambia nada)."""
+        archivo = hashlib.sha256(datos_pdf).hexdigest()[:12]
+        destino = self.ruta_pdf(clave, archivo)
+        antes = self.db.execute("SELECT archivo FROM pdfs WHERE clave=?", (clave,)).fetchone()
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        if not destino.exists():
+            temporal = destino.with_suffix(".tmp")
+            temporal.write_bytes(datos_pdf)
+            temporal.replace(destino)
+        self.db.execute("INSERT OR REPLACE INTO pdfs VALUES (?, ?, ?, ?, ?)", (clave, huella, archivo, firma, ahora_iso()))
+        self.db.commit()
+        if antes and antes[0] != archivo:
+            self.ruta_pdf(clave, antes[0]).unlink(missing_ok=True)
+        return not antes or antes[0] != archivo
+
+    def quitar_pdf(self, clave: str):
+        fila = self.db.execute("SELECT archivo FROM pdfs WHERE clave=?", (clave,)).fetchone()
+        self.db.execute("DELETE FROM pdfs WHERE clave=?", (clave,))
+        self.db.commit()
+        if fila:
+            self.ruta_pdf(clave, fila[0]).unlink(missing_ok=True)
 
     def tarjetas(self, placas: list[str] | None = None, con_huella: bool = False) -> dict[str, dict]:
         """Las vigentes que existen de verdad (fila y archivo), por placa: {url, precio, hecha} (y la huella de la app, si
@@ -1317,7 +1378,7 @@ async def cors(request: web.Request, handler):
             resp = json_r({"error": "Error interno del servidor (quedó en el registro)."}, 500)
     if origen_permitido(origen):
         resp.headers.update({"Access-Control-Allow-Origin": origen, "Access-Control-Allow-Methods": "GET, PUT, POST, DELETE, OPTIONS",
-                             "Access-Control-Allow-Headers": "Content-Type, X-Clave, X-Cliente, X-Dispositivo, X-Sha256, X-Huella, X-Omitir-Parecidas, X-Edicion-Base, X-Operacion, X-Fotos-Base, X-Precio, X-Foto", "Access-Control-Max-Age": "86400", "Vary": "Origin"})
+                             "Access-Control-Allow-Headers": "Content-Type, X-Clave, X-Cliente, X-Dispositivo, X-Sha256, X-Huella, X-Omitir-Parecidas, X-Edicion-Base, X-Operacion, X-Fotos-Base, X-Precio, X-Foto, X-Firma", "Access-Control-Max-Age": "86400", "Vary": "Origin"})
         # Una página publicada en internet pidiendo a este equipo (red local): Chrome pide este permiso explícito
         if request.headers.get("Access-Control-Request-Private-Network") == "true":
             resp.headers["Access-Control-Allow-Private-Network"] = "true"
@@ -1888,6 +1949,61 @@ async def subir_foto(request: web.Request):
 
 
 MAX_TARJETA_BYTES = 3 * 1024 * 1024
+MAX_PDF_GENERAL = 60 * 1024 * 1024
+MAX_PDF_FICHA = 8 * 1024 * 1024
+
+
+@con_clave
+async def catalogo_pdfs(request: web.Request):
+    """El catálogo general y las fichas en PDF que tiene el servidor, con la huella con que la app los dibujó."""
+    return json_r(request.app[CLAVE_APP].pdfs(con_huella=True))
+
+
+async def recibir_pdf(request: web.Request, clave: str, maximo: int) -> web.Response:
+    alm = request.app[CLAVE_APP]
+    datos_pdf = await request.read()
+    if len(datos_pdf) > maximo or not datos_pdf.startswith(b"%PDF-"):
+        return json_r({"error": f"Debe ser un PDF de hasta {maximo // 1048576} MB."}, 400)
+    huella, firma = (request.headers.get("X-Huella") or "").strip(), (request.headers.get("X-Firma") or "").strip()
+    if not re.fullmatch(r"[0-9a-z:]{4,40}", huella):
+        return json_r({"error": "Falta la huella del PDF (X-Huella)."}, 400)
+    if not alm.pdf_vigente(clave, firma):  # dibujado con precios o estados que ya cambiaron
+        return json_r({"error": "El PDF ya no corresponde al catálogo (cambió un precio o un estado).", "vieja": True}, 409)
+    nuevo = alm.guardar_pdf(clave, datos_pdf, huella, firma)
+    return json_r({"ok": True, "nuevo": nuevo}, 201 if nuevo else 200)
+
+
+@con_clave
+async def subir_pdf_general(request: web.Request):
+    """El catálogo general en PDF (X-Huella: con qué se dibujó; X-Firma: placa:precio:estado de todo el inventario)."""
+    return await recibir_pdf(request, "general", MAX_PDF_GENERAL)
+
+
+@con_clave
+async def subir_pdf_ficha(request: web.Request):
+    """La ficha en PDF de un vehículo (X-Firma: placa:precio:estado de ese vehículo)."""
+    placa = placa_de(request)
+    if request.app[CLAVE_APP].unidad(placa) is None:
+        return json_r({"error": "Ese vehículo no está en el catálogo (se quitó o aún no llegó).", "sinVehiculo": True}, 409)
+    return await recibir_pdf(request, placa, MAX_PDF_FICHA)
+
+
+def entregar_pdf(alm, clave: str, archivo: str) -> web.StreamResponse:
+    """Públicos con su dirección (lleva el resumen de su contenido: imposible de adivinar), como la foto con precio. Solo el vigente."""
+    fila = alm.db.execute("SELECT archivo, firma FROM pdfs WHERE clave=?", (clave,)).fetchone()
+    if (not re.fullmatch(r"[0-9a-f]{12}", archivo) or not fila or fila[0] != archivo or not alm.pdf_vigente(clave, fila[1])
+            or not (ruta := alm.ruta_pdf(clave, archivo)).exists()):
+        return json_r({"error": "PDF no encontrado"}, 404)
+    return web.FileResponse(ruta, headers={"Content-Type": "application/pdf", "Cache-Control": "public, max-age=31536000, immutable",
+                                           "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
+
+
+async def ver_pdf_general(request: web.Request):
+    return entregar_pdf(request.app[CLAVE_APP], "general", request.match_info["archivo"])
+
+
+async def ver_pdf_ficha(request: web.Request):
+    return entregar_pdf(request.app[CLAVE_APP], placa_de(request), request.match_info["archivo"])
 
 
 @con_clave
@@ -2961,6 +3077,9 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_get("/catalogo/datos/exportar", exportar_datos)
     r.add_get("/catalogo/automatizacion", ver_automatizacion)
     r.add_get("/catalogo/tarjetas", catalogo_tarjetas)
+    r.add_get("/catalogo/pdfs", catalogo_pdfs)
+    r.add_put("/catalogo/pdf", subir_pdf_general)
+    r.add_get("/catalogo/pdf-{archivo}.pdf", ver_pdf_general)
     r.add_put("/catalogo/negocio", guardar_negocio)
     r.add_get("/catalogo/yo", quien_soy)
     r.add_get("/catalogo/vendedores", ver_vendedores)
@@ -2976,6 +3095,8 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_put("/fotos/{placa}/orden", ordenar_fotos)
     r.add_put("/fotos/{placa}/tarjeta", subir_tarjeta)
     r.add_get("/fotos/{placa}/tarjeta-{archivo}.jpg", ver_tarjeta)
+    r.add_put("/fotos/{placa}/ficha", subir_pdf_ficha)
+    r.add_get("/fotos/{placa}/ficha-{archivo}.pdf", ver_pdf_ficha)
     r.add_put("/fotos/{placa}/{id}/huella", poner_huella)
     r.add_get("/fotos/{placa}/marketplace.zip", zip_marketplace)
     r.add_get("/fotos/{placa}/{id}.jpg", ver_foto)

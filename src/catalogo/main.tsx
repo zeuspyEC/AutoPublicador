@@ -10,17 +10,23 @@ import '../fuentes'
 import '../index.css'
 import './catalogo.css'
 import { Catalogo } from './Catalogo'
+import { ParaOrbita } from './ParaOrbita'
 
+// «?orbita=1»: la app la abre oculta para armar y subir el catálogo y las fichas en PDF para Órbita (ParaOrbita.tsx).
+// Solo eso: sin pantalla, sin bitácora de uso y sin tocar lo guardado para trabajar sin conexión.
+const paraOrbita = new URLSearchParams(location.search).has('orbita')
 // Enlace del servidor propio con «#clave=…»: conecta esta página a ese servidor antes de dibujarla
 configurarDesdeEnlace()
-// La app queda guardada en el teléfono para abrirla sin señal (los datos van en su copia y su cola)
-recargarSiFaltaUnArchivo()
-registrarTrabajoSinConexion()
-// Bitácora de uso para la auditoría y los indicadores (llega al servidor del negocio cuando hay uno)
-iniciarUso('catalogo')
+if (!paraOrbita) {
+  // La app queda guardada en el teléfono para abrirla sin señal (los datos van en su copia y su cola)
+  recargarSiFaltaUnArchivo()
+  registrarTrabajoSinConexion()
+  // Bitácora de uso para la auditoría y los indicadores (llega al servidor del negocio cuando hay uno)
+  iniciarUso('catalogo')
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <SinPantallaBlanca app="catalogo"><Catalogo /></SinPantallaBlanca>
+    <SinPantallaBlanca app="catalogo">{paraOrbita ? <ParaOrbita /> : <Catalogo />}</SinPantallaBlanca>
   </StrictMode>,
 )

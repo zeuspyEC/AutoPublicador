@@ -10,7 +10,7 @@ import { almacen, guardarTexto, leerTexto, SIN_ESPACIO, type PlacaConsultada, ty
 import { investigarWikipedia, type Hallazgo, type Investigacion } from './servicios/investigador'
 import { consultarSri, ErrorPlaca, interpretarPegado, interpretarSri, normalizarPlaca, placaValida } from './servicios/placa'
 import { guardarConsultaPlaca } from './servicios/registroPlacas'
-import { servidorConsultas, usaServidorPropio } from './servicios/servidorPropio'
+import { configServidor, servidorConsultas, usaServidorPropio } from './servicios/servidorPropio'
 import { pedirAmt } from './placas/consulta'
 import { investigacionAmt, unirInvestigaciones } from './placas/informe'
 import { CampoPlaca } from './componentes/CampoPlaca'
@@ -178,6 +178,7 @@ export default function App() {
   const conPrecio = useFotosConPrecio(unidadesLista, fotosCatalogo, fuera, perfil, ajustes, vista === 'general' ? 'vista' : fondo ? 'fondo' : 'nada')
   // Datos del negocio para Órbita (nombre, asesor, teléfono, ubicación): los mismos de las fotos con precio y el PDF
   useNegocioEnServidor(perfil, ajustes, fondo)
+  const conServidor = useMemo(() => !!configServidor()?.clave, [])
   const listaPendientes = useMemo(() => pendientes(historial, [...unidadesCatalogo.values()]), [historial, versionCatalogo]) // eslint-disable-line react-hooks/exhaustive-deps
   const nUrgentes = urgentes(listaPendientes).length
   const urgentesAntes = useRef<number | null>(null)
@@ -520,6 +521,10 @@ export default function App() {
 
   return (
     <>
+      {/* Catálogo y fichas en PDF para Órbita: la página del catálogo, oculta, los arma con sus mismas hojas y los sube al
+          servidor del negocio (src/catalogo/ParaOrbita.tsx). Solo con servidor del negocio. */}
+      {fondo && conServidor && <iframe src="catalogo/?orbita=1" title="Catálogo en PDF para Órbita" aria-hidden="true" tabIndex={-1}
+        style={{ position: 'fixed', left: -10000, top: 0, width: 794, height: 1123, border: 0, pointerEvents: 'none' }} />}
       <header className="barra">
         <div className="marca-app">
           <LogoMarca />

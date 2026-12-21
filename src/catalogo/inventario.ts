@@ -442,3 +442,11 @@ export function paginasIndice(n: number): number[][] {
   return pags
 }
 
+// ── Para Órbita: el catálogo general y las fichas en PDF (ParaOrbita.tsx) ──
+
+/** placa:precio:estado, como la calcula el servidor (servidor.py, firma_pdf): si algo cambia, el PDF deja de valer. */
+export const firmaDe = (unidades: Pick<Unidad, 'placa' | 'precio' | 'estado'>[]) =>
+  unidades.map((u) => `${u.placa}:${Math.round(Number(u.precio) || 0)}:${u.estado || 'disponible'}`).sort().join(',')
+
+/** Los del catálogo general: el filtro con que abre el catálogo (carros), por precio y sin vendidos. */
+export const delGeneral = (unidades: Unidad[]) => ordenar(filtrar(unidades, FILTRO_INICIAL), 'precio').filter((u) => u.estado !== 'vendido')

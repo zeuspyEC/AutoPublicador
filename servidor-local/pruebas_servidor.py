@@ -2872,6 +2872,73 @@ class FotosConPrecio(AioHTTPTestCase):
         self.assertEqual((await self.client.get(t["url"])).status, 404)
 
 
+class CatalogoEnPdf(AioHTTPTestCase):
+    """v0.47 (pedido del dueño 2026-12-21 para Órbita): la app sube el catálogo general y la ficha de cada vehículo en PDF,
+    dibujados con las hojas del catálogo. Solo valen con el inventario con que se dibujaron (firma placa:precio:estado)."""
+
+    PDF = b"%PDF-1.4\n% prueba\n"
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        app = s.crear_app(Path(self.tmp.name) / "datos")
+        self.clave = app[s.CLAVE_ACCESO]
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.tmp.cleanup()
+
+    def h(self, firma, huella="12:abc", clave=None):
+        return {"X-Clave": clave if clave is not None else self.clave, "Origin": "https://zeuspyec.github.io",
+                "Content-Type": "application/pdf", "X-Huella": huella, "X-Firma": firma}
+
+    async def test_general_y_ficha_vigentes_reemplazo_y_borrado(self):
+        hc = {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io"}
+        for placa, precio in (("ABC1234", 2100), ("PBX1234", 4990)):
+            await self.client.put(f"/catalogo/{placa}", json={"placa": placa, "precio": precio, "agregado": "2026-12-21"}, headers=hc)
+        firma = "ABC1234:2100:disponible,PBX1234:4990:disponible"
+        self.assertEqual(self.app[s.CLAVE_APP].firma_pdf(), firma)
+        self.assertEqual(await (await self.client.get("/catalogo/pdfs", headers=hc)).json(), {"general": None, "fichas": {}})
+        self.assertEqual((await self.client.get("/catalogo/pdfs")).status, 401)
+        # Sin clave → 401; no es PDF → 400; sin huella → 400; firma vieja → 409; vehículo que no existe → 409
+        self.assertEqual((await self.client.put("/catalogo/pdf", data=self.PDF, headers=self.h(firma, clave=""))).status, 401)
+        self.assertEqual((await self.client.put("/catalogo/pdf", data=b"<html>", headers=self.h(firma))).status, 400)
+        self.assertEqual((await self.client.put("/catalogo/pdf", data=self.PDF, headers=self.h(firma, huella=""))).status, 400)
+        self.assertEqual((await self.client.put("/catalogo/pdf", data=self.PDF, headers=self.h("ABC1234:2000:disponible"))).status, 409)
+        self.assertEqual((await self.client.put("/fotos/PBA9999/ficha", data=self.PDF, headers=self.h("PBA9999:1:disponible"))).status, 409)
+        # El general y una ficha
+        self.assertEqual((await self.client.put("/catalogo/pdf", data=self.PDF, headers=self.h(firma))).status, 201)
+        self.assertEqual((await self.client.put("/catalogo/pdf", data=self.PDF, headers=self.h(firma))).status, 200)  # el mismo
+        self.assertEqual((await self.client.put("/fotos/ABC1234/ficha", data=self.PDF, headers=self.h("ABC1234:2100:disponible"))).status, 201)
+        d = await (await self.client.get("/catalogo/pdfs", headers=hc)).json()
+        self.assertRegex(d["general"]["url"], r"^/catalogo/pdf-[0-9a-f]{12}\.pdf$")
+        self.assertRegex(d["fichas"]["ABC1234"]["url"], r"^/fotos/ABC1234/ficha-[0-9a-f]{12}\.pdf$")
+        self.assertEqual(d["general"]["huella"], "12:abc")
+        r = await self.client.get(d["general"]["url"])  # público por su dirección, como la foto con precio
+        self.assertEqual((r.status, r.headers["Content-Type"], await r.read()), (200, "application/pdf", self.PDF))
+        self.assertEqual((await self.client.get(d["fichas"]["ABC1234"]["url"])).status, 200)
+        self.assertEqual((await self.client.get("/catalogo/pdf-zzzzzzzzzzzz.pdf")).status, 404)
+        # Otro PDF reemplaza al anterior: la dirección vieja da 404
+        otro = self.PDF + b"% otro\n"
+        await self.client.put("/catalogo/pdf", data=otro, headers=self.h(firma, huella="13:def"))
+        d2 = await (await self.client.get("/catalogo/pdfs", headers=hc)).json()
+        self.assertNotEqual(d2["general"]["url"], d["general"]["url"])
+        self.assertEqual((await self.client.get(d["general"]["url"])).status, 404)
+        # Cambia un precio: el general deja de valer, y la ficha del otro vehículo sigue
+        await self.client.put("/fotos/PBX1234/ficha", data=self.PDF, headers=self.h("PBX1234:4990:disponible"))
+        u = next(x for x in (await (await self.client.get("/catalogo", headers=hc)).json())["unidades"] if x["placa"] == "ABC1234")
+        await self.client.put("/catalogo/ABC1234", json={**u, "precio": 1990}, headers=hc)
+        d3 = await (await self.client.get("/catalogo/pdfs", headers=hc)).json()
+        self.assertEqual((d3["general"], sorted(d3["fichas"])), (None, ["PBX1234"]))
+        self.assertEqual((await self.client.get(d2["general"]["url"])).status, 404)
+        # Vendido: su ficha no vale. Quitado: se borra su archivo
+        u = next(x for x in (await (await self.client.get("/catalogo", headers=hc)).json())["unidades"] if x["placa"] == "PBX1234")
+        await self.client.put("/catalogo/PBX1234", json={**u, "estado": "vendido"}, headers=hc)
+        self.assertEqual((await (await self.client.get("/catalogo/pdfs", headers=hc)).json())["fichas"], {})
+        self.assertEqual((await self.client.delete("/catalogo/PBX1234", headers=hc)).status, 200)
+        self.assertFalse(list((Path(self.tmp.name) / "pdfs").glob("PBX1234-*")))
+
+
 class Roles(AioHTTPTestCase):
     """v0.43 (SEG-10 y CAT-09, decidido por el dueño el 2026-12-20): la clave de siempre es el administrador; cada vendedor
     tiene la suya, que el administrador crea y revoca. El vendedor agrega vehículos y fotos, cambia precios y marca
