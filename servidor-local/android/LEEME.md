@@ -126,7 +126,9 @@ autopublicador limpiar | verificar | dependencias | rotar | publico | publico-ce
    abrir `http://127.0.0.1:8384`. Ponle contraseña al panel la primera vez.
 2. En el equipo que toma las fotos (otro teléfono con Syncthing-Fork, o la PC): enlaza los dos equipos con el código del
    dispositivo y comparte una carpeta. En el teléfono-servidor guárdala en `~/autopublicador/entrada` como **«Solo
-   recibir»** (Receive Only). Syncthing cifra de punta a punta y funciona desde cualquier lugar (por Tailscale o sus
+   recibir»** (Receive Only), **con el mismo ID de carpeta** que tiene en el otro equipo (no la etiqueta: Syncthing-Fork
+   inventa un ID como `abcd1-efgh2` al crearla). Desde la PC: `syncthing cli config folders add --id ID --path ~/autopublicador/entrada`,
+   `… folders ID type set receiveonly` y `… folders ID devices add --device-id CODIGO_DEL_OTRO`. Syncthing cifra de punta a punta y funciona desde cualquier lugar (por Tailscale o sus
    relevos): no se abre ningún puerto ni acceso nuevo.
 3. Una carpeta por vehículo. **La placa en el nombre es opcional** (v0.44): `PBA1234`, `PBA-1234 Corolla rojo` o solo
    `Toyota Corolla 8500`. Sin placa, el servidor la **lee en las fotos** (`placas_foto.py`, 13 MB de modelos que instala

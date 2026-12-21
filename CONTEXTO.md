@@ -111,7 +111,7 @@ con ajuste manual por foto. Lo que se aprendió por el camino está en §6 («C�
   los mismos píxeles con la foto a 1600 px; se reconoce por su forma sin modelos (29 de 29, 0 falsas; 0,74 contra 0,12);
   tras el encuadre solo queda en 12. LaMa la borra limpio en las 8 fotos miradas; copiar textura vecina falla sobre bordes
   y dibujos. Otras marcas: hacen falta fotos de ejemplo.
-- **Carpeta compartida inteligente:** leer la placa en las fotos y el precio en el nombre, hecho en v0.44 (RF43). Falta enlazar el Xiaomi 12 Pro del dueño con Syncthing (lo hace él con la guía) y, si se pide, agrupar por parecido sin carpetas.
+- **Carpeta compartida inteligente:** leer la placa en las fotos y el precio en el nombre, hecho en v0.44 (RF43). **Xiaomi 12 Pro del dueño enlazado el 2026-12-20** (Syncthing-Fork, carpeta «CARPETA_COMPARTIDA_S7»; en el S7 la carpeta de Syncthing tiene el ID que generó el Xiaomi, en «Solo recibir», por Tailscale). Primera prueba real: una carpeta sin placa ni precio en el nombre, 28 fotos → placa leída en las fotos, vehículo creado con la consulta oficial y «Precio pendiente»; entraron 15 fotos (el máximo por vehículo) y las otras 13 quedaron anotadas «lleno». Si se pide, agrupar por parecido sin carpetas.
 - **Auditoría completa de inicio a fin** con revisores independientes (pedida por el dueño el 2026-12-05): botones que no
   hacen nada, fallas provocadas a propósito, sincronía y trazabilidad.
 - Medir el PDF en el celular del dueño con el catálogo real (PDF-17).
