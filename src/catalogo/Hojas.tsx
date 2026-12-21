@@ -2,7 +2,7 @@
 // PDF: pdf.ts dibuja estas mismas hojas. Medidas fijas de 794 × 1123 px (A4 a 96 ppp).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { nivelDeVerificacion } from '../placas/informe'
-import { dinero, precio } from '../dominio/formato'
+import { dinero, precio, precioVenta } from '../dominio/formato'
 import { SRI_PAGINA } from '../servicios/placa'
 import { cuentasDe, esMoto, fichaDe, FILAS_PORTADA, fuentesDe, listaFuentes, razonesDe, type Unidad } from './inventario'
 import { LOGO, whatsappCon, type Contacto } from './marca'
@@ -59,7 +59,7 @@ function Chapa({ placa, grande }: { placa: string; grande?: boolean }) {
 const TITULO_PORTADA = [58, 50, 44, 38, 33]
 
 export function Portada({ unidades, indice, para, comun, total }: { unidades: Unidad[]; indice: number[]; para: string; comun: Comun; total: number }) {
-  const precios = unidades.map((u) => u.precio)
+  const precios = unidades.map((u) => u.precio).filter((n) => n > 0) // «desde/hasta» sin los de precio pendiente
   const { contacto } = comun
   const soloMotos = unidades.length > 0 && unidades.every((u) => esMoto(u))
   const fuentes = [...new Set(unidades.flatMap(fuentesDe))].sort((a, b) => ['SRI', 'ATM', 'AMT'].indexOf(a) - ['SRI', 'ATM', 'AMT'].indexOf(b))
@@ -92,8 +92,8 @@ export function Portada({ unidades, indice, para, comun, total }: { unidades: Un
       </div>
       <div className="h-cifras">
         <div><strong>{unidades.length}</strong><span>{soloMotos ? (unidades.length === 1 ? 'moto' : 'motos') : unidades.length === 1 ? 'vehículo' : 'vehículos'}</span></div>
-        <div><strong>{precio(Math.min(...precios))}</strong><span>desde</span></div>
-        <div><strong>{precio(Math.max(...precios))}</strong><span>hasta</span></div>
+        {precios.length > 0 && <div><strong>{precio(Math.min(...precios))}</strong><span>desde</span></div>}
+        {precios.length > 0 && <div><strong>{precio(Math.max(...precios))}</strong><span>hasta</span></div>}
         <div className="h-cifra-sello">{Icono.escudo}<span>{fuentes.length ? <>Datos verificados<br />en {listaFuentes(fuentes, true)}</> : <>Datos del<br />vendedor</>}</span></div>
       </div>
       <TablaIndice unidades={unidades} indice={indice} />
@@ -128,7 +128,7 @@ function TablaIndice({ unidades, indice }: { unidades: Unidad[]; indice: number[
               <td>{f.marca || f.modelo ? <><strong>{f.marca}</strong> {f.modelo}</> : <>Placa <strong>{u.placa}</strong></>}</td>
               <td>{f.anio}</td>
               <td>{cc}</td>
-              <td className="num">{(u.precioAnterior ?? 0) > u.precio && <s>{precio(u.precioAnterior!)}</s>}<strong>{precio(u.precio)}</strong></td>
+              <td className="num">{(u.precioAnterior ?? 0) > u.precio && u.precio > 0 && <s>{precio(u.precioAnterior!)}</s>}<strong>{precioVenta(u.precio)}</strong></td>
             </tr>
           )
         })}
@@ -208,8 +208,8 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
             {verificada && <p className="h-verificado">{Icono.escudo}Verificado en {listaFuentes(fuentes, true)}</p>}
             <div className="h-precio">
               <small>Precio {u.negociable ? '· negociable' : '· fijo'}</small>
-              {(u.precioAnterior ?? 0) > u.precio && <p className="h-antes">Antes <s>{precio(u.precioAnterior!)}</s><b>Nuevo precio</b></p>}
-              <strong>{precio(u.precio)}</strong>
+              {(u.precioAnterior ?? 0) > u.precio && u.precio > 0 && <p className="h-antes">Antes <s>{precio(u.precioAnterior!)}</s><b>Nuevo precio</b></p>}
+              <strong className={u.precio > 0 ? undefined : 'pendiente'}>{precioVenta(u.precio)}</strong>
               <span>{!c.consultado || c.sinConfirmar ? '' : c.pendientes <= 0 ? 'Sin valores pendientes en el SRI' : u.deudas === 'incluidas' ? 'Incluye los valores pendientes del SRI'
                 : <>Con valores del SRI al día: <b>{dinero(c.totalAlDia)}</b></>}</span>
             </div>
@@ -281,7 +281,7 @@ export function HojaGaleria({ u, fotos, numero, n, total, comun }: { u: Unidad; 
           {lista.map((x, i) => <figure key={x.id}><FotoServidor src={x.url} alt={`Foto ${i + 2} de ${f.marca} ${f.modelo}`} lado="medir" escala={CALIDAD.escala} encuadre={x.encuadre} ancho={x.ancho} alto={x.alto} /></figure>)}
         </div>
         <div className="h-galeria-pie">
-          <div><small>{f.marca} {f.modelo} {f.anio}</small><strong>{precio(u.precio)}</strong></div>
+          <div><small>{f.marca} {f.modelo} {f.anio}</small><strong className={u.precio > 0 ? undefined : 'pendiente'}>{precioVenta(u.precio)}</strong></div>
           <p data-enlace={whatsappCon(comun.contacto, mensajeVehiculo(u, numero))}>¿Te gusta? <b>Escríbeme por WhatsApp</b> para agendar tu visita y prueba de manejo, o pide {sobran === 1 ? 'la otra foto' : sobran > 1 ? `las otras ${sobran} fotos` : 'más fotos'} y un video.</p>
         </div>
       </div>

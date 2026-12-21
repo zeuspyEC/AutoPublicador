@@ -39,6 +39,12 @@ def ip_permitida(ip: str | None, solo_tailscale: bool) -> bool:
     return not solo_tailscale and any(d in n for n in REDES_LOCALES)
 
 
+def placa_canonica(p: str) -> str:
+    """Placas antiguas de 3 letras y 3 números se escriben también con 0 (ABC123 = ABC0123 en el SRI). La usan el
+    servidor (posibles duplicados), la carpeta compartida (precio en el nombre) y el lector de placas."""
+    return p[:3] + "0" + p[3:] if re.fullmatch(r"[A-Z]{3}\d{3}", p) else p
+
+
 def resumen_vehiculo(u: dict) -> str:
     """«CHEVROLET AVEO 2012» con los datos oficiales del SRI o, si no los hay, los de la ATM."""
     base = ((u.get("consulta") or {}).get("sri") or {}).get("base") or {}

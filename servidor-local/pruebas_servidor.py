@@ -1142,6 +1142,36 @@ class Entrada(unittest.TestCase):
         casos = {"PBA1234": "PBA1234", "pba-1234 corolla rojo": "PBA1234", "Corolla PBA 1234": "PBA1234", "IA123B moto": "IA123B",
                  "fotos sueltas": None, "PB1234": None, "XPBA12345": None}
         self.assertEqual({k: en.placa_de_carpeta(k, s.placa_valida) for k in casos}, casos)
+        # Con un espacio la placa no es segura: «Kia Rio 5800» tiene la forma de RIO5800 y es un modelo con su precio
+        self.assertEqual(en.placa_de_nombre("Kia Rio 5800", s.placa_valida), ("RIO5800", False))
+        self.assertEqual(en.placa_de_nombre("pba-1234 corolla", s.placa_valida), ("PBA1234", True))
+
+    def test_precio_en_el_nombre_de_la_carpeta(self):
+        import entrada as en
+        casos = {("Toyota Corolla 8500", None): 8500, ("Kia Rio $5.800", None): 5800, ("Aveo 2012 4500 usd", None): 4500,
+                 ("PBA-1234 Corolla 8.500", "PBA1234"): 8500, ("Kia Rio 5800", "PDT0571"): 5800, ("$12,500 Sportage", None): 12500,
+                 ("Mazda 3 2016 $9.900", None): 9900, ("Corolla PBA 1234", "PBA1234"): None, ("Spark PRB 220 6200", "PRB0220"): 6200,
+                 ("Corolla 2015", None): None, ("Rio 5 puertas", None): None, ("PBA1234", "PBA1234"): None,
+                 ("Hilux 2014 28500 negociable 27000", None): None}  # dos posibles precios: no se adivina
+        self.assertEqual({k: en.precio_de_carpeta(k[0], s.PRECIO_MAXIMO, k[1]) for k in casos}, casos)
+
+    def test_decidir_la_placa_por_varias_fotos(self):
+        import placas_foto as pf
+        def lec(texto, conf=0.99, area=4.0, mayor=True):
+            return {"texto": texto, "confianza": conf, "area": area, "mayor": mayor}
+        self.assertEqual(pf.decidir({"a": [lec("PBA1234")], "b": [lec("PBA1234")], "c": []})[0], "PBA1234")
+        self.assertEqual(pf.decidir({"a": [lec("PBA1234")], "b": []}), (None, "la placa se leyó en 1 foto de 2 (hacen falta 2)"))
+        # Otro carro del patio: placa chica o que no es la mayor de su foto, no cuenta
+        self.assertEqual(pf.decidir({"a": [lec("PBA1234"), lec("MRB0327", area=0.5, mayor=False)], "b": [lec("PBA1234")],
+                                     "c": [lec("MRB0327", area=0.6)], "d": [lec("MRB0327", area=0.9)]})[0], "PBA1234")
+        # Empate entre dos placas que sí cuentan: no se adivina
+        self.assertIsNone(pf.decidir({"a": [lec("PBA1234")], "b": [lec("PBA1234")], "c": [lec("MRB0327")], "d": [lec("MRB0327")]})[0])
+        # Lectura dudosa (algún carácter con poca confianza) o con otro formato: no cuenta
+        self.assertIsNone(pf.decidir({"a": [lec("PBA1234", conf=0.7)], "b": [lec("PBA1234")]})[0])
+        self.assertIsNone(pf.decidir({"a": [lec("ECUADOR")], "b": [lec("ECUADOR")]})[0])
+        # Placa antigua de 3 números: «PRB220» y «PRB0220» son la misma; motos también
+        self.assertEqual(pf.decidir({"a": [lec("PRB220")], "b": [lec("PRB0220")]})[0], "PRB0220")
+        self.assertEqual(pf.decidir({"a": [lec("IA123B")], "b": [lec("IA123B")]})[0], "IA123B")
 
     def test_solo_entrega_lo_que_termino_de_copiarse(self):
         import entrada as en
@@ -1180,10 +1210,14 @@ class MismosModelos(unittest.TestCase):
         import re
         import encuadre
         import procesado as pr
+        import placas_foto as pf
         texto = (Path(s.__file__).parent / "android" / "autopublicador").read_text(encoding="utf-8")
         baja = dict(re.findall(r'^MODELO_(\w+)_SHA256="([0-9a-f]{64})"', texto, re.M))
         self.assertEqual(baja, {"ENCUADRE": encuadre.MODELO_SHA256, "RELLENO": pr.RELLENO_SHA256, "PERSONAS": pr.DETECTOR_PERSONAS_SHA256,
-                                "SAM_ENCODER": pr.SEGMENTADOR_SHA256["encoder.onnx"], "SAM_DECODER": pr.SEGMENTADOR_SHA256["decoder.onnx"]})
+                                "SAM_ENCODER": pr.SEGMENTADOR_SHA256["encoder.onnx"], "SAM_DECODER": pr.SEGMENTADOR_SHA256["decoder.onnx"],
+                                "PLACAS_DETECTOR": pf.DETECTOR_SHA256, "PLACAS_LECTOR": pf.LECTOR_SHA256})
+        for nombre, url in ((pf.DETECTOR, pf.DETECTOR_URL), (pf.LECTOR, pf.LECTOR_URL)):  # el mismo archivo, de la misma dirección
+            self.assertRegex(texto, re.escape(url) + r'"\n(?:.*\n){0,8}.*' + re.escape(f"$BASE/modelos/{nombre}"))
 
 
 class NadaQuedaCortado(unittest.TestCase):
@@ -1559,6 +1593,109 @@ class LasCuatroTareas(AioHTTPTestCase):
         self.assertEqual(estados[1:], ["recuperando", "alDia"], "terminada la única foto ya no dice «activo · 0 por preparar»")
         self.assertIn("código 137", t.sucesos[0]["detalle"])
         self.assertTrue(pr)
+
+
+class LectorDePrueba:
+    """Hace las veces de placas_foto.Lector: lo que «se lee» en cada foto se decide por sus bytes. Cuenta las lecturas."""
+
+    def __init__(self):
+        self.placas: dict[bytes, list[dict]] = {}
+        self.leidas = 0
+        self.activo = True
+
+    def foto(self, ancho, *placas) -> bytes:
+        datos = foto_de_prueba(ancho, 900)
+        self.placas[datos] = [{"texto": t, "confianza": 0.99, "area": a, "mayor": i == 0} for i, (t, a) in enumerate(placas)]
+        return datos
+
+    def disponible(self):
+        return self.activo
+
+    def leer(self, datos):
+        self.leidas += 1
+        return self.placas.get(datos, [])
+
+
+class CarpetaSinPlaca(AioHTTPTestCase):
+    """v0.44: carpetas sin placa en el nombre («Toyota Corolla 8500»): la placa se lee en sus fotos y el precio en el nombre."""
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.entrada = Path(self.tmp.name) / "entrada"
+        self.entrada.mkdir()
+        self.lector = LectorDePrueba()
+        app = s.crear_app(Path(self.tmp.name) / "datos", encuadrador=None, entrada=self.entrada, lector_placas=self.lector)
+        self.clave = app[s.CLAVE_ACCESO]
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.tmp.cleanup()
+
+    async def recibir_todo(self):
+        return await Automatizacion.recibir_todo(self)
+
+    def poner(self, carpeta, nombre, datos):
+        (self.entrada / carpeta).mkdir(exist_ok=True)
+        (self.entrada / carpeta / nombre).write_bytes(datos)
+
+    async def test_la_placa_se_lee_en_dos_fotos_y_entran_todas_en_orden_con_el_precio(self):
+        L, alm = self.lector, self.app[s.CLAVE_APP]
+        self.poner("Toyota Corolla 8500", "IMG_1.jpg", L.foto(1201, ("MRB0327", 0.6)))  # solo otro carro, al fondo
+        self.poner("Toyota Corolla 8500", "IMG_2.jpg", L.foto(1202, ("PBA1234", 4.0), ("MRB0327", 0.5)))
+        self.poner("Toyota Corolla 8500", "IMG_3.jpg", L.foto(1203, ("PBA1234", 5.0)))
+        self.assertEqual(await self.recibir_todo(), ["buscando"] * 3)
+        self.assertIsNone(alm.unidad("PBA1234"), "todavía nada en el catálogo")
+        self.assertEqual(await self.recibir_todo(), ["recibida"] * 3, "decidida: entran todas en la siguiente revisión")
+        u = alm.unidad("PBA1234")
+        self.assertEqual((u["precio"], u["estado"]), (8500, "disponible"))
+        self.assertEqual([f["ancho"] for f in alm.fotos("PBA1234")], [1201, 1202, 1203], "la portada sigue siendo la primera foto")
+        self.assertEqual(L.leidas, 3, "cada foto se lee una sola vez")
+        # Una foto nueva en la misma carpeta entra directo, sin volver a leer placas
+        self.poner("Toyota Corolla 8500", "IMG_4.jpg", L.foto(1204))
+        self.assertEqual(await self.recibir_todo(), ["recibida"])
+        self.assertEqual(L.leidas, 3)
+        self.assertEqual(await self.recibir_todo(), [])
+
+    async def test_si_no_se_lee_en_dos_fotos_espera_y_lo_dice(self):
+        L, alm = self.lector, self.app[s.CLAVE_APP]
+        self.poner("Kia Rio 5800", "a.jpg", L.foto(1301, ("PDT0571", 4.0)))
+        self.poner("Kia Rio 5800", "b.jpg", L.foto(1302))
+        self.assertEqual(await self.recibir_todo(), ["buscando", "buscando"])
+        self.assertIsNone(alm.unidad("RIO5800"), "«Rio 5800» no se toma como placa")
+        e = await (await self.client.get("/catalogo/automatizacion", headers={"X-Clave": self.clave})).json()
+        problema = next(p for p in e["entrada"]["problemas"] if p["estado"] == "buscando")
+        self.assertIn("la placa se leyó en 1 foto de 2", problema["detalle"])
+        self.assertIn("¿Es «RIO5800»? Escríbela junta", problema["detalle"])
+        self.assertEqual(await self.recibir_todo(), [], "lo que espera no se vuelve a leer en cada revisión")
+        # Llega otra foto con la placa: se decide y entran las tres
+        self.poner("Kia Rio 5800", "c.jpg", L.foto(1303, ("PDT0571", 3.0)))
+        self.assertEqual(await self.recibir_todo(), ["buscando"])
+        self.assertEqual(await self.recibir_todo(), ["recibida"] * 3)
+        self.assertEqual(alm.unidad("PDT0571")["precio"], 5800)
+        self.assertEqual(L.leidas, 3)
+
+    async def test_empate_entre_dos_placas_no_adivina(self):
+        L, alm = self.lector, self.app[s.CLAVE_APP]
+        for i, p in enumerate(["PBA1234", "PBA1234", "MRB0327", "MRB0327"]):
+            self.poner("dos carros", f"{i}.jpg", L.foto(1400 + i, (p, 4.0)))
+        self.assertEqual(await self.recibir_todo(), ["buscando"] * 4)
+        self.assertEqual(await self.recibir_todo(), [])
+        self.assertEqual(alm.unidades(), [])
+
+    async def test_precio_solo_si_faltaba_y_sin_lector_como_antes(self):
+        L, alm = self.lector, self.app[s.CLAVE_APP]
+        h = {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io"}
+        await self.client.put("/catalogo/PBA1234", json={"placa": "PBA1234", "precio": 0, "agregado": "2026-12-20"}, headers=h)
+        await self.client.put("/catalogo/PCD5678", json={"placa": "PCD5678", "precio": 9000, "agregado": "2026-12-20"}, headers=h)
+        self.poner("PBA-1234 corolla 7500", "a.jpg", L.foto(1501))
+        self.poner("PCD5678 6000", "a.jpg", L.foto(1502))
+        self.assertEqual(sorted(await self.recibir_todo()), ["recibida", "recibida"])
+        self.assertEqual((alm.unidad("PBA1234")["precio"], alm.unidad("PCD5678")["precio"]), (7500, 9000), "no pisa un precio puesto")
+        self.assertEqual(L.leidas, 0, "con la placa bien escrita en el nombre no se lee nada")
+        L.activo = False  # sin el lector instalado: como antes de v0.44
+        self.poner("Toyota Corolla 8500", "a.jpg", L.foto(1503, ("PXY9876", 4.0)))
+        self.assertEqual(await self.recibir_todo(), ["sin-placa"])
 
 
 class Automatizacion(AioHTTPTestCase):

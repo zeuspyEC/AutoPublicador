@@ -10,12 +10,18 @@ llegar y las pone en el catálogo, sin que nadie toque nada:
 
 Aquí solo vive lo que no depende del servidor: qué archivos están listos (copiados del todo), de qué placa son y el
 registro de lo que ya se recibió (tabla «recepciones»), para no recibir dos veces lo mismo aunque el servidor se reinicie.
+
+Desde v0.44 la carpeta puede no llevar la placa (pedido del dueño: «Toyota Corolla 8500»): el servidor la lee en las fotos
+(placas_foto.py) y, cuando la misma placa sale en 2 fotos o más, anota la carpeta como de ese vehículo (tabla «carpetas»)
+y deja entrar las fotos que esperaban. Las lecturas se guardan (tabla «lecturas_placa») para no leer dos veces la misma
+foto. El precio también puede ir en el nombre; si no va, el vehículo entra igual con el precio pendiente.
 Lo que hace con cada foto (agregarla al vehículo, crearlo si no existe, analizarla) está en servidor.py: recibir_archivo().
 
 Nada de la carpeta compartida se modifica ni se borra: los originales quedan ahí (y en el equipo que los tomó).
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
@@ -24,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from comun import ahora_iso
+from comun import ahora_iso, placa_canonica
 
 EXTENSIONES = {".jpg", ".jpeg", ".png", ".webp"}
 NO_ADMITIDAS = {".heic", ".heif", ".dng", ".raw", ".cr2", ".nef", ".arw", ".avif"}  # se anotan una vez con el motivo
@@ -37,28 +43,68 @@ ESTADOS = {
     "recibida": "Agregada al vehículo",
     "repetida": "Ya estaba en el vehículo (no se duplica)",
     "sin-placa": "La carpeta no tiene una placa válida en el nombre",
+    "buscando": "Buscando la placa en las fotos (hace falta que se lea en 2 o más)",
     "formato": "Formato no admitido (usa JPEG: en la cámara, «Más compatible»)",
     "no-valida": "No es una foto válida o es demasiado grande",
     "lleno": "El vehículo ya tiene el máximo de fotos",
     "quitado": "El vehículo se quitó del catálogo (está en «Quitados»): no se vuelve a crear",
     "error": "No se pudo recibir (se reintenta)",
 }
-PROBLEMAS = {"sin-placa", "formato", "no-valida", "lleno", "quitado", "error"}
+PROBLEMAS = {"sin-placa", "buscando", "formato", "no-valida", "lleno", "quitado", "error"}
 
 
 def crear(db: sqlite3.Connection) -> None:
     db.execute("""CREATE TABLE IF NOT EXISTS recepciones (ruta TEXT PRIMARY KEY, tamano INTEGER NOT NULL, mtime REAL NOT NULL, sha256 TEXT,
                                                          placa TEXT, estado TEXT NOT NULL, foto TEXT, detalle TEXT, momento TEXT NOT NULL)""")
     db.execute("CREATE INDEX IF NOT EXISTS recepciones_placa_sha ON recepciones (placa, sha256)")
+    # De qué vehículo es cada carpeta sin placa en el nombre, una vez leída en sus fotos (no se vuelve a decidir)
+    db.execute("CREATE TABLE IF NOT EXISTS carpetas (carpeta TEXT PRIMARY KEY, placa TEXT NOT NULL, detalle TEXT, momento TEXT NOT NULL)")
+    # Lo que se leyó en cada foto (JSON de placas_foto.Lector.leer), con la versión del lector que lo leyó
+    db.execute("""CREATE TABLE IF NOT EXISTS lecturas_placa (ruta TEXT PRIMARY KEY, tamano INTEGER NOT NULL, mtime REAL NOT NULL,
+                                                             version INTEGER NOT NULL, lecturas TEXT NOT NULL, momento TEXT NOT NULL)""")
+
+
+_PLACA_EN_NOMBRE = re.compile(r"(?<![A-Z0-9])[A-Z]{2,3}([\s._-]?)\d{3,4}[A-Z]?(?![A-Z0-9])")
+
+
+def placa_de_nombre(nombre: str, valida: Callable[[str], bool]) -> tuple[str | None, bool]:
+    """(placa, segura). Segura si va junta o con guion/punto («PBA1234», «pba-1234 corolla»); con un espacio («Corolla
+    PBA 1234») puede ser otra cosa: «Kia Rio 5800» tiene la forma de la placa RIO5800 y es un modelo con su precio."""
+    for m in _PLACA_EN_NOMBRE.finditer(nombre.upper()):
+        p = re.sub(r"[^A-Z0-9]", "", m.group())
+        if valida(p):
+            return p, not m.group(1).isspace()
+    return None, False
 
 
 def placa_de_carpeta(nombre: str, valida: Callable[[str], bool]) -> str | None:
     """«PBA1234», «pba-1234 corolla rojo», «Corolla PBA 1234» → «PBA1234». None si no hay una placa válida."""
-    for m in re.finditer(r"(?<![A-Z0-9])[A-Z]{2,3}[\s._-]?\d{3,4}[A-Z]?(?![A-Z0-9])", nombre.upper()):
-        p = re.sub(r"[^A-Z0-9]", "", m.group())
-        if valida(p):
-            return p
-    return None
+    return placa_de_nombre(nombre, valida)[0]
+
+
+_ANIOS = range(1980, 2036)
+
+
+
+def precio_de_carpeta(nombre: str, maximo: int, placa: str | None = None) -> int | None:
+    """El precio escrito en el nombre de la carpeta, si lo hay y no es ambiguo: «Toyota Corolla 8500», «Kia Rio $5.800»,
+    «Aveo 2012 4500 usd» (el año no es el precio). Sin la placa (sus números no son precio). None si no hay o si hay dos
+    números que podrían serlo: no se adivina, el vehículo entra con el precio pendiente. «placa» es la del vehículo ya
+    decidido: sus números se quitan aunque vayan separados («Corolla PBA 1234 7500» → 7500)."""
+    def sin_placa(m: re.Match) -> str:  # la junta («PBA-1234») o la del vehículo; «Rio 5800» se deja: ahí 5800 es el precio
+        return " " if not m.group(1).isspace() or placa_canonica(re.sub(r"[^A-Z0-9]", "", m.group())) == placa_canonica(placa or "") else m.group()
+    texto = _PLACA_EN_NOMBRE.sub(sin_placa, nombre.upper())
+    candidatos = []
+    for m in re.finditer(r"(\$\s*)?(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+|\d{3,6})(?![\d.,]*\d)(\s*(?:USD|D[OÓ]LARES))?", texto):
+        valor = int(re.sub(r"[.,]", "", m.group(2)))
+        con_moneda = bool(m.group(1) or m.group(3))
+        if not con_moneda and (valor in _ANIOS or valor < 300):
+            continue  # un año («Aveo 2012») o un número corto («Rio 5 puertas») no es un precio
+        if 0 < valor <= maximo:
+            candidatos.append((con_moneda, valor))
+    con_moneda = [v for c, v in candidatos if c]
+    elegidos = con_moneda or [v for _c, v in candidatos]
+    return elegidos[0] if len(set(elegidos)) == 1 else None
 
 
 @dataclass
@@ -125,6 +171,53 @@ def anotar(db: sqlite3.Connection, a: Archivo, estado: str, placa: str | None = 
     db.execute("INSERT OR REPLACE INTO recepciones VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                (a.relativa, a.tamano, a.mtime, sha, placa, estado, foto, (detalle or "")[:300] or None, ahora_iso()))
     db.commit()
+
+
+def placa_leida(db: sqlite3.Connection, carpeta: str) -> str | None:
+    """La placa que se leyó en las fotos de esa carpeta (ya decidida), o None."""
+    f = db.execute("SELECT placa FROM carpetas WHERE carpeta=?", (carpeta,)).fetchone()
+    return f[0] if f else None
+
+
+def anotar_carpeta(db: sqlite3.Connection, carpeta: str, placa: str, detalle: str) -> None:
+    """La carpeta ya es de ese vehículo. Las fotos que esperaban la placa se vuelven a entregar en la próxima revisión."""
+    db.execute("INSERT OR REPLACE INTO carpetas VALUES (?, ?, ?, ?)", (carpeta, placa, detalle[:300], ahora_iso()))
+    db.execute("DELETE FROM recepciones WHERE estado='buscando' AND ruta LIKE ? ESCAPE '\\'", (_en_carpeta(carpeta),))
+    db.commit()
+
+
+def _en_carpeta(carpeta: str) -> str:
+    return re.sub(r"([%_\\])", r"\\\1", carpeta) + "/%"
+
+
+def lectura_guardada(db: sqlite3.Connection, a: Archivo, version: int) -> list[dict] | None:
+    f = db.execute("SELECT lecturas FROM lecturas_placa WHERE ruta=? AND tamano=? AND mtime=? AND version=?",
+                   (a.relativa, a.tamano, a.mtime, version)).fetchone()
+    return json.loads(f[0]) if f else None
+
+
+def guardar_lectura(db: sqlite3.Connection, a: Archivo, version: int, lecturas: list[dict]) -> None:
+    db.execute("INSERT OR REPLACE INTO lecturas_placa VALUES (?, ?, ?, ?, ?, ?)",
+               (a.relativa, a.tamano, a.mtime, version, json.dumps(lecturas), ahora_iso()))
+    db.commit()
+
+
+def lecturas_de_carpeta(db: sqlite3.Connection, carpeta: str, version: int) -> dict[str, list[dict]]:
+    """{ruta: lecturas} de las fotos de esa carpeta ya leídas (por esta versión del lector)."""
+    return {r: json.loads(t) for r, t in db.execute("SELECT ruta, lecturas FROM lecturas_placa WHERE ruta LIKE ? ESCAPE '\\' AND version=?",
+                                                     (_en_carpeta(carpeta), version))}
+
+
+def fotos_en_disco(base: Path, carpeta: str) -> set[str]:
+    """Las fotos que hay ahora en esa carpeta (rutas relativas, como en el registro), también las que se están copiando:
+    la placa se decide recién cuando todas se leyeron, no con las dos primeras (las de otro carro pueden venir después)."""
+    raiz = base / carpeta
+    salida = set()
+    for ruta in raiz.rglob("*") if raiz.is_dir() else ():
+        partes = ruta.relative_to(base).parts
+        if ruta.is_file() and ruta.suffix.lower() in EXTENSIONES and not any(TEMPORAL.search(x) or x in (".stfolder", ".stversions") for x in partes):
+            salida.add("/".join(partes))
+    return salida
 
 
 def ya_recibida(db: sqlite3.Connection, placa: str, sha: str) -> str | None:

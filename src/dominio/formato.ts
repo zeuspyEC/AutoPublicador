@@ -13,6 +13,9 @@ export const miles = (d: string | number) => (d === '' || d === null || d === un
 /** «$3.990» (sin centavos si es redondo; «$3.990,50» si los tiene). */
 export const precio = (n: number) => `$${n.toLocaleString('es-EC', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`
 
+/** El precio de venta de un vehículo: sin precio (0, p. ej. llegó solo por la carpeta de fotos) dice «Precio pendiente», nunca «$0». */
+export const precioVenta = (n: number) => (n > 0 ? precio(n) : 'Precio pendiente')
+
 /** «$1.707,17» (siempre con centavos: valores del SRI). */
 export const dinero = (n: number) => `$${n.toLocaleString('es-EC', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 

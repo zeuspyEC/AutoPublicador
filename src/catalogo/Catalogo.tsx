@@ -14,7 +14,7 @@ import { avisarFotosVigentes } from '../servicios/sinConexion'
 import { aplicarApariencia } from '../servicios/tema'
 import { pedirAmt, pedirConsulta } from '../placas/consulta'
 import { registrarConsulta } from '../servicios/registroPlacas'
-import { dinero, fechaLarga, precio } from '../dominio/formato'
+import { dinero, fechaLarga, precio, precioVenta } from '../dominio/formato'
 import {
   alertasDe, camposDe, candidatosHistorial, completarConHistorial, esMoto, cuentasDe, faltantesDe, filtrar, FILTRO_INICIAL, FILTRO_VACIO, fuentesDe, LIMITES, leerLista, listaFuentes,
   nombreCorto, normalizarUnidad, oficialesDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
@@ -482,7 +482,7 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
               <li key={c.id}>
                 <label className="casilla">
                   <input type="checkbox" checked={elegidas.includes(c.id)} onChange={(e) => setElegidas((l) => e.target.checked ? [...l, c.id] : l.filter((x) => x !== c.id))} />
-                  <span><span className="chapa">{c.unidad.placa}</span> {c.titulo} · <strong>{precio(c.unidad.precio)}</strong></span>
+                  <span><span className="chapa">{c.unidad.placa}</span> {c.titulo} · <strong>{precioVenta(c.unidad.precio)}</strong></span>
                 </label>
                 <button type="button" className="boton secundario" disabled={!!avance} onClick={() => traer([c.id])} aria-label={`Traer ${c.unidad.placa} al catálogo`}>Traer</button>
                 <button type="button" className="icono" title="Borrar del historial" aria-label={`Borrar ${c.unidad.placa} del historial`} onClick={() => borrarDelHistorial(c.id, `${c.unidad.placa} ${c.titulo}`)}><Ico i={Trash2} /></button>
@@ -613,9 +613,9 @@ function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbri
               {(u.consulta || u.error) && faltan.length > 0 && <span className="item-falta" title={`Falta: ${faltan.join(', ')}`}>Faltan {faltan.length} {faltan.length === 1 ? 'dato' : 'datos'}</span>}
             </span>
           </span>
-          <span className="item-precio">
-            {(u.precioAnterior ?? 0) > u.precio && <s className="item-antes">{precio(u.precioAnterior!)}</s>}
-            {precio(u.precio)}
+          <span className={`item-precio${u.precio > 0 ? '' : ' pendiente'}`}>
+            {(u.precioAnterior ?? 0) > u.precio && u.precio > 0 && <s className="item-antes">{precio(u.precioAnterior!)}</s>}
+            {precioVenta(u.precio)}
           </span>
         </button>
       </div>

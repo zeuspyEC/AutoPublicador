@@ -38,9 +38,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from comun import ahora_iso, guardar_entero, ip_permitida, json_r, resumen_vehiculo, sha256_archivo  # compartido con admin.py y respaldos.py
+from comun import ahora_iso, guardar_entero, ip_permitida, json_r, placa_canonica, resumen_vehiculo, sha256_archivo  # compartido con admin.py y respaldos.py
 import encuadre as enc  # detecta el vehículo de cada foto (opcional: sin numpy/onnxruntime/modelo no se usa)
 import entrada as ent  # recepción automática desde una carpeta compartida (v0.35)
+import placas_foto as pf  # leer la placa en las fotos de una carpeta sin placa en el nombre (v0.44; opcional)
 import cache_fotos
 import procesado as proc  # cadena de procesamiento: fotos listas para Marketplace (v0.35)
 
@@ -57,7 +58,7 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 7  # 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
@@ -367,12 +368,6 @@ CAMPOS_HISTORIAL = ("precio", "precioAnterior", "deudaAnterior", "version", "kil
 # Campos que la app llena con valores por defecto: si difieren no se tratan como conflicto (el servidor conserva el suyo)
 CAMPOS_POR_DEFECTO = ("deudas", "negociable", "estado")
 UMBRAL_PARECIDA = 4  # bits de diferencia (de 64) entre huellas visuales: la misma foto con otro tamaño o compresión da 0–3
-
-
-def placa_canonica(p: str) -> str:
-    """Placas antiguas de 3 letras y 3 números se escriben también con 0 (ABC123 = ABC0123 en el SRI). Solo para detectar
-    posibles duplicados: nunca se unen solas."""
-    return p[:3] + "0" + p[3:] if re.fullmatch(r"[A-Z]{3}\d{3}", p) else p
 
 
 def distancia_huellas(a: str, b: str) -> int:
@@ -1103,6 +1098,7 @@ CLAVE_ANUNCIADO = web.AppKey("anunciado", dict)  # el último estado del procesa
 CLAVE_CADENA = web.AppKey("cadena", object)  # (pasos, contexto) de procesado.py, o None si la cadena no corre aquí
 CLAVE_AVISO_PROCESADO = web.AppKey("aviso_procesado", asyncio.Event)  # despierta a la cadena (foto nueva)
 CLAVE_VIGILANTE = web.AppKey("vigilante", object)  # entrada.Vigilante de la carpeta compartida, o None
+CLAVE_LECTOR_PLACAS = web.AppKey("lector_placas", object)  # placas_foto.Lector (o uno de prueba), o None
 MAX_INTENTOS_PROCESADO = 3
 # Un corte (Android cerró el proceso, se apagó el teléfono) no es culpa de la foto y lo ya calculado queda en la caché: cada
 # intento llega más lejos. Se permiten más, con un tope por si fuera la foto la que tumba al servidor.
@@ -2283,10 +2279,9 @@ def placa_del_catalogo(alm: Almacen, placa: str) -> str:
 async def recibir_archivo(app: web.Application, a: "ent.Archivo") -> str:
     """Una foto de la carpeta compartida → al vehículo de su carpeta. Devuelve el estado anotado."""
     alm = app[CLAVE_APP]
-    placa = ent.placa_de_carpeta(a.carpeta or "", placa_valida)
+    placa, estado = await placa_de_la_carpeta(app, a)
     if placa is None:
-        ent.anotar(alm.db, a, "sin-placa", detalle=f"Carpeta «{a.carpeta or '(raíz)'}»: ponle la placa en el nombre, p. ej. PBA1234")
-        return "sin-placa"
+        return estado
     placa = placa_del_catalogo(alm, placa)
     if a.extension in ent.NO_ADMITIDAS:
         ent.anotar(alm.db, a, "formato", placa, detalle=f"{a.extension.upper()[1:]} no se puede leer aquí")
@@ -2315,9 +2310,15 @@ async def recibir_archivo(app: web.Application, a: "ent.Archivo") -> str:
         if alm.quitado_del_catalogo(placa):  # se quitó a propósito: unas fotos que llegan tarde no lo resucitan
             ent.anotar(alm.db, a, "quitado", placa, sha, detalle="devuélvelo desde «Quitados» si corresponde")
             return "quitado"
-        u = alm.guardar_unidad(unidad_nueva(placa), "carpeta compartida")
+        u = unidad_nueva(placa)
+        if precio := ent.precio_de_carpeta(a.carpeta or "", PRECIO_MAXIMO, placa):
+            u["precio"] = precio  # «Toyota Corolla 8500»; si no va, entra con el precio pendiente y la app lo avisa
+        u = alm.guardar_unidad(u, "carpeta compartida")
         await avisar(app, {"tipo": "unidad", "unidad": u})
         creada = True
+    elif not (alm.unidad(placa) or {}).get("precio") and (precio := ent.precio_de_carpeta(a.carpeta or "", PRECIO_MAXIMO, placa)):
+        u = alm.guardar_unidad({**alm.unidad(placa), "precio": precio}, "carpeta compartida")  # solo si faltaba: no pisa uno puesto
+        await avisar(app, {"tipo": "unidad", "unidad": u})
     datos_foto = proc.sin_ubicacion_segura(original) if tipo == "jpeg" else original  # sin la ubicación GPS de la cámara
     ya, estado = alm.repetida(placa, hashlib.sha256(datos_foto).hexdigest(), None, False)
     if ya:
@@ -2339,6 +2340,54 @@ async def recibir_archivo(app: web.Application, a: "ent.Archivo") -> str:
 
 
 _tareas_sueltas: set[asyncio.Task] = set()
+
+
+async def placa_de_la_carpeta(app: web.Application, a: "ent.Archivo") -> tuple[str | None, str | None]:
+    """(placa, None), o (None, estado anotado). La del nombre si va bien escrita; si no, la que se lea en 2 fotos o más de
+    la carpeta (placas_foto.py). Mientras no se sabe, la foto espera («buscando») y vuelve a entrar cuando se decide."""
+    alm, lector = app[CLAVE_APP], app[CLAVE_LECTOR_PLACAS]
+    carpeta = a.carpeta or ""
+    del_nombre, segura = ent.placa_de_nombre(carpeta, placa_valida)
+    con_lector = bool(carpeta) and lector is not None and lector.disponible()
+    if del_nombre and (segura or not con_lector):
+        return del_nombre, None
+    if not con_lector:
+        ent.anotar(alm.db, a, "sin-placa", detalle=f"Carpeta «{carpeta or '(raíz)'}»: ponle la placa en el nombre, p. ej. PBA1234")
+        return None, "sin-placa"
+    if ya := ent.placa_leida(alm.db, carpeta):
+        return ya, None
+    if a.extension not in ent.EXTENSIONES:
+        ent.anotar(alm.db, a, "formato", detalle=f"{a.extension.upper()[1:]} no se puede leer aquí")
+        return None, "formato"
+    lecturas = ent.lectura_guardada(alm.db, a, pf.VERSION)
+    if lecturas is None:
+        tarea = app[CLAVE_TAREAS].get("carpeta")
+        hilo = tarea.hilo if tarea else None
+        bucle = asyncio.get_running_loop()
+        datos_foto = await bucle.run_in_executor(hilo, a.ruta.read_bytes)
+        try:
+            lecturas = await bucle.run_in_executor(hilo, lector.leer, datos_foto)
+        except (OSError, ValueError) as ex:  # no es una imagen legible: no tiene placa que leer (no culpa al lector)
+            print(f"Carpeta compartida: {a.relativa}: no se pudo leer la placa ({str(ex)[:120]})", flush=True)
+            lecturas = []
+        ent.guardar_lectura(alm.db, a, pf.VERSION, lecturas)
+    leidas = ent.lecturas_de_carpeta(alm.db, carpeta, pf.VERSION)
+    en_disco = ent.fotos_en_disco(app[CLAVE_VIGILANTE].carpeta, carpeta)
+    if faltan := en_disco - set(leidas):  # se decide con todas las fotos de la carpeta, no con las primeras
+        ent.anotar(alm.db, a, "buscando", detalle=f"Carpeta «{carpeta}»: leyendo las fotos ({len(en_disco) - len(faltan)} de {len(en_disco)})")
+        return None, "buscando"
+    placa, por_que = pf.decidir({r: v for r, v in leidas.items() if r in en_disco})
+    if placa is None:
+        pista = (f" ¿Es «{del_nombre}»? Escríbela junta en el nombre de la carpeta." if del_nombre
+                 else " Si no aparece, ponle la placa en el nombre de la carpeta, p. ej. PBA1234.")
+        ent.anotar(alm.db, a, "buscando", detalle=f"Carpeta «{carpeta}»: {por_que}.{pista}")
+        return None, "buscando"
+    # Decidida: esta foto también espera y, en la próxima revisión, entran todas en el orden en que se tomaron (la
+    # portada sigue siendo la primera, no la que confirmó la placa)
+    ent.anotar(alm.db, a, "buscando", detalle=f"Carpeta «{carpeta}»: placa {placa} ({por_que})")
+    ent.anotar_carpeta(alm.db, carpeta, placa, por_que)
+    print(f"Carpeta compartida: «{carpeta}» es {placa} ({por_que})", flush=True)
+    return None, "buscando"
 
 
 async def vigilar_entrada(app: web.Application, tarea: "tareas.TareaDeFondo"):
@@ -2691,7 +2740,7 @@ async def guardar_ingreso(request: web.Request):
 # ───────────────────────────── Arranque ─────────────────────────────
 
 def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuadrador="del-telefono", actualizar_diario: bool = False,
-              cadena=None, entrada: Path | None = None) -> web.Application:
+              cadena=None, entrada: Path | None = None, lector_placas="del-servidor") -> web.Application:
     """cadena: "del-servidor" (la de este equipo), (pasos, contexto) en pruebas, o None (sin fotos para Marketplace).
     entrada: carpeta compartida que se vigila (None: sin recepción automática). En pruebas ambas van apagadas."""
     app = web.Application(middlewares=[red, cors, datos_validos], client_max_size=MAX_FOTO_BYTES + 1024)
@@ -2707,6 +2756,8 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     app[CLAVE_APP].firma_procesado = proc.firma(*app[CLAVE_CADENA]) if app[CLAVE_CADENA] else None
     app[CLAVE_AVISO_PROCESADO] = asyncio.Event()
     app[CLAVE_VIGILANTE] = ent.Vigilante(entrada) if entrada else None
+    app[CLAVE_LECTOR_PLACAS] = pf.Lector(Path(os.environ.get("AP_MODELOS_PLACAS", str(carpeta.parent / "modelos")))) \
+        if lector_placas == "del-servidor" else lector_placas
     app[CLAVE_CONSULTAR_NUEVOS] = actualizar_diario
     app[CLAVE_TAREAS] = {}
     app[CLAVE_ANUNCIADO] = {}

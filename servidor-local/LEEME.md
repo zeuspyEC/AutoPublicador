@@ -4,7 +4,7 @@
 > (instalación en una línea: `curl -fsSL https://raw.githubusercontent.com/zeuspyEC/AutoPublicador/main/servidor-local/android/instalar.sh | bash`).
 
 El servidor es `servidor.py` (API, SQLite, fotos, tiempo real) con sus módulos: `admin.py` (panel), `respaldos.py` (puntos de
-restauración y copias), `datos.py` (bitácora e indicadores), `encuadre.py` (vehículo de cada foto), `procesado.py` (fotos para Marketplace), `entrada.py` (fotos desde una carpeta compartida), `cache_fotos.py` (no repetir lo ya calculado), `tareas.py` (vigila las tareas de fondo) y `comun.py`. La lista
+restauración y copias), `datos.py` (bitácora e indicadores), `encuadre.py` (vehículo de cada foto), `procesado.py` (fotos para Marketplace), `entrada.py` (fotos desde una carpeta compartida), `placas_foto.py` (leer la placa en las fotos de una carpeta sin placa en el nombre), `cache_fotos.py` (no repetir lo ya calculado), `tareas.py` (vigila las tareas de fondo) y `comun.py`. La lista
 completa y al día de rutas está en `src/contrato.json` (una prueba la compara con el servidor y la puerta). Lo principal:
 
 | Qué | Ruta | Notas |
@@ -64,7 +64,8 @@ vehículos en el teléfono, **«Pasar N de este teléfono al servidor»** (no bo
 | `AP_RESPALDO_SRI` | servidor de Cloudflare | Respaldo si el SRI no responde desde esta red |
 | `AP_ORIGENES` | — | Otros sitios (separados por comas) que pueden usar el servidor |
 | `AP_ACTUALIZAR_DIARIO` | `1` | Vuelve a consultar solo (SRI, ATM y AMT) cada vehículo del catálogo cuya consulta tenga más de 24 h; `0` lo apaga |
-| `AP_ENTRADA` | `datos/../entrada` | Carpeta compartida que se vigila (una carpeta por vehículo con la placa en el nombre); vacía la apaga. Si no existe, no se hace nada |
+| `AP_ENTRADA` | `datos/../entrada` | Carpeta compartida que se vigila (una carpeta por vehículo, con la placa en el nombre o sin ella); vacía la apaga. Si no existe, no se hace nada |
+| `AP_MODELOS_PLACAS` | `datos/../modelos` | Dónde están `placas-yolo-v9-t-384.onnx` y `placas-cct-s-v2.onnx` (lector de placas, v0.44). Sin ellos, las carpetas necesitan la placa en el nombre, como antes |
 | `AP_PROCESAR` | `1` | Prepara las fotos para Marketplace en segundo plano (necesita Pillow y numpy); `0` lo apaga |
 | `AP_RELLENO` | `1` | Borrar personas con el modelo LaMa si está en `modelos/lama_fp32.onnx` (o `AP_MODELO_RELLENO`); `0` no lo usa aunque esté |
 | `AP_SEGMENTACION` | `1` | Separar píxel a píxel vehículo y personas con SAM 2.1 tiny si está en `modelos/sam2.1-tiny/` (`encoder.onnx` + `decoder.onnx`, o `AP_MODELO_SEGMENTACION`); sin él se borra por cajas y las personas junto al vehículo quedan «Revisar»; `0` no lo usa |
