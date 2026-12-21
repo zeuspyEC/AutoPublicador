@@ -936,6 +936,7 @@ actualizar() {
   instalar_python || { falla "Fallaron las dependencias: se vuelve a la versión anterior."; revertir; return 1; }
   "$VENV/bin/python" -m py_compile "$CODIGO/servidor-local/servidor.py" "$CODIGO/servidor-local/admin.py" "$CODIGO/servidor-local/respaldos.py" \
     "$CODIGO/servidor-local/procesado.py" "$CODIGO/servidor-local/encuadre.py" "$CODIGO/servidor-local/cache_fotos.py" "$CODIGO/servidor-local/tareas.py" \
+    "$CODIGO/servidor-local/comun.py" "$CODIGO/servidor-local/datos.py" "$CODIGO/servidor-local/entrada.py" "$CODIGO/servidor-local/placas_foto.py" \
     && bash -n "$CODIGO/servidor-local/android/autopublicador" || { falla "El código nuevo tiene errores: se vuelve a la versión anterior."; revertir; return 1; }
   info "App…"; descargar_app || alerta "Se actualizó el servidor pero no se pudo bajar la app nueva: el teléfono sirve la anterior (se reintenta en la próxima actualización)."
   copiar_comandos

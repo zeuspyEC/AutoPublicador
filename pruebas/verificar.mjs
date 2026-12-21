@@ -2,6 +2,10 @@
 // Verificación de TODO el sistema antes de subir o publicar (la corre sola el gancho de «git push»: .githooks/pre-push).
 //   npm run verificar                → rápida (2–4 min): tipos, app + contrato, servidor del teléfono, comandos del teléfono
 //   npm run verificar -- --completa  → además compila y corre las pruebas de punta a punta (navegadores + servidor de prueba)
+//   … --completa --continuar         → retoma una vuelta cortada (la PC se quedó sin memoria y el sistema la detuvo): repite
+//                                      solo lo que no aprobó, y solo si el código y la compilación son EXACTAMENTE los mismos
+//                                      (si cambió algo, vuelve a correr todo). Correrla en primer plano: en segundo plano el
+//                                      sistema la detiene cuando falta memoria (pasó en cada versión hasta la 0.45).
 // Cada paso queda APROBADO, FALLIDO o INCONCLUSO (criterio.cjs): sale con 0 solo si TODOS quedaron aprobados. Lo que dijo cada
 // uno queda en pruebas/e2e/salida/bateria. Nada de esto toca producción: todo corre con datos temporales.
 import { spawnSync } from 'node:child_process'
@@ -14,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 const { leerResultado, CODIGO } = createRequire(import.meta.url)('./criterio.cjs')
 const RAIZ = fileURLToPath(new URL('..', import.meta.url))
 const completa = process.argv.includes('--completa')
+const continuar = process.argv.includes('--continuar')
 const enWindows = process.platform === 'win32'
 const python = [join(RAIZ, 'servidor-local/.venv/Scripts/python.exe'), join(RAIZ, 'servidor-local/.venv/bin/python')].find(existsSync)
   ?? (enWindows ? 'python' : 'python3')
@@ -21,7 +26,7 @@ const python = [join(RAIZ, 'servidor-local/.venv/Scripts/python.exe'), join(RAIZ
 // Pruebas de punta a punta con un servidor de prueba en esta misma computadora. Las de placas y catálogo consultan el SRI,
 // la ATM y la AMT de verdad: si esas páginas no responden, no aprueban.
 const E2E = ['catalogo-servidor', 'sincronia', 'migracion', 'catalogo', 'catalogo-casos', 'catalogo-historial', 'placas', 'placas-historial', 'tiempo-real',
-  'amt-app', 'apariencia', 'etiquetas', 'etiquetas-fb', 'sugerencias', 'deuda', 'sin-conexion', 'carpeta', 'fotos-guardadas', 'fotos-subiendo', 'catalogo-lento', 'catalogo-recarga', 'forzado', 'negritas', 'feria', 'roles']
+  'amt-app', 'apariencia', 'etiquetas', 'etiquetas-fb', 'sugerencias', 'deuda', 'sin-conexion', 'carpeta', 'fotos-guardadas', 'fotos-subiendo', 'catalogo-lento', 'catalogo-recarga', 'forzado', 'negritas', 'feria', 'roles', 'tarjetas']
 // Las que no corren aquí, con su motivo: una prueba que no esté en ninguna de las dos listas detiene la verificación
 const APARTE = {
   puerta: 'levanta la puerta de Cloudflare en esta PC; se corre al cambiar servidor/ o la puerta',
@@ -82,13 +87,39 @@ const huella = () => {
   return h.digest('hex')
 }
 
+/** Huella del código que se prueba: el último commit, lo cambiado sobre él y los archivos nuevos sin commit. */
+const huellaCodigo = () => {
+  const git = (...a) => spawnSync('git', a, { cwd: RAIZ, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).stdout ?? ''
+  const h = createHash('sha256').update(git('rev-parse', 'HEAD')).update(git('diff', 'HEAD', '--binary'))
+  for (const f of git('ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean).sort()) {
+    try { h.update(f).update(readFileSync(join(RAIZ, f))) } catch { /* se borró mientras tanto */ }
+  }
+  return h.digest('hex')
+}
+
 const SALIDA = join(RAIZ, 'pruebas/e2e/salida/bateria')
+const PROGRESO = join(RAIZ, 'pruebas/e2e/salida/progreso-bateria.json')
+const codigo = huellaCodigo()
+let previo = null
+if (continuar) {
+  try { previo = JSON.parse(readFileSync(PROGRESO, 'utf8')) } catch { /* no hay vuelta anterior */ }
+  if (previo?.codigo !== codigo) { console.log('• --continuar: el código cambió desde la vuelta anterior (o no hay una): se prueba todo de nuevo.'); previo = null }
+}
 rmSync(SALIDA, { recursive: true, force: true }); mkdirSync(SALIDA, { recursive: true })
 const resultado = []
+const guardarProgreso = () => writeFileSync(PROGRESO, JSON.stringify({ codigo, compilacion: compilada, aprobados: resultado.filter((r) => r.resultado === 'APROBADO').map((r) => r.nombre) }, null, 1))
 const sueltas = readdirSync(join(RAIZ, 'pruebas/e2e')).filter((f) => f.endsWith('.cjs') && f !== 'comun.cjs').map((f) => f.slice(0, -4)).filter((f) => !E2E.includes(f) && !(f in APARTE))
 if (sueltas.length) { console.log(`• Pruebas que nadie corre: ${sueltas.join(', ')} → INCONCLUSO`); resultado.push({ nombre: 'Pruebas que nadie corre', resultado: 'INCONCLUSO', motivo: sueltas.join(', ') }) }
 let compilada = null
 for (const [nombre, cmd, args, juez, carpeta] of pasos) {
+  // Retomar: lo que ya aprobó con este mismo código (y, después de compilar, con esta misma compilación) no se repite
+  if (previo?.aprobados.includes(nombre) && (nombre !== 'Compilación de la app' || huella() === previo.compilacion) && (!compilada || huella() === compilada)) {
+    if (nombre === 'Compilación de la app') compilada = previo.compilacion
+    console.log(`• ${nombre}… APROBADO (en la vuelta anterior, mismo código)`)
+    resultado.push({ nombre, resultado: 'APROBADO', motivo: 'en la vuelta anterior, mismo código' })
+    guardarProgreso()
+    continue
+  }
   const inicio = Date.now()
   process.stdout.write(`• ${nombre}… `)
   const r = spawnSync(cmd, args, { cwd: join(RAIZ, carpeta ?? ''), encoding: 'utf8', shell: enWindows && ['npx', 'npm'].includes(cmd),
@@ -106,6 +137,7 @@ for (const [nombre, cmd, args, juez, carpeta] of pasos) {
     console.log((claves.length ? claves : salida.slice(-25)).map((l) => `    ${l}`).join('\n'))
   }
   resultado.push({ nombre, resultado: j.resultado, motivo: cuentas || undefined, segundos: seg })
+  guardarProgreso()
 }
 if (completa) for (const [e, por] of Object.entries(APARTE)) console.log(`  (aparte: ${e} — ${por})`)
 const de = (x) => resultado.filter((r) => r.resultado === x)

@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react'
 import { guardarJson, leerJson } from '../servicios/almacen'
 
 const CLAVE = 'ap.catalogo.fotosFuera'
-type Fuera = Record<string, string[]>
+export type Fuera = Record<string, string[]>
 let actual: Fuera = leer()
 const oyentes = new Set<() => void>()
 

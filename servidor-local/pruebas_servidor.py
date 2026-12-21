@@ -2729,6 +2729,149 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class FotosConPrecio(AioHTTPTestCase):
+    """v0.45 (pedido de Órbita, autorizado por el dueño el 2026-12-20): la app sube la foto con precio que dibuja en «General»;
+    el servidor guarda la última de cada vehículo, la entrega pública por su dirección (con y sin «?lado=») y la anuncia en
+    /catalogo y /catalogo/cambios. Una dirección vieja da 404."""
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.datos = Path(self.tmp.name) / "datos"
+        app = s.crear_app(self.datos)
+        self.clave = app[s.CLAVE_ACCESO]
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.tmp.cleanup()
+
+    def jpeg(self, color):
+        import io
+        from PIL import Image
+        b = io.BytesIO()
+        Image.new("RGB", (1080, 1350), color).save(b, "JPEG", quality=85)
+        return b.getvalue()
+
+    def h(self, huella="12:abc", precio="2100", clave=None, foto=None):
+        return {"X-Clave": clave if clave is not None else self.clave, "Origin": "https://zeuspyec.github.io", "Content-Type": "image/jpeg",
+                "X-Huella": huella, "X-Precio": precio, "X-Foto": foto or getattr(self, "principal", "")}
+
+    async def vehiculo(self, precio=2100):
+        hc = {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io"}
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": precio, "agregado": "2026-12-20"}, headers=hc)
+        f = await (await self.client.post("/fotos/ABC1234", data=self.jpeg("gray"), headers={**hc, "Content-Type": "image/jpeg"})).json()
+        self.principal = f["id"]
+        return hc
+
+    @unittest.skipIf(s.Image is None, "sin Pillow")
+    async def test_subir_reemplazar_entregar_y_anunciar(self):
+        import io
+        from PIL import Image
+        hc = await self.vehiculo()
+        antes = await (await self.client.get("/catalogo", headers=hc)).json()
+        self.assertEqual(antes["tarjetas"], {})  # sin foto con precio, nada
+        hasta = antes["hasta"]
+
+        # Sin clave → 401; no JPEG → 400; sin precio → 400; vehículo que no existe → 409
+        self.assertEqual((await self.client.put("/fotos/ABC1234/tarjeta", data=self.jpeg("red"), headers=self.h(clave=""))).status, 401)
+        self.assertEqual((await self.client.put("/fotos/ABC1234/tarjeta", data=b"<html>no</html>", headers=self.h())).status, 400)
+        png = io.BytesIO(); Image.new("RGB", (10, 10)).save(png, "PNG")
+        self.assertEqual((await self.client.put("/fotos/ABC1234/tarjeta", data=png.getvalue(), headers=self.h())).status, 400)
+        self.assertEqual((await self.client.put("/fotos/ABC1234/tarjeta", data=self.jpeg("red"), headers=self.h(precio="x"))).status, 400)
+        self.assertEqual((await self.client.put("/fotos/PBX9999/tarjeta", data=self.jpeg("red"), headers=self.h())).status, 409)
+
+        primera = self.jpeg("red")
+        r = await self.client.put("/fotos/ABC1234/tarjeta", data=primera, headers=self.h())
+        t1 = await r.json()
+        self.assertEqual(r.status, 201, t1)
+        self.assertRegex(t1["url"], r"^/fotos/ABC1234/tarjeta-[0-9a-f]{12}\.jpg$")
+        self.assertEqual((t1["precio"], t1["huella"]), (2100, "12:abc"))
+        # La misma otra vez: no cambia nada (200)
+        self.assertEqual((await self.client.put("/fotos/ABC1234/tarjeta", data=primera, headers=self.h())).status, 200)
+
+        # Descargar: pública (sin clave), para siempre en caché, con y sin «?lado=»
+        r = await self.client.get(t1["url"])
+        self.assertEqual((r.status, await r.read()), (200, primera))
+        self.assertIn("immutable", r.headers["Cache-Control"])
+        r = await self.client.get(t1["url"] + "?lado=600")
+        self.assertEqual(Image.open(io.BytesIO(await r.read())).size, (600, 750))
+        self.assertFalse(list(self.datos.rglob("tarjeta-*")))  # fuera de la carpeta de datos (no entra en respaldos)
+
+        # /catalogo la anuncia con la forma acordada; /catalogo/cambios marca el cambio y la trae
+        cat = await (await self.client.get("/catalogo", headers=hc)).json()
+        self.assertEqual(set(cat["tarjetas"]["ABC1234"]), {"url", "precio", "hecha"})
+        self.assertEqual(cat["tarjetas"]["ABC1234"]["url"], t1["url"])
+        self.assertEqual(set(cat) - {"tarjetas"}, set(antes) - {"tarjetas"})  # lo existente no cambia
+        cambios = await (await self.client.get(f"/catalogo/cambios?desde={hasta}", headers=hc)).json()
+        self.assertEqual([u["placa"] for u in cambios["unidades"]], ["ABC1234"])
+        self.assertEqual(cambios["tarjetas"]["ABC1234"]["url"], t1["url"])
+        propias = await (await self.client.get("/catalogo/tarjetas", headers=hc)).json()
+        self.assertEqual(propias["tarjetas"]["ABC1234"]["huella"], "12:abc")
+        self.assertEqual((await self.client.get("/catalogo/tarjetas")).status, 401)
+
+        # Cambia el precio en el catálogo: la de 2100 deja de anunciarse y de entregarse al instante (nunca una referencia
+        # vieja), y una dibujada con el precio anterior se rechaza
+        u = (await (await self.client.get("/catalogo", headers=hc)).json())["unidades"][0]
+        await self.client.put("/catalogo/ABC1234", json={**u, "precio": 1990}, headers=hc)
+        self.assertEqual((await (await self.client.get("/catalogo", headers=hc)).json())["tarjetas"], {})
+        self.assertEqual((await self.client.get(t1["url"])).status, 404)
+        r = await self.client.put("/fotos/ABC1234/tarjeta", data=self.jpeg("green"), headers=self.h("13:viej", "2100"))
+        self.assertEqual((r.status, (await r.json()).get("vieja")), (409, True))
+        # Reemplazar con el precio nuevo: la nueva queda, la vieja sigue en 404 (también su versión reducida)
+        r = await self.client.put("/fotos/ABC1234/tarjeta", data=self.jpeg("blue"), headers=self.h("13:def", "1990"))
+        t2 = await r.json()
+        self.assertEqual((r.status, t2["precio"]), (201, 1990))
+        self.assertNotEqual(t2["url"], t1["url"])
+        self.assertEqual((await self.client.get(t1["url"])).status, 404)
+        self.assertEqual((await self.client.get(t1["url"] + "?lado=600")).status, 404)
+        self.assertEqual((await self.client.get(t2["url"])).status, 200)
+        self.assertEqual(len(list((Path(self.tmp.name) / "fotos-tarjetas" / "ABC1234").iterdir())), 1)
+        self.assertEqual((await self.client.get("/fotos/ABC1234/tarjeta-zzzzzzzzzzzz.jpg")).status, 404)
+
+        # En la bitácora del vehículo
+        self.assertIn("tarjeta", [c["tipo"] for c in self.app[s.CLAVE_APP].cambios("ABC1234")])
+        # Quitar el vehículo se la lleva
+        self.assertEqual((await self.client.delete("/catalogo/ABC1234", headers=hc)).status, 200)
+        self.assertEqual((await self.client.get(t2["url"])).status, 404)
+        self.assertNotIn("ABC1234", (await (await self.client.get("/catalogo", headers=hc)).json())["tarjetas"])
+
+    @unittest.skipIf(s.Image is None, "sin Pillow")
+    async def test_solo_la_vigente_reordenada_borrada_o_reservado(self):
+        hc = await self.vehiculo()
+        f = {"id": self.principal}
+        otra = await (await self.client.post("/fotos/ABC1234", data=self.jpeg("white"), headers={**hc, "Content-Type": "image/jpeg"})).json()
+        self.assertEqual((await self.client.put("/fotos/ABC1234/tarjeta", data=self.jpeg("red"), headers=self.h(foto="0" * 32))).status, 409)  # foto que no existe
+        self.assertEqual((await self.client.put("/fotos/ABC1234/tarjeta", data=self.jpeg("red"), headers=self.h(foto=otra["id"]))).status, 409)  # no es la principal
+        self.assertEqual((await self.client.put("/fotos/ABC1234/tarjeta", data=self.jpeg("red"), headers=self.h(foto="x"))).status, 400)
+        t = await (await self.client.put("/fotos/ABC1234/tarjeta", data=self.jpeg("red"), headers=self.h())).json()
+        self.assertIn("ABC1234", (await (await self.client.get("/catalogo", headers=hc)).json())["tarjetas"])
+        # Otra foto pasa a ser la principal (se reordena): la anterior deja de valer al instante
+        await self.client.put("/fotos/ABC1234/orden", json={"ids": [otra["id"], f["id"]]}, headers=hc)
+        self.assertEqual((await (await self.client.get("/catalogo", headers=hc)).json())["tarjetas"], {})
+        self.assertEqual((await self.client.get(t["url"])).status, 404)
+        t = await (await self.client.put("/fotos/ABC1234/tarjeta", data=self.jpeg("pink"), headers=self.h(foto=otra["id"]))).json()
+        self.assertIn("ABC1234", (await (await self.client.get("/catalogo", headers=hc)).json())["tarjetas"])
+        # Se borra la principal: la otra queda primera, y la foto con precio ya no vale
+        await self.client.delete(f"/fotos/ABC1234/{otra['id']}", headers=hc)
+        self.assertEqual((await (await self.client.get("/catalogo", headers=hc)).json())["tarjetas"], {})
+        self.assertEqual((await self.client.get(t["url"])).status, 404)
+        # Reservado: tampoco (solo se ofrecen los disponibles)
+        self.assertEqual((await self.client.put("/fotos/ABC1234/tarjeta", data=self.jpeg("olive"), headers=self.h(foto=f["id"]))).status, 201)
+        self.assertIn("ABC1234", (await (await self.client.get("/catalogo", headers=hc)).json())["tarjetas"])
+        u = (await (await self.client.get("/catalogo", headers=hc)).json())["unidades"][0]
+        await self.client.put("/catalogo/ABC1234", json={**u, "estado": "reservado"}, headers=hc)
+        self.assertEqual((await (await self.client.get("/catalogo", headers=hc)).json())["tarjetas"], {})
+
+    @unittest.skipIf(s.Image is None, "sin Pillow")
+    async def test_si_falta_el_archivo_no_se_anuncia(self):
+        hc = await self.vehiculo()
+        t = await (await self.client.put("/fotos/ABC1234/tarjeta", data=self.jpeg("red"), headers=self.h())).json()
+        for f in (Path(self.tmp.name) / "fotos-tarjetas").rglob("*.jpg"):
+            f.unlink()
+        self.assertEqual((await (await self.client.get("/catalogo", headers=hc)).json())["tarjetas"], {})  # la app la vuelve a subir
+        self.assertEqual((await self.client.get(t["url"])).status, 404)
+
+
 class Roles(AioHTTPTestCase):
     """v0.43 (SEG-10 y CAT-09, decidido por el dueño el 2026-12-20): la clave de siempre es el administrador; cada vendedor
     tiene la suya, que el administrador crea y revoca. El vendedor agrega vehículos y fotos, cambia precios y marca

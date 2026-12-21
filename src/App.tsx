@@ -25,6 +25,8 @@ import { fusionar, valorParaCampo, type Diferencia } from './dominio/fusion'
 import { migrar } from './dominio/etiquetas'
 import { Respuestas } from './componentes/Respuestas'
 import { PublicacionGeneral } from './componentes/PublicacionGeneral'
+import { useFotosConPrecio } from './catalogo/fotosConPrecio'
+import { useFotosFuera } from './catalogo/miSeleccion'
 import { etiquetasMarketplace } from './dominio/marketplace'
 import { Resultados } from './componentes/Resultados'
 import { aplicarApariencia, seguirAlSistema } from './servicios/tema'
@@ -167,6 +169,12 @@ export default function App() {
   // Avisos: vehículos con datos por completar (catálogo + historial); se completan desde el panel de la campana
   const [verPendientes, setVerPendientes] = useState(false)
   const unidadesLista = useMemo(() => [...unidadesCatalogo.values()], [versionCatalogo]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Fotos con precio: en «General» todas; en segundo plano (unos segundos después de abrir, en ratos libres) solo las que le
+  // faltan al servidor del negocio, para Órbita (src/catalogo/fotosConPrecio.ts)
+  const fuera = useFotosFuera()
+  const [fondo, setFondo] = useState(false)
+  useEffect(() => { const t = setTimeout(() => setFondo(true), 5000); return () => clearTimeout(t) }, [])
+  const conPrecio = useFotosConPrecio(unidadesLista, fotosCatalogo, fuera, perfil, ajustes, vista === 'general' ? 'vista' : fondo ? 'fondo' : 'nada')
   const listaPendientes = useMemo(() => pendientes(historial, [...unidadesCatalogo.values()]), [historial, versionCatalogo]) // eslint-disable-line react-hooks/exhaustive-deps
   const nUrgentes = urgentes(listaPendientes).length
   const urgentesAntes = useRef<number | null>(null)
@@ -558,7 +566,7 @@ export default function App() {
         )}
 
         {vista === 'general' && (
-          <PublicacionGeneral unidades={unidadesLista} fotos={fotosCatalogo} perfil={perfil} ajustes={ajustes} />
+          <PublicacionGeneral unidades={unidadesLista} perfil={perfil} ajustes={ajustes} conPrecio={conPrecio} />
         )}
 
         {vista === 'respuestas' && (

@@ -47,7 +47,7 @@ CLAVE_EN_TEXTO = re.compile(r"(clave=)[^&\s#]+", re.I)
 DESCRIPCION = {
     "alta": "Ingresó al catálogo", "precio": "Cambio de precio", "estado": "Cambio de estado", "dato": "Cambio de un dato",
     "baja": "Quitado del catálogo (papelera)", "devuelto": "Devuelto al catálogo", "foto-agregada": "Foto agregada",
-    "foto-quitada": "Foto quitada", "fotos-ordenadas": "Fotos reordenadas", "union": "Dos registros unidos",
+    "foto-quitada": "Foto quitada", "fotos-ordenadas": "Fotos reordenadas", "tarjeta": "Foto con precio actualizada", "union": "Dos registros unidos",
     "conflicto": "Conflicto entre teléfonos", "consulta": "Placa consultada por el equipo", "fuente": "Consulta a una fuente oficial",
     "exportacion": "Exportación de datos (auditoría)", **TIPOS_USO,
 }

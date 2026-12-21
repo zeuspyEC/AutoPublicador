@@ -58,10 +58,10 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 7  # 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 8  # 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -468,6 +468,9 @@ class Almacen:
                                                    creado TEXT NOT NULL, revocado TEXT);
             -- Cómo ingresó cada vehículo (CAT-09): privado del administrador; nunca va en el catálogo, el PDF ni el anuncio
             CREATE TABLE IF NOT EXISTS ingresos (placa TEXT PRIMARY KEY, datos TEXT NOT NULL, actualizado TEXT NOT NULL);
+            -- Foto con precio de cada vehículo (v0.45): la dibuja la app en «General» y la sube; Órbita la manda por WhatsApp
+            CREATE TABLE IF NOT EXISTS tarjetas (placa TEXT PRIMARY KEY, huella TEXT NOT NULL, archivo TEXT NOT NULL,
+                                                 precio INTEGER NOT NULL, hecha TEXT NOT NULL, foto TEXT);
         """)
         self._migrar_esquema()
         datos.crear(self.db)  # bitácora permanente (la primera vez se reconstruye con lo que había)
@@ -684,7 +687,7 @@ class Almacen:
             u = self.unidad(p)
             (unidades.append(u) if u else borradas.append(p))
         return {"hasta": hasta, "generacion": self.generacion(), "unidades": unidades, "borradas": borradas,
-                "fotos": {u["placa"]: self.fotos(u["placa"]) for u in unidades}}
+                "fotos": {u["placa"]: self.fotos(u["placa"]) for u in unidades}, "tarjetas": self.tarjetas([u["placa"] for u in unidades])}
 
     # Operaciones idempotentes (X-Operacion): se recuerdan 30 días
     def operacion(self, ident: str) -> tuple[int, str] | None:
@@ -721,6 +724,9 @@ class Almacen:
             pass
         shutil.rmtree(self.carpeta.parent / "fotos-reducidas" / placa, ignore_errors=True)  # se regeneran si vuelve
         shutil.rmtree(self.carpeta.parent / "fotos-procesadas" / placa, ignore_errors=True)
+        self.db.execute("DELETE FROM tarjetas WHERE placa=?", (placa,))  # la foto con precio se rehace si vuelve
+        self.db.commit()
+        shutil.rmtree(self.carpeta.parent / "fotos-tarjetas" / placa, ignore_errors=True)
 
     def papelera_lista(self) -> list[dict]:
         filas = self.db.execute("SELECT placa, quitado, datos, fotos FROM papelera ORDER BY quitado DESC").fetchall()
@@ -930,6 +936,54 @@ class Almacen:
     def ruta_reducida(self, placa: str, ident: str, lado: int) -> Path:
         self.ruta_foto(placa, ident)  # valida placa e identificador
         return self.carpeta.parent / "fotos-reducidas" / placa / f"{ident}.{lado}.jpg"
+
+    # Fotos con precio (v0.45, pedido de Órbita autorizado por el dueño): una por vehículo, la última que subió la app. Van
+    # FUERA de la carpeta de datos, como las reducidas: se pueden rehacer (si el archivo falta, no se anuncia y la app la
+    # vuelve a subir la próxima vez que prepara las fotos con precio).
+    def ruta_tarjeta(self, placa: str, archivo: str, lado: int = 0) -> Path:
+        if not (placa_valida(placa) and re.fullmatch(r"[0-9a-f]{12}", archivo or "")):
+            raise ValueError("Foto con precio no válida")
+        return self.carpeta.parent / "fotos-tarjetas" / placa / (f"tarjeta-{archivo}.{lado}.jpg" if lado else f"tarjeta-{archivo}.jpg")
+
+    def tarjeta_vigente(self, placa: str, precio: int, foto: str | None) -> bool:
+        """Solo vale la foto con precio del vehículo tal como está AHORA: disponible, con ese precio y dibujada sobre la que
+        hoy es su foto PRINCIPAL (la primera del orden). Si se borra, se reordena o cambia el precio o el estado, deja de
+        valer al instante (pedido del dueño: «imagínate enviar una foto con una referencia vieja»)."""
+        u, fotos = self.unidad(placa), self.fotos(placa)
+        return bool(u and (u.get("estado") or "disponible") == "disponible" and int(u.get("precio") or 0) == precio
+                    and foto and fotos and fotos[0]["id"] == foto)
+
+    def tarjetas(self, placas: list[str] | None = None, con_huella: bool = False) -> dict[str, dict]:
+        """Las vigentes que existen de verdad (fila y archivo), por placa: {url, precio, hecha} (y la huella de la app, si
+        se pide). Una vieja (otro precio, ya no disponible o sin su foto) no se anuncia: la app sube la nueva."""
+        sql, args = "SELECT placa, huella, archivo, precio, hecha, foto FROM tarjetas", ()
+        if placas is not None:
+            if not placas:
+                return {}
+            sql, args = sql + f" WHERE placa IN ({','.join('?' * len(placas))})", tuple(placas)
+        r = {}
+        for placa, huella, archivo, precio, hecha, foto in self.db.execute(sql, args).fetchall():
+            if self.ruta_tarjeta(placa, archivo).exists() and self.tarjeta_vigente(placa, precio, foto):
+                r[placa] = {"url": f"/fotos/{placa}/tarjeta-{archivo}.jpg", "precio": precio, "hecha": hecha, **({"huella": huella} if con_huella else {})}
+        return r
+
+    def guardar_tarjeta(self, placa: str, datos_jpeg: bytes, huella: str, precio: int, foto: str | None, origen: str | None = None) -> tuple[dict, bool]:
+        """Guarda la foto con precio de un vehículo y quita la anterior. (tarjeta, nueva): la misma foto otra vez no cambia nada."""
+        archivo = hashlib.sha256(datos_jpeg).hexdigest()[:12]
+        antes = self.db.execute("SELECT archivo FROM tarjetas WHERE placa=?", (placa,)).fetchone()
+        destino = self.ruta_tarjeta(placa, archivo)
+        if antes and antes[0] == archivo and destino.exists():
+            self.db.execute("UPDATE tarjetas SET huella=?, precio=?, foto=? WHERE placa=?", (huella, precio, foto, placa))
+            self.db.commit()
+            return self.tarjetas([placa], True)[placa], False
+        guardar_entero(destino, datos_jpeg)
+        self.db.execute("INSERT OR REPLACE INTO tarjetas VALUES (?, ?, ?, ?, ?, ?)", (placa, huella, archivo, precio, ahora_iso(), foto))
+        self.anotar_cambio(placa, "tarjeta", {"precio": precio}, origen)  # /catalogo/cambios la avisa, y queda en la bitácora
+        self.db.commit()
+        for viejo in destino.parent.glob("tarjeta-*"):  # la anterior y sus versiones reducidas
+            if not viejo.name.startswith(f"tarjeta-{archivo}."):
+                viejo.unlink(missing_ok=True)
+        return self.tarjetas([placa], True)[placa], True
 
     def borrar_reducidas(self, placa: str, ident: str) -> None:
         carpeta = self.carpeta.parent / "fotos-reducidas" / placa
@@ -1243,7 +1297,7 @@ async def cors(request: web.Request, handler):
             resp = json_r({"error": "Error interno del servidor (quedó en el registro)."}, 500)
     if origen_permitido(origen):
         resp.headers.update({"Access-Control-Allow-Origin": origen, "Access-Control-Allow-Methods": "GET, PUT, POST, DELETE, OPTIONS",
-                             "Access-Control-Allow-Headers": "Content-Type, X-Clave, X-Cliente, X-Dispositivo, X-Sha256, X-Huella, X-Omitir-Parecidas, X-Edicion-Base, X-Operacion, X-Fotos-Base", "Access-Control-Max-Age": "86400", "Vary": "Origin"})
+                             "Access-Control-Allow-Headers": "Content-Type, X-Clave, X-Cliente, X-Dispositivo, X-Sha256, X-Huella, X-Omitir-Parecidas, X-Edicion-Base, X-Operacion, X-Fotos-Base, X-Precio, X-Foto", "Access-Control-Max-Age": "86400", "Vary": "Origin"})
         # Una página publicada en internet pidiendo a este equipo (red local): Chrome pide este permiso explícito
         if request.headers.get("Access-Control-Request-Private-Network") == "true":
             resp.headers["Access-Control-Allow-Private-Network"] = "true"
@@ -1634,7 +1688,13 @@ CAMPOS_UNIDAD = {"placa", "precio", "agregado", "consulta", "amt", "error", "ver
 async def catalogo(request: web.Request):
     alm = request.app[CLAVE_APP]
     return json_r({"unidades": alm.unidades(), "fotos": {u["placa"]: alm.fotos(u["placa"]) for u in alm.unidades()}, "revision": alm.revision(),
-                   "hasta": alm.ultimo_cambio(), "generacion": alm.generacion()})
+                   "hasta": alm.ultimo_cambio(), "generacion": alm.generacion(), "tarjetas": alm.tarjetas()})
+
+
+@con_clave
+async def catalogo_tarjetas(request: web.Request):
+    """Las fotos con precio que tiene el servidor, con la huella con que la app las dibujó: así sabe cuáles le faltan subir."""
+    return json_r({"tarjetas": request.app[CLAVE_APP].tarjetas(con_huella=True)})
 
 
 @con_clave
@@ -1779,6 +1839,50 @@ async def subir_foto(request: web.Request):
     request.app[CLAVE_AVISO_ENCUADRE].set()  # la foto nueva se analiza en segundo plano
     request.app[CLAVE_AVISO_PROCESADO].set()  # y se prepara su versión para Marketplace
     return json_r({**foto, "estado": "nueva"}, 201)
+
+
+MAX_TARJETA_BYTES = 3 * 1024 * 1024
+
+
+@con_clave
+async def subir_tarjeta(request: web.Request):
+    """La foto con precio que dibujó la app en «General» (JPEG, hasta 3 MB) con la huella con que se dibujó (X-Huella) y su
+    precio (X-Precio). Reemplaza la anterior de ese vehículo."""
+    placa, alm = placa_de(request), request.app[CLAVE_APP]
+    if alm.unidad(placa) is None:
+        return json_r({"error": "Ese vehículo no está en el catálogo (se quitó o aún no llegó).", "sinVehiculo": True}, 409)
+    datos_jpeg = await request.read()
+    if len(datos_jpeg) > MAX_TARJETA_BYTES or medidas_imagen(datos_jpeg)[0] != "jpeg":
+        return json_r({"error": "La foto con precio debe ser JPEG de hasta 3 MB."}, 400)
+    huella = (request.headers.get("X-Huella") or "").strip()
+    precio = request.headers.get("X-Precio") or ""
+    if not re.fullmatch(r"[0-9a-z:]{4,40}", huella):
+        return json_r({"error": "Falta la huella de la foto con precio (X-Huella)."}, 400)
+    if not (precio.isascii() and precio.isdigit() and 0 < int(precio) <= PRECIO_MAXIMO):
+        return json_r({"error": "Falta el precio de la foto con precio (X-Precio, un número entero)."}, 400)
+    foto = (request.headers.get("X-Foto") or "").lower()
+    if not ID_FOTO.fullmatch(foto):
+        return json_r({"error": "Falta la foto principal sobre la que se dibujó (X-Foto)."}, 400)
+    if not alm.tarjeta_vigente(placa, int(precio), foto):  # dibujada con un precio o una foto que ya cambiaron
+        return json_r({"error": "La foto con precio ya no corresponde al vehículo (cambió el precio, el estado o la foto).", "vieja": True}, 409)
+    t, nueva = alm.guardar_tarjeta(placa, datos_jpeg, huella, int(precio), foto, dispositivo(request))
+    return json_r(t, 201 if nueva else 200)
+
+
+async def ver_tarjeta(request: web.Request):
+    """Pública con su dirección (lleva el resumen de su contenido: imposible de adivinar y nunca cambia), como las fotos.
+    Solo la vigente: una dirección vieja da 404. Acepta «?lado=N» como las demás fotos."""
+    placa, archivo, alm = placa_de(request), request.match_info["archivo"], request.app[CLAVE_APP]
+    fila = alm.db.execute("SELECT archivo, precio, foto FROM tarjetas WHERE placa=?", (placa,)).fetchone()
+    if (not re.fullmatch(r"[0-9a-f]{12}", archivo) or not fila or fila[0] != archivo or not alm.tarjeta_vigente(placa, fila[1], fila[2])
+            or not (ruta := alm.ruta_tarjeta(placa, archivo)).exists()):
+        return json_r({"error": "Foto con precio no encontrada"}, 404)
+    if lado := lado_pedido(request.query.get("lado")):
+        reducida = alm.ruta_tarjeta(placa, archivo, lado)
+        if reducida.exists() or await reducir_una_vez(ruta, reducida, lado):
+            ruta = reducida
+    return web.FileResponse(ruta, headers={"Content-Type": "image/jpeg", "Cache-Control": "public, max-age=31536000, immutable",
+                                           "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
 
 
 def encuadre_publico(texto: str | None) -> dict | None:
@@ -2810,6 +2914,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_get("/catalogo/datos/indicadores", ver_indicadores)
     r.add_get("/catalogo/datos/exportar", exportar_datos)
     r.add_get("/catalogo/automatizacion", ver_automatizacion)
+    r.add_get("/catalogo/tarjetas", catalogo_tarjetas)
     r.add_get("/catalogo/yo", quien_soy)
     r.add_get("/catalogo/vendedores", ver_vendedores)
     r.add_post("/catalogo/vendedores", crear_vendedor)
@@ -2822,6 +2927,8 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_get("/fotos/{placa}", listar_fotos)
     r.add_post("/fotos/{placa}", subir_foto)
     r.add_put("/fotos/{placa}/orden", ordenar_fotos)
+    r.add_put("/fotos/{placa}/tarjeta", subir_tarjeta)
+    r.add_get("/fotos/{placa}/tarjeta-{archivo}.jpg", ver_tarjeta)
     r.add_put("/fotos/{placa}/{id}/huella", poner_huella)
     r.add_get("/fotos/{placa}/marketplace.zip", zip_marketplace)
     r.add_get("/fotos/{placa}/{id}.jpg", ver_foto)

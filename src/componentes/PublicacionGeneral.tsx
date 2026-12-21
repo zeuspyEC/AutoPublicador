@@ -3,44 +3,26 @@
 // el marco de Tu Primer Carro o tal cual. Entran solos los disponibles con precio; reservados y vendidos no salen. Los
 // datos vienen del mismo catálogo (en este teléfono o en el servidor del negocio).
 //
-// Las fotos con precio se preparan solas al abrir la pestaña, con lo que ya usa el catálogo para el PDF: las fotos al
-// tamaño justo, guardadas en el teléfono (public/sw.js) y pedidas con los turnos y reintentos de FotoServidor; el
-// encuadre del PDF (`recorteFoto`); y cada imagen terminada guardada en el almacén de las hojas del PDF, con su huella:
-// la próxima vez solo se vuelven a dibujar las que cambiaron (precio, datos, foto o número).
-import { useEffect, useMemo, useRef, useState } from 'react'
+// Las fotos con precio las prepara src/catalogo/fotosConPrecio.ts (en segundo plano desde que se abre la app, y las sube
+// al servidor del negocio para Órbita); esta pestaña muestra, descarga y comparte las de la clase elegida.
+import { useMemo, useState } from 'react'
 import { Copiar, SelectorNegritas } from './Copiar'
 import { copiar, guardarTexto, leerTexto, useModoNegrita } from '../servicios/almacen'
 import { anotarUso } from '../servicios/uso'
-import { conNegritas, miles } from '../dominio/formato'
+import { conNegritas } from '../dominio/formato'
 import { CLASES_FERIA, deClase, feria, type ClaseFeria } from '../dominio/plantillas'
 import { VEHICULO_VACIO, type Ajustes, type Perfil } from '../dominio/tipos'
 import { itemFeria, nombreCorto, type Unidad } from '../catalogo/inventario'
-import { paraMiPdf, useFotosFuera } from '../catalogo/miSeleccion'
-import type { Foto } from '../catalogo/repositorio'
-import { RECUADRO_FOTO, tarjetaVehiculo, type DatosTarjeta } from '../catalogo/tarjeta'
-import { entregarArchivo, guardarImagen, huellaTexto, leerImagenGuardada, respiro } from '../catalogo/pdf'
-import { recorteFoto } from '../catalogo/objetos'
+import { entregarArchivo } from '../catalogo/pdf'
 import { traerFoto } from '../catalogo/FotoServidor'
 import { fechaHace } from '../catalogo/Datos'
-import { telefonoLegible } from '../catalogo/marca'
+import type { FotosConPrecio } from '../catalogo/fotosConPrecio'
 
-interface Props { unidades: Unidad[]; fotos: Record<string, Foto[]>; perfil: Perfil | null; ajustes: Ajustes }
+interface Props { unidades: Unidad[]; perfil: Perfil | null; ajustes: Ajustes; conPrecio: FotosConPrecio }
 
 const CLAVE_CLASE = 'ap.general.clase'
 const NOMBRE_CLASE: Record<ClaseFeria, string> = { carros: 'Carros', motos: 'Motos' }
-const ADELANTE = 3 // fotos que se piden mientras se dibuja la anterior
 const nombreArchivo = (i: number, u: Unidad, prefijo: string) => `${prefijo}${String(i + 1).padStart(2, '0')}-${nombreCorto(u).replace(/[^\p{L}\p{N}]+/gu, '-')}.jpg`
-
-interface Fuente { u: Unidad; i: number; url: string; lado: number; clave: string; datos: Omit<DatosTarjeta, 'foto'> }
-
-/** Lado corto que hay que pedir para que el recorte llene el recuadro sin ampliarse (la cuenta de FotoServidor con «medir»). */
-function ladoPara(f: Foto, r: { w: number; h: number } | null): number {
-  const { ancho: W, alto: H } = RECUADRO_FOTO
-  if (!f.ancho || !f.alto) return W
-  const c = r ?? (f.ancho / f.alto > W / H ? { w: (f.alto * W) / H / f.ancho, h: 1 } : { w: 1, h: (f.ancho * H) / W / f.alto })
-  const ancho = W / c.w, alto = H / c.h
-  return Math.min(1560, Math.ceil(f.ancho >= f.alto ? Math.max(alto, (ancho * f.alto) / f.ancho) : Math.max(ancho, (alto * f.ancho) / f.alto)))
-}
 
 // ── Todas las fotos en UN archivo .zip (v0.43.1, pedido del dueño) ── Una por una, la app instalada abría «Compartir la
 // imagen» 27 veces y saturaba el celular. Un .zip sin compresión basta: las fotos JPEG ya vienen comprimidas, así que solo
@@ -88,7 +70,7 @@ async function descargarZip(archivos: { nombre: string; blob: Blob }[], nombreZi
     : `Listo: ${cuantas} en un solo archivo (${nombreZip}), en Descargas. Ábrelo y toca «Extraer» para tenerlas sueltas.`
 }
 
-export function PublicacionGeneral({ unidades, fotos, perfil, ajustes }: Props) {
+export function PublicacionGeneral({ unidades, perfil, ajustes, conPrecio }: Props) {
   // Carros por defecto (lo que más se vende); la elección se recuerda en este teléfono
   const [clase, setClaseEstado] = useState<ClaseFeria>(() => (leerTexto(CLAVE_CLASE) === 'motos' ? 'motos' : 'carros'))
   const setClase = (c: ClaseFeria) => { setClaseEstado(c); guardarTexto(CLAVE_CLASE, c) }
@@ -103,78 +85,14 @@ export function PublicacionGeneral({ unidades, fotos, perfil, ajustes }: Props) 
   const [descId, setDescId] = useState('feria-completa')
   const [aviso, setAviso] = useState('')
   const [trabajando, setTrabajando] = useState('')
-  const fuera = useFotosFuera()
-
-  // La foto principal de cada uno, en el orden de la lista, con todo lo que va en su foto con precio
-  const fuentes = useMemo<Fuente[]>(() => {
-    if (!perfil) return []
-    // En la imagen el número va normal (como en el PDF): los puntos solo sirven en el texto de Facebook, que oculta los
-    // números seguidos; en una foto no los lee (pedido del dueño, 2026-12-20)
-    const telefono = telefonoLegible(perfil.telefono)
-    return disponibles.flatMap((u) => {
-      const x = paraMiPdf(u.placa, fotos[u.placa] ?? [], fuera)[0]
-      if (!x) return []
-      const r = recorteFoto(x.encuadre, x.ancho, x.alto, RECUADRO_FOTO.ancho / RECUADRO_FOTO.alto, { pxMinimos: RECUADRO_FOTO.ancho * 0.85 })
-      const it = itemFeria(u), km = +String(u.kilometraje).replace(/\D/g, '')
-      const datos: Omit<DatosTarjeta, 'foto'> = {
-        recorte: r, nombre: `${it.nombre} ${it.motor.replace(/\s+L$/i, 'L')}`.trim(), anio: it.anio,
-        detalles: [km > 0 ? `${miles(km)} km` : '', u.transmision].filter(Boolean),
-        precio: `$${miles(u.precio)}`, precioAnterior: (u.precioAnterior ?? 0) > u.precio ? `$${miles(u.precioAnterior!)}` : undefined,
-        negociable: u.negociable, telefono, ubicacion: ajustes.ubicacion,
-      }
-      // La foto por su identificador (no por la dirección: la misma foto llega por la puerta o por Tailscale)
-      const clave = huellaTexto(JSON.stringify([x.id, x.sha256 ?? x.huella ?? '', datos]))
-      return [{ u, i: 0, url: x.url, lado: ladoPara(x, r), clave, datos }]
-    }).map((x, i) => ({ ...x, i }))
-  }, [disponibles, fotos, fuera, perfil, ajustes.ubicacion])
-  const firma = fuentes.map((x) => x.clave).join()
-
-  // Fotos con precio ya armadas (en memoria mientras la pestaña está abierta; en el teléfono, para la próxima vez)
-  const guardadas = useRef(new Map<string, { blob: Blob; url: string }>()) // para el trabajo de fondo y para soltarlas al salir
-  const [listas, setListas] = useState(() => new Map<string, { blob: Blob; url: string }>())
-  const [fallidas, setFallidas] = useState<string[]>([])
-  const [reintentar, setReintentar] = useState(0)
-  useEffect(() => () => { guardadas.current.forEach((x) => URL.revokeObjectURL(x.url)); guardadas.current.clear() }, [])
-  useEffect(() => {
-    let vivo = true
-    const fallas: string[] = []
-    setFallidas([])
-    const poner = (clave: string, blob: Blob) => {
-      const x = { blob, url: URL.createObjectURL(blob) }
-      guardadas.current.set(clave, x)
-      setListas((m) => new Map(m).set(clave, x))
-    }
-    void (async () => {
-      // 1) Las que ya se armaron antes (otro día, otra vez que se abrió la pestaña): al instante
-      const faltan: Fuente[] = []
-      for (const x of fuentes) {
-        if (!vivo) return
-        if (guardadas.current.has(x.clave)) continue
-        const b = await leerImagenGuardada(x.clave)
-        if (b) poner(x.clave, b); else faltan.push(x)
-      }
-      // 2) Las demás, en segundo plano y de una en una, pidiendo las fotos siguientes mientras se dibuja
-      const pedidas = new Map<number, Promise<Blob>>()
-      const foto = (k: number) => {
-        if (!pedidas.has(k)) { const p = traerFoto(faltan[k].url, faltan[k].lado); p.catch(() => undefined); pedidas.set(k, p) }
-        return pedidas.get(k)!
-      }
-      for (let k = 0; k < faltan.length; k++) {
-        if (!vivo) return
-        for (let j = k + 1; j <= Math.min(k + ADELANTE, faltan.length - 1); j++) void foto(j)
-        const x = faltan[k]
-        try {
-          const b = await tarjetaVehiculo({ ...x.datos, foto: await foto(k) })
-          if (!vivo) return
-          poner(x.clave, b)
-          void guardarImagen(x.clave, b)
-        } catch { fallas.push(nombreCorto(x.u)); setFallidas([...fallas]) }
-        pedidas.delete(k)
-        await respiro()
-      }
-    })()
-    return () => { vivo = false }
-  }, [firma, reintentar]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Las fotos con precio las prepara la app para todos los disponibles (también en segundo plano, y las sube al servidor
+  // del negocio: src/catalogo/fotosConPrecio.ts); aquí se muestran las de la clase elegida, en el orden de la lista
+  const fuentes = useMemo(() => {
+    const deEsta = new Set(disponibles.map((u) => u.placa))
+    return conPrecio.fuentes.filter((x) => deEsta.has(x.u.placa)).map((x, i) => ({ ...x, i }))
+  }, [conPrecio.fuentes, disponibles])
+  const { listas } = conPrecio
+  const fallidas = fuentes.filter((x) => conPrecio.fallidas.includes(x.clave)).map((x) => nombreCorto(x.u))
 
   if (!perfil) return <section className="tarjeta"><h2>Publicación general</h2><p className="aviso">Escribe tu nombre y teléfono en Ajustes para armar la publicación general.</p></section>
   const selectorClase = (
@@ -261,7 +179,7 @@ export function PublicacionGeneral({ unidades, fotos, perfil, ajustes }: Props) 
           <div className="fila">
             <button type="button" className="boton principal" disabled={!completas || !hechas.length} onClick={() => void bajarConPrecio()}>{completas ? `Descargar las ${hechas.length} fotos con precio (.zip)` : `Preparando ${hechas.length} de ${fuentes.length}…`}</button>
             {puedeCompartir && completas && <button type="button" className="boton secundario" onClick={() => void compartirConPrecio()}>Compartir</button>}
-            {completas && fallidas.length > 0 && <button type="button" className="boton secundario" onClick={() => setReintentar((x) => x + 1)}>Reintentar las que faltan ({fallidas.length})</button>}
+            {completas && fallidas.length > 0 && <button type="button" className="boton secundario" onClick={conPrecio.reintentar}>Reintentar las que faltan ({fallidas.length})</button>}
           </div>
           {hechas.length > 0 && (
             <ul className="fotos-precio" aria-label="Fotos con precio">
