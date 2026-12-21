@@ -58,10 +58,10 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 8  # 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 9  # 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -687,7 +687,27 @@ class Almacen:
             u = self.unidad(p)
             (unidades.append(u) if u else borradas.append(p))
         return {"hasta": hasta, "generacion": self.generacion(), "unidades": unidades, "borradas": borradas,
-                "fotos": {u["placa"]: self.fotos(u["placa"]) for u in unidades}, "tarjetas": self.tarjetas([u["placa"] for u in unidades])}
+                "fotos": {u["placa"]: self.fotos(u["placa"]) for u in unidades}, "tarjetas": self.tarjetas([u["placa"] for u in unidades]),
+                **self.con_negocio()}
+
+    # Datos del negocio (v0.46): los mismos del perfil y los ajustes con que la app del administrador dibuja las fotos con
+    # precio y el PDF. Los sube esa app; Órbita los lee aquí en vez de tenerlos escritos a mano.
+    def negocio(self) -> dict | None:
+        f = self.db.execute("SELECT valor FROM meta WHERE clave='negocio'").fetchone()
+        return json.loads(f[0]) if f else None
+
+    def con_negocio(self) -> dict:
+        n = self.negocio()
+        return {"negocio": n} if n else {}
+
+    def guardar_negocio(self, n: dict, origen: str | None) -> bool:
+        """Guarda los datos del negocio; True si cambiaron (solo entonces se anota el cambio y sube el «hasta»)."""
+        if n == self.negocio():
+            return False
+        self.db.execute("INSERT OR REPLACE INTO meta VALUES ('negocio', ?)", (json.dumps(n, ensure_ascii=False),))
+        self.anotar_cambio(None, "negocio", n, origen)
+        self.db.commit()
+        return True
 
     # Operaciones idempotentes (X-Operacion): se recuerdan 30 días
     def operacion(self, ident: str) -> tuple[int, str] | None:
@@ -1688,7 +1708,33 @@ CAMPOS_UNIDAD = {"placa", "precio", "agregado", "consulta", "amt", "error", "ver
 async def catalogo(request: web.Request):
     alm = request.app[CLAVE_APP]
     return json_r({"unidades": alm.unidades(), "fotos": {u["placa"]: alm.fotos(u["placa"]) for u in alm.unidades()}, "revision": alm.revision(),
-                   "hasta": alm.ultimo_cambio(), "generacion": alm.generacion(), "tarjetas": alm.tarjetas()})
+                   "hasta": alm.ultimo_cambio(), "generacion": alm.generacion(), "tarjetas": alm.tarjetas(), **alm.con_negocio()})
+
+
+CAMPOS_NEGOCIO = ("nombre", "asesor", "telefono", "ubicacion")
+
+
+@solo_admin
+async def guardar_negocio(request: web.Request):
+    """Los datos del negocio que usa la app del administrador (nombre, asesor, teléfono, ubicación). Cada dato es texto de 2 a
+    80 caracteres o null (el que falta no se inventa); el teléfono, con 7 a 15 dígitos. Solo el administrador los cambia."""
+    d = sin_controles(await cuerpo_json(request))
+    n: dict[str, str | None] = {}
+    for campo in CAMPOS_NEGOCIO:
+        v = d.get(campo)
+        if v is None or (isinstance(v, str) and not v.strip()):
+            n[campo] = None
+            continue
+        v = re.sub(r"\s+", " ", v).strip() if isinstance(v, str) else v
+        if not isinstance(v, str) or not 2 <= len(v) <= 80:
+            return json_r({"error": f"«{campo}» debe ser texto de 2 a 80 caracteres, o null."}, 400)
+        if campo == "telefono" and not 7 <= len(re.sub(r"\D", "", v)) <= 15:
+            return json_r({"error": "El teléfono debe tener de 7 a 15 dígitos."}, 400)
+        n[campo] = v
+    if not any(n.values()):
+        return json_r({"error": "No llegó ningún dato del negocio."}, 400)
+    cambio = request.app[CLAVE_APP].guardar_negocio(n, dispositivo(request))
+    return json_r({"negocio": n, "cambio": cambio})
 
 
 @con_clave
@@ -2915,6 +2961,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_get("/catalogo/datos/exportar", exportar_datos)
     r.add_get("/catalogo/automatizacion", ver_automatizacion)
     r.add_get("/catalogo/tarjetas", catalogo_tarjetas)
+    r.add_put("/catalogo/negocio", guardar_negocio)
     r.add_get("/catalogo/yo", quien_soy)
     r.add_get("/catalogo/vendedores", ver_vendedores)
     r.add_post("/catalogo/vendedores", crear_vendedor)

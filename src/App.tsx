@@ -26,6 +26,7 @@ import { migrar } from './dominio/etiquetas'
 import { Respuestas } from './componentes/Respuestas'
 import { PublicacionGeneral } from './componentes/PublicacionGeneral'
 import { useFotosConPrecio } from './catalogo/fotosConPrecio'
+import { useNegocioEnServidor } from './catalogo/marca'
 import { useFotosFuera } from './catalogo/miSeleccion'
 import { etiquetasMarketplace } from './dominio/marketplace'
 import { Resultados } from './componentes/Resultados'
@@ -175,6 +176,8 @@ export default function App() {
   const [fondo, setFondo] = useState(false)
   useEffect(() => { const t = setTimeout(() => setFondo(true), 5000); return () => clearTimeout(t) }, [])
   const conPrecio = useFotosConPrecio(unidadesLista, fotosCatalogo, fuera, perfil, ajustes, vista === 'general' ? 'vista' : fondo ? 'fondo' : 'nada')
+  // Datos del negocio para Órbita (nombre, asesor, teléfono, ubicación): los mismos de las fotos con precio y el PDF
+  useNegocioEnServidor(perfil, ajustes, fondo)
   const listaPendientes = useMemo(() => pendientes(historial, [...unidadesCatalogo.values()]), [historial, versionCatalogo]) // eslint-disable-line react-hooks/exhaustive-deps
   const nUrgentes = urgentes(listaPendientes).length
   const urgentesAntes = useRef<number | null>(null)

@@ -1,7 +1,10 @@
 // Identidad del negocio en los PDF: nombre, logo y contacto. El teléfono y el sector salen del perfil y los ajustes
 // guardados en ESTE teléfono (nunca se escriben en el código): cada vendedor exporta con sus propios datos.
+import { useEffect } from 'react'
 import { almacen, guardarJson, leerJson } from '../servicios/almacen'
 import { normalizarTelefono, telefonoValido } from '../dominio/telefono'
+import { configServidor, identidadGuardada, pedirJson } from '../servicios/servidorPropio'
+import type { Ajustes, Perfil } from '../dominio/tipos'
 import logo from './marca/logo.png'
 
 export const LOGO = logo
@@ -35,6 +38,49 @@ export function contacto(): Contacto {
     whatsapp: telefonoValido(t) ? `https://wa.me/593${normalizarTelefono(t).slice(1)}` : '',
     horario: perfil?.horario ?? '',
   }
+}
+
+// ── Datos del negocio en el servidor (v0.46, pedido de Órbita autorizado por el dueño el 2026-12-21) ── Los mismos con que
+// se dibujan las fotos con precio y el PDF (contacto() y el nombre del perfil): Órbita los lee de /catalogo «negocio» en vez
+// de tenerlos escritos a mano. Solo los sube el administrador; un dato que falta va como null y nunca se inventa.
+export interface DatosNegocio { nombre: string | null; asesor: string | null; telefono: string | null; ubicacion: string | null }
+
+const dato = (s?: string) => { const t = (s ?? '').replace(/\s+/g, ' ').trim(); return t.length >= 2 && t.length <= 80 ? t : null }
+
+export function datosNegocio(): DatosNegocio {
+  const c = contacto(), p = almacen.perfil()
+  return { nombre: dato(c.negocio), asesor: dato(p?.nombre), telefono: telefonoValido(p?.telefono ?? '') ? c.telefono : null, ubicacion: dato(c.ubicacion) }
+}
+
+// Espera tras el último cambio: en Ajustes el perfil se guarda mientras se escribe; sin ella cada letra sería un cambio a medias
+const REVISION_NEGOCIO_MS = 10 * 60000, REINTENTO_NEGOCIO_MS = 60000, CALMA_NEGOCIO_MS = 3000
+
+/** Sube los datos del negocio al servidor al abrir la app, unos segundos después de cambiar el perfil o los ajustes y cada 10 minutos
+ *  (por si el servidor los perdió: si no cambiaron, el servidor no anota nada). Sin señal, reintenta cada minuto. Con la
+ *  clave de un vendedor no sube nada (el servidor tampoco lo dejaría). */
+export function useNegocioEnServidor(perfil: Perfil | null, ajustes: Ajustes, activo: boolean) {
+  useEffect(() => {
+    if (!activo) return
+    let vivo = true, reloj = 0
+    const enviar = async () => {
+      const c = configServidor()
+      if (!c?.clave || identidadGuardada(c)?.rol === 'vendedor') return
+      const n = datosNegocio()
+      let espera = REVISION_NEGOCIO_MS
+      if (Object.values(n).some(Boolean)) {
+        try {
+          await pedirJson(c, '/catalogo/negocio', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(n) }, 20000)
+        } catch (e) {
+          const datos = (e as { datos?: { soloAdministrador?: boolean } }).datos
+          if (datos?.soloAdministrador) return // es un vendedor
+          if (!datos) espera = REINTENTO_NEGOCIO_MS // sin respuesta: se reintenta pronto
+        }
+      }
+      if (vivo) reloj = window.setTimeout(enviar, espera)
+    }
+    reloj = window.setTimeout(enviar, CALMA_NEGOCIO_MS)
+    return () => { vivo = false; clearTimeout(reloj) }
+  }, [perfil, ajustes, activo])
 }
 
 /** Guarda el teléfono en el perfil del vendedor (el mismo de AutoPublicador) sin tocar lo demás. */

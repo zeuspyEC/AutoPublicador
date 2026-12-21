@@ -3019,3 +3019,71 @@ class Roles(AioHTTPTestCase):
         self.assertEqual(db2.execute("SELECT COUNT(*) FROM eventos").fetchone()[0], antes)
         self.assertEqual(db2.execute("SELECT usuario FROM eventos WHERE placa='OLD0001'").fetchone(), (None,))
         db2.close()
+
+
+class DatosDelNegocio(AioHTTPTestCase):
+    """v0.46 (pedido de Órbita, autorizado por el dueño el 2026-12-21): la app del administrador sube los datos del negocio
+    con que dibuja las fotos con precio y el PDF; /catalogo y /catalogo/cambios los muestran en «negocio». Un vendedor no
+    puede cambiarlos y lo que falta va como null, sin inventarse."""
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        app = s.crear_app(Path(self.tmp.name))
+        self.clave = app[s.CLAVE_ACCESO]
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.tmp.cleanup()
+
+    def h(self, clave=None):
+        return {"X-Clave": clave or self.clave, "Origin": "https://zeuspyec.github.io"}
+
+    NEGOCIO = {"nombre": "Negocio de Prueba", "asesor": "Asesor Uno", "telefono": "098 765 4321", "ubicacion": "Sector de Prueba"}
+
+    async def test_subir_aparece_en_catalogo_y_cambios_y_solo_si_cambia(self):
+        cat = await (await self.client.get("/catalogo", headers=self.h())).json()
+        self.assertNotIn("negocio", cat)  # si nadie lo subió, el campo no va
+        hasta = cat["hasta"]
+        self.assertEqual((await self.client.put("/catalogo/negocio", json=self.NEGOCIO)).status, 401)
+        r = await self.client.put("/catalogo/negocio", json=self.NEGOCIO, headers=self.h())
+        self.assertEqual(r.status, 200, await r.text())
+        self.assertEqual(await r.json(), {"negocio": self.NEGOCIO, "cambio": True})
+        cat = await (await self.client.get("/catalogo", headers=self.h())).json()
+        self.assertEqual(cat["negocio"], self.NEGOCIO)
+        self.assertGreater(cat["hasta"], hasta)  # el cambio sube el «hasta»: quien sincroniza se entera
+        cambios = await (await self.client.get(f"/catalogo/cambios?desde={hasta}", headers=self.h())).json()
+        self.assertEqual(cambios["negocio"], self.NEGOCIO)
+        self.assertEqual(cambios["unidades"], [])
+        # Lo mismo otra vez: no es un cambio (la app lo reenvía de vez en cuando)
+        r = await self.client.put("/catalogo/negocio", json=self.NEGOCIO, headers=self.h())
+        self.assertFalse((await r.json())["cambio"])
+        self.assertEqual((await (await self.client.get("/catalogo", headers=self.h())).json())["hasta"], cat["hasta"])
+        # Cambia el nombre del asesor en el perfil → aparece en /catalogo
+        otro = {**self.NEGOCIO, "asesor": "Asesor  Dos "}
+        r = await self.client.put("/catalogo/negocio", json=otro, headers=self.h())
+        self.assertTrue((await r.json())["cambio"])
+        self.assertEqual((await (await self.client.get("/catalogo", headers=self.h())).json())["negocio"]["asesor"], "Asesor Dos")
+        # Queda en el historial de cambios del servidor
+        self.assertEqual([c["detalle"]["asesor"] for c in self.app[s.CLAVE_APP].cambios() if c["tipo"] == "negocio"], ["Asesor Dos", "Asesor Uno"])
+
+    async def test_lo_que_falta_va_null_y_lo_invalido_se_rechaza(self):
+        r = await self.client.put("/catalogo/negocio", json={"nombre": "Negocio de Prueba", "asesor": "", "telefono": None}, headers=self.h())
+        self.assertEqual(r.status, 200, await r.text())
+        n = (await (await self.client.get("/catalogo", headers=self.h())).json())["negocio"]
+        self.assertEqual(n, {"nombre": "Negocio de Prueba", "asesor": None, "telefono": None, "ubicacion": None})
+        for malo in ({"nombre": "X"}, {"nombre": "a" * 81}, {"nombre": 5}, {"telefono": "12"}, {}, {"asesor": "   "}):
+            self.assertEqual((await self.client.put("/catalogo/negocio", json=malo, headers=self.h())).status, 400, malo)
+        self.assertEqual((await self.client.put("/catalogo/negocio", data="no es json", headers=self.h())).status, 400)
+        # Caracteres de control fuera
+        await self.client.put("/catalogo/negocio", json={"nombre": "Nego\u202ecio\x00 Real"}, headers=self.h())
+        self.assertEqual((await (await self.client.get("/catalogo", headers=self.h())).json())["negocio"]["nombre"], "Negocio Real")
+
+    async def test_un_vendedor_no_puede_cambiarlos_pero_si_leerlos(self):
+        await self.client.put("/catalogo/negocio", json=self.NEGOCIO, headers=self.h())
+        v = await (await self.client.post("/catalogo/vendedores", json={"nombre": "Juan Pérez"}, headers=self.h())).json()
+        r = await self.client.put("/catalogo/negocio", json={**self.NEGOCIO, "asesor": "Otro"}, headers=self.h(v["clave"]))
+        self.assertEqual(r.status, 403)
+        self.assertTrue((await r.json()).get("soloAdministrador"))
+        cat = await (await self.client.get("/catalogo", headers=self.h(v["clave"]))).json()
+        self.assertEqual(cat["negocio"], self.NEGOCIO)

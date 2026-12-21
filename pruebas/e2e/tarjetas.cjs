@@ -16,7 +16,7 @@ const VEHICULOS = [
   const raiz = app.url.replace(/\/?$/, '/')
   const { base, clave } = app.servidor
   const { b, p, errores } = await navegador(raiz + 'catalogo/')
-  const { exigir, fallar, terminar } = comprobar('tarjetas', 9)
+  const { exigir, fallar, terminar } = comprobar('tarjetas', 11)
   const api = async (ruta, init = {}) => (await fetch(base + ruta, { ...init, headers: { 'X-Clave': clave, 'Content-Type': 'application/json', ...(init.headers ?? {}) } })).json()
   const hasta = async (f, ms = 90000) => { const fin = Date.now() + ms; while (Date.now() < fin) { const r = await f(); if (r) return r; await new Promise((x) => setTimeout(x, 1000)) } return null }
   /** Una foto con precio pedida SIN clave, como la pide Órbita: estado, tipo, caché y medidas. */
@@ -82,6 +82,22 @@ const VEHICULOS = [
     bloquear = false
     const t4 = await hasta(async () => { const t = (await api('/catalogo')).tarjetas; return t?.TST0201?.precio === 7800 ? t : null }, 120000)
     exigir(mientras === null && !!t4, `si la subida se corta, nunca queda una vieja anunciada y se reintenta sola hasta que llega (mientras: ${JSON.stringify(mientras)}, después: ${JSON.stringify(t4?.TST0201 ?? null)})`)
+
+    // Datos del negocio para Órbita (v0.46): la app los sube sola, los mismos de las fotos con precio y el PDF
+    const esperado = { nombre: 'Tu Primer Carro', asesor: 'Vendedor de Prueba', telefono: '098 765 4321', ubicacion: 'Sector El Inca (Norte de Quito)' }
+    const neg = await hasta(async () => { const c = await api('/catalogo'); return JSON.stringify(c.negocio) === JSON.stringify(esperado) ? c : null }, 60000)
+    const cambios = neg && await api(`/catalogo/cambios?desde=${neg.hasta - 1}`)
+    exigir(!!neg && JSON.stringify(cambios?.negocio) === JSON.stringify(esperado), `la app sube los datos del negocio y salen en /catalogo y /catalogo/cambios (${JSON.stringify(neg?.negocio ?? null)})`)
+    // El administrador cambia su nombre en Ajustes → el servidor lo tiene en segundos, sin tocar nada más
+    await p.evaluate(() => [...document.querySelectorAll('.barra nav button')].find((x) => x.textContent.trim() === 'Ajustes')?.click())
+    const campo = await p.waitForSelector('input[autocomplete="name"]', { timeout: 10000 })
+    await campo.click({ clickCount: 3 })
+    await campo.type('Asesora Nueva')
+    const nuevo = await hasta(async () => { const n = (await api('/catalogo')).negocio; return n?.asesor === 'Asesora Nueva' ? n : null }, 60000)
+    const lista = await api('/cambios?limite=50') // una lista, lo más nuevo primero
+    const anotados = (Array.isArray(lista) ? lista : []).filter((c) => c.tipo === 'negocio').map((c) => c.detalle?.asesor)
+    exigir(!!nuevo && nuevo.telefono === esperado.telefono && anotados[0] === 'Asesora Nueva' && !anotados.some((x) => x && x !== 'Asesora Nueva' && x !== 'Vendedor de Prueba'),
+      `al cambiar el nombre en el perfil, el cambio llega a /catalogo y no se anotan nombres a medias (${JSON.stringify(nuevo)}; anotados: ${JSON.stringify(anotados)})`)
 
     exigir(!errores.length, `sin errores en la página${errores.length ? `: ${errores.join(' | ')}` : ''}`)
   } catch (e) {
