@@ -22,6 +22,21 @@ JPEG = bytes.fromhex("ffd8ffe000104a46494600010100000100010000ffc0001108000a0014
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (64).to_bytes(4, "big") + (48).to_bytes(4, "big") + b"\x08\x02\x00\x00\x00"
 
 
+class ExcepcionDeSeguridad(unittest.TestCase):
+    """El control de GitHub exceptúa CVE-2026-137940 (Pillow 13.0.0) porque solo afecta a quien usa ImageMath."""
+    AQUI = Path(__file__).resolve().parent
+
+    def test_el_servidor_no_usa_la_funcion_afectada(self):
+        usan = [p.name for p in self.AQUI.glob("*.py") if p.name != Path(__file__).name and "ImageMath" in p.read_text(encoding="utf-8")]
+        self.assertEqual(usan, [], "usa ImageMath: la excepción de CVE-2026-137940 ya no vale")
+
+    def test_la_excepcion_se_quita_al_actualizar_pillow(self):
+        flujos = "".join(p.read_text(encoding="utf-8") for p in (self.AQUI.parent / ".github" / "workflows").glob("*.yml"))
+        if "--ignore-vuln CVE-2026-137940" in flujos:
+            self.assertIn("pillow==13.0.0", (self.AQUI / "requisitos-fotos.txt").read_text(encoding="utf-8").splitlines(),
+                          "Pillow cambió: quita la excepción de CVE-2026-137940 del flujo de GitHub")
+
+
 class Lectores(unittest.TestCase):
     def test_placas(self):
         self.assertEqual(s.variantes_placa("PJT512"), ["PJT0512", "PJT512"])

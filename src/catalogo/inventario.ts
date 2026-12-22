@@ -273,6 +273,8 @@ export function diferenciasDe(u: Unidad): { nombre: string; tuyo: string; oficia
   return CAMPOS_MANUALES.filter((x) => x.campo !== 'carroceria').flatMap((x) => { // la oficial es genérica («Automóvil liviano»)
     const tuyo = u.manual?.[x.campo]?.trim() ? valorFicha(u, x.campo, o) : '', oficial = o[x.campo]
     if (!tuyo || !oficial) return []
+    // Un cilindraje que el SRI no registra es un cálculo (impuesto ambiental o nombre del modelo): no le discute al vendedor
+    if (x.campo === 'cilindraje' && !u.consulta?.sri.base?.cilindraje) return []
     const a = igual(tuyo), b = igual(oficial)
     return a === b || (x.campo === 'modelo' && (a.includes(b) || b.includes(a))) ? [] : [{ nombre: x.nombre, tuyo, oficial }]
   })

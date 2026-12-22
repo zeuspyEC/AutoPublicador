@@ -10,7 +10,7 @@
 
 ---
 
-## 0. Dónde estamos (actualizado el 2026-12-21, v0.49.0)
+## 0. Dónde estamos (actualizado el 2026-12-21, v0.49.1)
 
 ### 0.1 Continuidad: lo que hay que saber para seguir
 
@@ -44,8 +44,8 @@ Producción: `cierre\produccion` (`comprobar-prod`, `pdf-enlaces` y `medir-prod`
 
 | Pieza | Dónde | Versión | Cómo se actualiza |
 |---|---|---|---|
-| AutoPublicador (publicaciones de Marketplace), Consulta de placas y Catálogo para clientes (PDF) | GitHub Pages | app 0.49.0 | `git push` → GitHub corre las pruebas y publica (si fallan, no publica) |
-| Servidor del negocio (catálogo compartido, fotos y fotos reducidas, AMT, copias) y su panel | Teléfono Android (Galaxy S7 edge) con Termux | servidor 1.16.0, contrato 10, código 0.49.0 (1.16.0: catálogo y fichas en PDF para Órbita, RF46; 1.15.0: datos del negocio para Órbita, RF45; 1.14.0: fotos con precio en el servidor para Órbita, RF44; 1.13.0: lector de placas de la carpeta compartida, RF43) | Solo, a la versión publicada, cuando nadie usa la app (§3, «Teléfono-servidor»); a mano: `ssh autopublicador "autopublicador actualizar"` y comprobar con `autopublicador revisar` |
+| AutoPublicador (publicaciones de Marketplace), Consulta de placas y Catálogo para clientes (PDF) | GitHub Pages | app 0.49.1 | `git push` → GitHub corre las pruebas y publica (si fallan, no publica) |
+| Servidor del negocio (catálogo compartido, fotos y fotos reducidas, AMT, copias) y su panel | Teléfono Android (Galaxy S7 edge) con Termux | servidor 1.16.0, contrato 10, código 0.49.1 (1.16.0: catálogo y fichas en PDF para Órbita, RF46; 1.15.0: datos del negocio para Órbita, RF45; 1.14.0: fotos con precio en el servidor para Órbita, RF44; 1.13.0: lector de placas de la carpeta compartida, RF43) | Solo, a la versión publicada, cuando nadie usa la app (§3, «Teléfono-servidor»); a mano: `ssh autopublicador "autopublicador actualizar"` y comprobar con `autopublicador revisar` |
 | Puerta pública del servidor (dirección fija del negocio) | Cloudflare Worker `autopublicador-placas.tuprimercarro.workers.dev` | ver bitácora v0.24.0; RC-29 está en el código y **falta desplegarla** (solo afecta a la consulta de respaldo del SRI) | `wrangler deploy` en `servidor/` |
 
 **Cómo se llega al teléfono desde la PC** (todo probado el 2026-12-05): `ssh autopublicador` por Tailscale. Si
@@ -493,6 +493,7 @@ vale para los demás proyectos (índice general: `Documentos\ProyectoGeneral\PRO
 
 | Fecha | Cambio |
 |---|---|
+| 2026-12-21 | **v0.49.1 — Cilindrajes del vendedor y publicación destrabada.** Los cilindrajes que escribió el dueño son los reales: un cilindraje que el SRI no registra (calculado del impuesto ambiental o del nombre) ya no genera aviso de diferencia. GitHub frenaba todo despliegue por CVE-2026-137940 de Pillow 13.0.0, sin versión corregida: el dueño autorizó exceptuar SOLO ese aviso (afecta a ImageMath, que no se usa); `ExcepcionDeSeguridad` en `pruebas_servidor.py` falla si se usa o si se actualiza Pillow sin quitar la excepción. Publica también la 0.48.1 y la 0.49.0. |
 | 2026-12-21 | **v0.49.0 — Una sola lectura de los datos oficiales (RC-37).** El dueño vio que el catálogo y los títulos nombraban distinto el mismo carro. Lo editado a mano sí se sincronizaba; lo oficial lo interpretaba cada parte por su lado. Ahora catálogo, PDF, WhatsApp, feria, fotos con precio y títulos usan la misma lectura (`interpretarSri` → `versionDeDescripcion`, `versionDe`): modelo limpio y versión completa, sin repetir motor, puertas ni caja. Gana la versión más completa; lo escrito por el vendedor manda y, si contradice a la fuente oficial, sale en «Solo para ti» con el botón «Oficial» para elegir (`diferenciasDe`). Las publicaciones guardadas y la abierta se ponen al día cuando el servidor vuelve a consultar (`conOficial`: deuda, matrícula…). Un kilometraje oficial que alguna vez bajó no se muestra al cliente en ninguna parte (`odometroDe`). Motos: «370 cc», no «370.0». Comparados los 36 vehículos reales: sin diferencias en los datos comunes; la deuda se distingue a propósito (títulos: solo matrícula; catálogo: total con el 1 % de traspaso, decisión de la v0.8.0). |
 | 2026-12-21 | **v0.48.1 — El número del modelo no se pierde.** «BREAK 306 XR 1.6» del SRI salía como «Break XR»: el 306 no estaba en la lista de Peugeot y se tomaba la primera palabra. Ahora 306 es el modelo y «Break» la versión (como «Berlina»), y un modelo que no está en la lista de su marca conserva el número de tres cifras que lo sigue. Comparados los 34 modelos distintos del catálogo antes y después: solo cambió ese. |
 | 2026-12-21 | **v0.48.0 — Del catálogo a la publicación (CAT-13).** Pedido del dueño: los vehículos que entran solos por la carpeta compartida quedaban en el catálogo sin publicación guardada, y no había desde dónde copiar sus títulos y descripciones. Ahora: botón «Títulos y descripciones para publicar» en cada vehículo del catálogo (abre `../?placa=PLACA`) y sección «Del catálogo, por publicar» en el Historial, con copiar directo. `publicacionDeUnidad` (`src/servicios/sincronizar.ts`) arma la publicación con la consulta oficial ya guardada y encima lo del catálogo, sin volver a consultar; si ya había una con esa placa, abre esa. Mirar no guarda ni cambia el catálogo; lo que estaba sin guardar se recupera con «Deshacer». Prueba nueva `ficha-catalogo` (9). Sin cambios de servidor ni contrato. |

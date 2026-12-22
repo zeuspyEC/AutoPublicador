@@ -387,6 +387,13 @@ describe('una sola lectura de los datos oficiales: catálogo, PDF, feria y títu
     expect([fichaDe(u({ ...c, version: 'CS' })).version, pub(u({ ...c, version: 'CS' })).version]).toEqual(['Steed CS', 'Steed CS'])
     expect([fichaDe(u({ ...c, version: 'Luxury' })).version, pub(u({ ...c, version: 'Luxury' })).version]).toEqual(['Luxury', 'Luxury'])
   })
+  it('el cilindraje escrito por el vendedor manda y uno calculado no se lo discute; uno registrado en el SRI sí se avisa', () => {
+    const calculado = u({ consulta: oficial('CHEVROLET', 'LUV D-MAX 2.6'), manual: { cilindraje: '3.5' } })
+    expect([valorFicha(calculado, 'cilindraje'), pub(calculado).motor, itemFeria(calculado).motor]).toEqual(['3.5 L', '3.5', '3.5 L'])
+    expect(diferenciasDe(calculado)).toEqual([])
+    const c = oficial('CHEVROLET', 'LUV D-MAX'); Object.assign(c.sri.base, { cilindraje: '2600' })
+    expect(diferenciasDe(u({ consulta: c, manual: { cilindraje: '3.5' } }))).toEqual([{ nombre: 'Cilindraje', tuyo: '3.5 L', oficial: '2.6 L' }])
+  })
   it('una moto dice «370 cc» en los dos, nunca «370.0»', () => {
     const x = u({ placa: 'TS123T', manual: { cilindraje: '370', carroceria: 'Moto' } })
     expect([pub(x).motor, valorFicha(x, 'cilindraje')]).toEqual(['370 cc', '370 cc'])

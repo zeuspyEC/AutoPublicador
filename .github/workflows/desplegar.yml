@@ -52,7 +52,10 @@ jobs:
       - name: SAST del servidor (Bandit) — se detiene ante un hallazgo de severidad alta
         run: bandit -r servidor-local -lll -q
       - name: Dependencias del servidor sin vulnerabilidades conocidas (pip-audit)
-        run: pip-audit -r servidor-local/requisitos.txt -r servidor-local/requisitos-fotos.txt
+        # Única excepción, autorizada por el dueño el 2026-12-21: CVE-2026-137940 (Pillow 13.0.0, sin versión corregida). Solo cierra
+        # un programa que use ImageMath, y el servidor no lo usa. pruebas_servidor.py (ExcepcionDeSeguridad) falla si eso cambia
+        # o si se actualiza Pillow y la excepción sigue aquí.
+        run: pip-audit -r servidor-local/requisitos.txt -r servidor-local/requisitos-fotos.txt --ignore-vuln CVE-2026-137940
       - name: Dependencias de la app publicada sin vulnerabilidades altas (npm audit, solo producción)
         run: npm audit --omit=dev --audit-level=high
       - name: Sin claves ni llaves privadas en el repositorio
