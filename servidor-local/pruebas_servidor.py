@@ -2945,13 +2945,81 @@ class CatalogoEnPdf(AioHTTPTestCase):
         await self.client.put("/catalogo/ABC1234", json={**u, "precio": 1990}, headers=hc)
         d3 = await (await self.client.get("/catalogo/pdfs", headers=hc)).json()
         self.assertEqual((d3["general"], sorted(d3["fichas"])), (None, ["PBX1234"]))
-        self.assertEqual((await self.client.get(d2["general"]["url"])).status, 404)
         # Vendido: su ficha no vale. Quitado: se borra su archivo
         u = next(x for x in (await (await self.client.get("/catalogo", headers=hc)).json())["unidades"] if x["placa"] == "PBX1234")
         await self.client.put("/catalogo/PBX1234", json={**u, "estado": "vendido"}, headers=hc)
         self.assertEqual((await (await self.client.get("/catalogo/pdfs", headers=hc)).json())["fichas"], {})
         self.assertEqual((await self.client.delete("/catalogo/PBX1234", headers=hc)).status, 200)
         self.assertFalse(list((Path(self.tmp.name) / "pdfs").glob("PBX1234-*")))
+
+    async def estado(self, placa, **cambio):
+        hc = {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io"}
+        u = next(x for x in (await (await self.client.get("/catalogo", headers=hc)).json())["unidades"] if x["placa"] == placa)
+        await self.client.put(f"/catalogo/{placa}", json={**u, **cambio}, headers=hc)
+
+    async def test_el_general_de_verdad_pesa_mas_que_una_foto(self):
+        """RC-38: el tope de una foto (6 MB) cortaba el catálogo general con 413 y nunca llegó al servidor."""
+        hc = {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io"}
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 2100, "agregado": "2026-12-21"}, headers=hc)
+        firma, grande = "ABC1234:2100:disponible", self.PDF + b"x" * (s.MAX_FOTO_BYTES * 3)
+        self.assertEqual((await self.client.put("/catalogo/pdf", data=grande, headers=self.h(firma))).status, 201)
+        url = (await (await self.client.get("/catalogo/pdfs", headers=hc)).json())["general"]["url"]
+        self.assertEqual(await (await self.client.get(url)).read(), grande)
+        # Cada uno con su propio tope: una ficha de más de 8 MB no entra, y una foto sigue en 6 MB
+        r = await self.client.put("/fotos/ABC1234/ficha", data=self.PDF + b"x" * s.MAX_PDF_FICHA, headers=self.h(firma))
+        self.assertEqual((r.status, "8 MB" in (await r.json())["error"]), (400, True))
+        r = await self.client.post("/fotos/ABC1234", data=b"x" * (s.MAX_FOTO_BYTES + 5000), headers={**hc, "Content-Type": "image/jpeg"})
+        self.assertGreaterEqual(r.status, 400)
+
+    async def test_el_general_anterior_solo_a_quien_lo_pide(self):
+        hc = {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io"}
+        for placa, precio, estado in (("ABC1234", 2100, "disponible"), ("PBX1234", 4990, "disponible"), ("PCY1234", 5000, "vendido")):
+            await self.client.put(f"/catalogo/{placa}", json={"placa": placa, "precio": precio, "estado": estado, "agregado": "2026-12-21"}, headers=hc)
+
+        async def general(ruta="/catalogo/pdfs?anterior=1"):
+            return (await (await self.client.get(ruta, headers=hc)).json())["general"]
+        self.assertIsNone(await general())  # nunca se armó: no hay nada que ofrecer
+        await self.client.put("/catalogo/pdf", data=self.PDF, headers=self.h(self.app[s.CLAVE_APP].firma_pdf()))
+        g = await general()
+        self.assertEqual((g["vigente"], "cambios" in g), (True, False))
+        self.assertEqual(await general("/catalogo/pdfs"), g)
+        # Uno que ya estaba vendido cambia de precio: no salía en el PDF, no es un cambio que importe
+        await self.estado("PCY1234", precio=4800)
+        self.assertEqual((await general())["cambios"], [])
+        # Se vende uno y sube otro: quien no lo pide no lo ve; quien lo pide sabe cuáles cambiaron, y lo puede bajar
+        await self.estado("ABC1234", estado="vendido")
+        self.assertEqual((await general())["cambios"], ["ABC1234"])
+        await self.estado("PBX1234", precio=5200)
+        self.assertIsNone(await general("/catalogo/pdfs"))
+        viejo = await general()
+        self.assertEqual((viejo["vigente"], viejo["cambios"], viejo["url"]), (False, ["ABC1234", "PBX1234"], g["url"]))
+        self.assertEqual((await self.client.get(viejo["url"])).status, 200)
+        # Uno nuevo y uno quitado también cuentan
+        await self.client.put("/catalogo/PDZ1234", json={"placa": "PDZ1234", "precio": 7000, "agregado": "2026-12-22"}, headers=hc)
+        await self.client.delete("/catalogo/PBX1234", headers=hc)
+        self.assertEqual((await general())["cambios"], ["ABC1234", "PBX1234", "PDZ1234"])
+        # Llega el nuevo: vigente otra vez y el anterior desaparece
+        await self.client.put("/catalogo/pdf", data=self.PDF + b"% nuevo\n", headers=self.h(self.app[s.CLAVE_APP].firma_pdf()))
+        self.assertTrue((await general("/catalogo/pdfs"))["vigente"])
+        self.assertEqual((await self.client.get(viejo["url"])).status, 404)
+
+    async def test_si_la_subida_se_corta_no_queda_un_pdf_a_medias(self):
+        import asyncio
+        hc = {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io"}
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 2100, "agregado": "2026-12-21"}, headers=hc)
+        firma = "ABC1234:2100:disponible"
+        await self.client.put("/catalogo/pdf", data=self.PDF, headers=self.h(firma))
+        antes = await (await self.client.get("/catalogo/pdfs", headers=hc)).json()
+        lector, escritor = await asyncio.open_connection(self.server.host, self.server.port)
+        cabeceras = "".join(f"{k}: {v}\r\n" for k, v in self.h(firma, huella="13:def").items())
+        escritor.write(f"PUT /catalogo/pdf HTTP/1.1\r\nHost: x\r\n{cabeceras}Content-Length: 9000000\r\n\r\n".encode() + self.PDF + b"x" * 500000)
+        await escritor.drain()
+        escritor.close()  # se fue la señal a mitad de la subida
+        await asyncio.sleep(0.5)
+        self.assertEqual(await (await self.client.get("/catalogo/pdfs", headers=hc)).json(), antes)
+        self.assertEqual([f.suffix for f in (Path(self.tmp.name) / "pdfs").iterdir()], [".pdf"])
+        entero = self.PDF + b"x" * 9000000
+        self.assertEqual((await self.client.put("/catalogo/pdf", data=entero, headers=self.h(firma, huella="13:def"))).status, 201)
 
 
 class Roles(AioHTTPTestCase):

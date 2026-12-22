@@ -58,10 +58,10 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.16.0"
+VERSION = "1.17.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 10  # 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 11  # 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -997,16 +997,29 @@ class Almacen:
         u = self.unidad(clave)
         return bool(u and (u.get("estado") or "disponible") != "vendido" and firma == self.firma_pdf(clave))
 
-    def pdfs(self, con_huella: bool = False) -> dict:
-        """Los vigentes que existen de verdad: {general: {url, hecho} | None, fichas: {placa: {url, hecho}}}."""
+    def cambios_desde_firma(self, firma: str) -> list[str]:
+        """Las placas que cambiaron de precio o de estado, entraron o se quitaron desde que se armó un PDF general. Uno que
+        no estaba a la venta ni antes ni ahora no cuenta: no salía en ese PDF ni saldría en el nuevo."""
+        def leer(texto: str) -> dict[str, str]:
+            return {p: resto for p, _, resto in (x.partition(":") for x in texto.split(",") if x)}
+        antes, ahora = leer(firma), leer(self.firma_pdf())
+        en_venta = lambda x: x is not None and not x.endswith(":vendido")  # noqa: E731
+        return sorted(p for p in antes.keys() | ahora.keys()
+                      if antes.get(p) != ahora.get(p) and (en_venta(antes.get(p)) or en_venta(ahora.get(p))))
+
+    def pdfs(self, con_huella: bool = False, con_anterior: bool = False) -> dict:
+        """Los vigentes que existen de verdad: {general: {url, hecho, vigente} | None, fichas: {placa: {url, hecho}}}.
+        con_anterior: si el general venció, va igual el último bueno con vigente=False y «cambios» (placas), para no dejar el
+        hueco mientras se rehace. Solo a quien lo pide: el que no mira «vigente» mandaría precios viejos sin saberlo."""
         r: dict = {"general": None, "fichas": {}}
         for clave, huella, archivo, firma, hecho in self.db.execute("SELECT clave, huella, archivo, firma, hecho FROM pdfs").fetchall():
-            if not (self.ruta_pdf(clave, archivo).exists() and self.pdf_vigente(clave, firma)):
+            vigente = self.pdf_vigente(clave, firma)
+            if not (self.ruta_pdf(clave, archivo).exists() and (vigente or (con_anterior and clave == "general"))):
                 continue
             x = {"url": f"/catalogo/pdf-{archivo}.pdf" if clave == "general" else f"/fotos/{clave}/ficha-{archivo}.pdf", "hecho": hecho,
                  **({"huella": huella} if con_huella else {})}
             if clave == "general":
-                r["general"] = x
+                r["general"] = {**x, "vigente": vigente, **({} if vigente else {"cambios": self.cambios_desde_firma(firma)})}
             else:
                 r["fichas"][clave] = x
         return r
@@ -1955,14 +1968,19 @@ MAX_PDF_FICHA = 8 * 1024 * 1024
 
 @con_clave
 async def catalogo_pdfs(request: web.Request):
-    """El catálogo general y las fichas en PDF que tiene el servidor, con la huella con que la app los dibujó."""
-    return json_r(request.app[CLAVE_APP].pdfs(con_huella=True))
+    """El catálogo general y las fichas en PDF que tiene el servidor, con la huella con que la app los dibujó. Con
+    «?anterior=1», si el general venció va el último bueno con «vigente»: false y sus «cambios»."""
+    return json_r(request.app[CLAVE_APP].pdfs(con_huella=True, con_anterior=request.query.get("anterior") == "1"))
 
 
 async def recibir_pdf(request: web.Request, clave: str, maximo: int) -> web.Response:
     alm = request.app[CLAVE_APP]
-    datos_pdf = await request.read()
-    if len(datos_pdf) > maximo or not datos_pdf.startswith(b"%PDF-"):
+    # El tope de toda la app es el de una foto (6 MB): con él, el general de verdad daba 413 y no llegaba nunca (RC-38)
+    try:
+        datos_pdf = await request.clone(client_max_size=maximo).read()
+    except web.HTTPRequestEntityTooLarge:
+        datos_pdf = b""
+    if not datos_pdf.startswith(b"%PDF-"):
         return json_r({"error": f"Debe ser un PDF de hasta {maximo // 1048576} MB."}, 400)
     huella, firma = (request.headers.get("X-Huella") or "").strip(), (request.headers.get("X-Firma") or "").strip()
     if not re.fullmatch(r"[0-9a-z:]{4,40}", huella):
@@ -1989,9 +2007,10 @@ async def subir_pdf_ficha(request: web.Request):
 
 
 def entregar_pdf(alm, clave: str, archivo: str) -> web.StreamResponse:
-    """Públicos con su dirección (lleva el resumen de su contenido: imposible de adivinar), como la foto con precio. Solo el vigente."""
+    """Públicos con su dirección (lleva el resumen de su contenido: imposible de adivinar), como la foto con precio. Las
+    fichas, solo la vigente. El general, el último: vencido solo lo conoce quien lo pidió con «?anterior=1»."""
     fila = alm.db.execute("SELECT archivo, firma FROM pdfs WHERE clave=?", (clave,)).fetchone()
-    if (not re.fullmatch(r"[0-9a-f]{12}", archivo) or not fila or fila[0] != archivo or not alm.pdf_vigente(clave, fila[1])
+    if (not re.fullmatch(r"[0-9a-f]{12}", archivo) or not fila or fila[0] != archivo or (clave != "general" and not alm.pdf_vigente(clave, fila[1]))
             or not (ruta := alm.ruta_pdf(clave, archivo)).exists()):
         return json_r({"error": "PDF no encontrado"}, 404)
     return web.FileResponse(ruta, headers={"Content-Type": "application/pdf", "Cache-Control": "public, max-age=31536000, immutable",

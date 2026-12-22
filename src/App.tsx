@@ -10,7 +10,7 @@ import { almacen, guardarTexto, leerTexto, SIN_ESPACIO, type PlacaConsultada, ty
 import { investigarWikipedia, type Hallazgo, type Investigacion } from './servicios/investigador'
 import { consultarSri, ErrorPlaca, interpretarPegado, interpretarSri, normalizarPlaca, placaValida } from './servicios/placa'
 import { guardarConsultaPlaca } from './servicios/registroPlacas'
-import { configServidor, servidorConsultas, usaServidorPropio } from './servicios/servidorPropio'
+import { configServidor, identidadGuardada, servidorConsultas, usaServidorPropio } from './servicios/servidorPropio'
 import { pedirAmt } from './placas/consulta'
 import { investigacionAmt, unirInvestigaciones } from './placas/informe'
 import { CampoPlaca } from './componentes/CampoPlaca'
@@ -27,6 +27,7 @@ import { Respuestas } from './componentes/Respuestas'
 import { PublicacionGeneral } from './componentes/PublicacionGeneral'
 import { useFotosConPrecio } from './catalogo/fotosConPrecio'
 import { useNegocioEnServidor } from './catalogo/marca'
+import type { AvancePdf } from './catalogo/ParaOrbita'
 import { useFotosFuera } from './catalogo/miSeleccion'
 import { etiquetasMarketplace } from './dominio/marketplace'
 import { Resultados } from './componentes/Resultados'
@@ -195,6 +196,18 @@ export default function App() {
   // Datos del negocio para Órbita (nombre, asesor, teléfono, ubicación): los mismos de las fotos con precio y el PDF
   useNegocioEnServidor(perfil, ajustes, fondo)
   const conServidor = useMemo(() => !!configServidor()?.clave, [])
+  // Lo que cuenta el marco oculto que arma los PDF para Órbita (src/catalogo/ParaOrbita.tsx). Solo le importa al administrador
+  const [avancePdf, setAvancePdf] = useState<AvancePdf | null>(null)
+  useEffect(() => {
+    const oir = (e: MessageEvent) => { if (e.origin === location.origin && e.data?.tipo === 'ap-pdf-orbita') setAvancePdf(e.data as AvancePdf) }
+    window.addEventListener('message', oir)
+    return () => window.removeEventListener('message', oir)
+  }, [])
+  const faltaPdf = useMemo(() => {
+    if (!avancePdf?.faltan || identidadGuardada(configServidor())?.rol === 'vendedor') return ''
+    const { faltan, total, general, fallo } = avancePdf
+    return `${general ? 'Falta el catálogo para Órbita.' : 'Faltan fichas en PDF para Órbita.'} ${fallo ? `${fallo.replace(/\.+$/, '')}. Se intenta de nuevo en un minuto: ${total - faltan} de ${total} listos.` : `Se está armando: ${total - faltan} de ${total}. Deja la app abierta.`}`
+  }, [avancePdf])
   const listaPendientes = useMemo(() => pendientes(historial, [...unidadesCatalogo.values()]), [historial, versionCatalogo]) // eslint-disable-line react-hooks/exhaustive-deps
   const nUrgentes = urgentes(listaPendientes).length
   const urgentesAntes = useRef<number | null>(null)
@@ -596,6 +609,7 @@ export default function App() {
         </div>
       )}
       {!enLinea && <div className="sin-conexion" role="status"><Ico i={WifiOff} /> Sin conexión: puedes editar y copiar; la placa y la investigación necesitan internet</div>}
+      {enLinea && faltaPdf && <div className="sin-conexion falta-pdf" role="status"><Ico i={FileText} /> {faltaPdf}</div>}
 
       <main className="contenido">
         {vista === 'ajustes' && (

@@ -21,10 +21,12 @@ const MIRAR_MS = 30000 // cada cuánto se mira, liviano, si cambió algo del inv
 
 interface Suyos { general: { huella?: string } | null; fichas: Record<string, { huella?: string }> }
 /** Un PDF por hacer: el general (varias hojas) o la ficha de un vehículo (una hoja). */
-interface Trabajo { clave: string; ruta: string; firma: string; huella: string; unidades: Unidad[]; fotos: Record<string, Foto[]>; numero: number }
+interface Trabajo { clave: string; ruta: string; firma: string; huella: string; unidades: Unidad[]; fotos: Record<string, Foto[]>; numero: number; falta: boolean }
+/** Lo que se le cuenta a la app que abrió este marco: cuántos le faltan de verdad al servidor (los que solo se ponen al día
+ *  no cuentan) y, si el último intento no llegó, por qué. */
+export interface AvancePdf { tipo: 'ap-pdf-orbita'; faltan: number; total: number; general: boolean; fallo: string }
 
-
-function trabajos(crudas: Unidad[], fotos: Record<string, Foto[]>, comun: Comun, suyos: Suyos): Trabajo[] {
+function trabajos(crudas: Unidad[], fotos: Record<string, Foto[]>, comun: Comun, suyos: Suyos): { lista: Trabajo[]; total: number } {
   const historial = almacen.historial()
   const completas = crudas.map((u) => completarConHistorial(u, historial))
   const general = delGeneral(completas)
@@ -35,7 +37,7 @@ function trabajos(crudas: Unidad[], fotos: Record<string, Foto[]>, comun: Comun,
   if (general.length) {
     const f = usadas(general)
     const h = huella('general', general, f)
-    if (suyos.general?.huella !== h) lista.push({ clave: 'general', ruta: '/catalogo/pdf', firma: firmaDe(crudas), huella: h, unidades: general, fotos: f, numero: 0 })
+    if (suyos.general?.huella !== h) lista.push({ clave: 'general', ruta: '/catalogo/pdf', firma: firmaDe(crudas), huella: h, unidades: general, fotos: f, numero: 0, falta: !suyos.general })
   }
   // La ficha de cada uno que se puede vender (carros y motos): Órbita la manda cuando preguntan por ese vehículo
   const vendibles = ordenar(completas.filter((u) => u.estado !== 'vendido'), 'precio')
@@ -44,9 +46,10 @@ function trabajos(crudas: Unidad[], fotos: Record<string, Foto[]>, comun: Comun,
     const h = huella(u.placa, [u], f)
     const cruda = crudas.find((x) => x.placa === u.placa)!
     const numero = general.findIndex((x) => x.placa === u.placa)
-    if (suyos.fichas[u.placa]?.huella !== h) lista.push({ clave: u.placa, ruta: `/fotos/${u.placa}/ficha`, firma: firmaDe([cruda]), huella: h, unidades: [u], fotos: f, numero: numero >= 0 ? numero + 1 : 1 })
+    if (suyos.fichas[u.placa]?.huella !== h) lista.push({ clave: u.placa, ruta: `/fotos/${u.placa}/ficha`, firma: firmaDe([cruda]), huella: h, unidades: [u], fotos: f, numero: numero >= 0 ? numero + 1 : 1, falta: !suyos.fichas[u.placa] })
   }
-  return lista
+  // Primero los que el servidor no tiene; después los que solo se ponen al día
+  return { lista: [...lista.filter((t) => t.falta), ...lista.filter((t) => !t.falta)], total: vendibles.length + (general.length ? 1 : 0) }
 }
 
 /** Las hojas del trabajo, dibujadas a tamaño real: las mismas que arma el catálogo para un cliente, sin la hoja de fotos. */
@@ -70,7 +73,7 @@ function Hojas({ t, comun }: { t: Trabajo; comun: Comun }) {
 }
 
 export function ParaOrbita() {
-  const [actual, setActual] = useState<{ t: Trabajo; comun: Comun; listo: (ok: boolean) => void } | null>(null)
+  const [actual, setActual] = useState<{ t: Trabajo; comun: Comun; listo: (fallo: string) => void } | null>(null)
   const caja = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -79,7 +82,7 @@ export function ParaOrbita() {
     let vivo = true, reloj: ReturnType<typeof setTimeout> | undefined, mira: ReturnType<typeof setInterval> | undefined
     let ocupado = false, visto = -1 // el último «hasta» del servidor con el que se hizo una vuelta
     const marca = async () => (await pedirJson<{ hasta: number }>(c, '/catalogo/cambios?desde=2147483647', {}, 15000)).hasta
-    const dibujar = (t: Trabajo, comun: Comun) => new Promise<boolean>((listo) => setActual({ t, comun, listo }))
+    const dibujar = (t: Trabajo, comun: Comun) => new Promise<string>((listo) => setActual({ t, comun, listo }))
     const vuelta = async () => {
       if (ocupado) return
       ocupado = true
@@ -89,9 +92,19 @@ export function ParaOrbita() {
         visto = await marca().catch(() => visto)
         const [datos, suyos] = await Promise.all([crearRepositorio().cargar(), pedirJson<Suyos>(c, '/catalogo/pdfs', {}, 30000)])
         const comun: Comun = { contacto: leerContacto(), fecha: fechaLarga(), ventajas: almacen.ajustes().beneficios.filter((b) => b.activo).map((b) => b.texto) }
-        for (const t of trabajos(datos.unidades, datos.fotos, comun, suyos)) {
+        const { lista, total } = trabajos(datos.unidades, datos.fotos, comun, suyos)
+        const faltan = new Set(lista.filter((t) => t.falta).map((t) => t.clave))
+        let ultimoFallo = ''
+        const avisar = () => {
+          const m: AvancePdf = { tipo: 'ap-pdf-orbita', faltan: faltan.size, total, general: faltan.has('general'), fallo: ultimoFallo }
+          if (window.parent !== window) window.parent.postMessage(m, location.origin)
+        }
+        avisar()
+        for (const t of lista) {
           if (!vivo) return
-          if (!(await dibujar(t, comun))) espera = REINTENTO_MS
+          const fallo = await dibujar(t, comun)
+          if (fallo) { espera = REINTENTO_MS; if (t.falta) ultimoFallo = fallo } else faltan.delete(t.clave)
+          avisar()
           await respiro()
         }
       } catch { espera = REINTENTO_MS }
@@ -123,15 +136,15 @@ export function ParaOrbita() {
         await document.fonts?.ready
         await new Promise((r) => setTimeout(r, 300)) // fuera de la pantalla el navegador puede frenar requestAnimationFrame
         const hojas = [...(caja.current?.querySelectorAll<HTMLElement>('.hoja') ?? [])]
-        if (!vivo || !c || !hojas.length) return listo(false)
+        if (!vivo || !c || !hojas.length) return listo('No se pudo dibujar')
         const { pdf, sinCargar } = await generarPdf(hojas, t.clave === 'general' ? 'Catalogo general' : `Ficha ${t.clave}`)
-        if (!vivo) return listo(false)
-        if (sinCargar) return listo(false) // con recuadros grises no se sube: se repite en la siguiente vuelta
+        if (!vivo) return listo('No se pudo dibujar')
+        if (sinCargar) return listo('Alguna foto no cargó') // con recuadros grises no se sube: se repite en la siguiente vuelta
         await pedirJson(c, t.ruta, { method: 'PUT', body: pdf, headers: { 'Content-Type': 'application/pdf', 'X-Huella': t.huella, 'X-Firma': t.firma } }, 300000)
-        listo(true)
+        listo('')
       } catch (e) {
         // 409: el inventario cambió mientras se dibujaba; la próxima vuelta lo hace con los datos nuevos
-        listo(!!(e as { datos?: { vieja?: boolean } }).datos?.vieja)
+        listo((e as { datos?: { vieja?: boolean } }).datos?.vieja ? '' : e instanceof Error ? e.message : 'No se pudo subir')
       }
     })()
     return () => { vivo = false }
