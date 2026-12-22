@@ -279,7 +279,7 @@ describe('placa: descripciones reales de modelos del SRI (verificadas con placas
   })
   it('el número del modelo no se pierde: «BREAK 306 XR 1.6» es el 306 (v0.48.1)', () => {
     const r = modeloDe('PEUGEOT', 'BREAK 306 XR 1.6')
-    expect([op(r, 'modelo'), op(r, 'version'), op(r, 'motor')]).toEqual(['306', 'XR Break', '1.6'])
+    expect([op(r, 'modelo'), op(r, 'version'), op(r, 'motor')]).toEqual(['306', 'Break XR', '1.6'])
     expect(op(modeloDe('PEUGEOT', 'BERLINA 206 XT 5P 1.6'), 'modelo')).toBe('206')
     // Modelo que no está en la lista de su marca: conserva su número; el cilindraje no es parte del nombre
     expect(op(modeloDe('YAMAHA', 'HUNTER 250 X'), 'modelo')).toBe('Hunter 250')

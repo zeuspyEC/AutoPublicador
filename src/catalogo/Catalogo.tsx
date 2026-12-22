@@ -17,7 +17,7 @@ import { registrarConsulta } from '../servicios/registroPlacas'
 import { dinero, fechaLarga, precio, precioVenta } from '../dominio/formato'
 import {
   alertasDe, camposDe, candidatosHistorial, completarConHistorial, esMoto, cuentasDe, faltantesDe, filtrar, FILTRO_INICIAL, FILTRO_VACIO, fuentesDe, LIMITES, leerLista, listaFuentes,
-  nombreCorto, normalizarUnidad, oficialesDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
+  nombreCorto, normalizarUnidad, odometroDe, oficialesDe, versionDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
   type Orden, type Unidad,
 } from './inventario'
 import { camposCambiados, precioAnteriorTras } from '../dominio/sincronia'
@@ -674,9 +674,9 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
           <input className="entrada" inputMode="decimal" aria-label="Precio anterior" value={u.precioAnterior ? String(u.precioAnterior) : ''} placeholder="Solo si bajó"
             onChange={(e) => { const n = precioDeTexto(e.target.value); cambiar({ precioAnterior: n > 0 ? n : undefined }) }} />
         </label>
-        {entrada('kilometraje', 'Kilometraje', kmRtv ? `${kmRtv.km.toLocaleString('es-EC')} (RTV ${fecha(kmRtv.fecha)}): se usa ese` : '150000')}
+        {entrada('kilometraje', 'Kilometraje', kmRtv ? odometroDe(u) ? `${kmRtv.km.toLocaleString('es-EC')} (RTV ${fecha(kmRtv.fecha)}): se usa ese` : 'Escribe el del tablero' : '150000')}
         {entrada('color', 'Color')}
-        {entrada('version', 'Versión')}
+        {entrada('version', 'Versión', versionDe(u))}
         {/* Una moto con placa es a gasolina y su caja no se pregunta: sin transmisión ni combustible */}
         {!esMoto(u, oficiales) && <>
           <label className="campo"><span>Transmisión</span>
@@ -697,7 +697,7 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
         </label>
       </div>
       {(kmRtv || u.amt?.vehiculo?.chasis || u.amt?.vehiculo?.motor) && (
-        <p className="ayuda">{[kmRtv && `Último kilometraje registrado: ${kmRtv.km.toLocaleString('es-EC')} km en la revisión técnica del ${fecha(kmRtv.fecha)}${u.kilometraje ? '' : ' (sale así en la ficha si no escribes otro)'}`,
+        <p className="ayuda">{[kmRtv && `Último kilometraje registrado: ${kmRtv.km.toLocaleString('es-EC')} km en la revisión técnica del ${fecha(kmRtv.fecha)}${u.kilometraje ? '' : odometroDe(u) ? ' (sale así en la ficha si no escribes otro)' : ' (no se muestra al cliente: el registro oficial sube y baja)'}`,
           u.amt?.vehiculo?.chasis && `Chasis ${u.amt.vehiculo.chasis}`, u.amt?.vehiculo?.motor && `Motor n.º ${u.amt.vehiculo.motor}`].filter(Boolean).join(' · ')}
           {(u.amt?.vehiculo?.chasis || u.amt?.vehiculo?.motor) && ' (la AMT solo muestra el inicio y el final).'}</p>
       )}

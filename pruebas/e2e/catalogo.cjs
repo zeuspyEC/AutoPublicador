@@ -40,7 +40,7 @@ const LISTA = `${AUTO} -> 3.990\n${placa('PJT512').replace(/^([A-Z]+)(\d)/, '$1-
     const precios = await p.$$eval('.item-precio', (x) => x.map((e) => e.textContent))
     exigir(JSON.stringify(precios) === JSON.stringify(['$1.250', '$2.800', '$3.990', '$6.500']), `precios leídos y ordenados de menor a mayor (${precios.join(', ')})`)
     const nombres = await p.$$eval('.item-nombre', (x) => x.map((e) => e.textContent))
-    exigir(nombres.some((n) => n.includes('Chevrolet Corsa 5P A/C 1.4L 2002')), `datos oficiales del SRI (${nombres.join(' · ')})`)
+    exigir(nombres.some((n) => n.includes('Chevrolet Corsa 2002')), `datos oficiales del SRI (${nombres.join(' · ')})`)
     exigir((await hojas()) === 5, 'vista previa: portada + 4 fichas')
     exigir(await sinDesborde(), 'página sin desbordamiento a 390 px')
 

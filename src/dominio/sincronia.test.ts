@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { fichaDe, faltantesDe, formatoCilindraje, textoWhatsApp, UNIDAD_VACIA, valorFicha, type Unidad } from '../catalogo/inventario'
+import { conOficial, publicacionDeUnidad } from '../servicios/sincronizar'
+import { diferenciasDe, fichaDe, faltantesDe, formatoCilindraje, itemFeria, nombreCorto, textoWhatsApp, UNIDAD_VACIA, valorFicha, type Unidad } from '../catalogo/inventario'
 import { partirLista } from './etiquetas'
 import { completarUnidad, completarVehiculo, listaCampos, pendientes, urgentes } from './pendientes'
 import { CANTIDAD_RECOMENDADOS, comentarios, deClase, descripciones, feria, GRUPOS_TITULO, MAX_FERIA, respuestaCliente, titulos, ventajas, type ItemFeria } from './plantillas'
@@ -352,5 +353,60 @@ describe('sincronía catálogo ↔ AutoPublicador (misma placa)', () => {
     const despues = unidad({ manual: { cilindraje: '1,4', carroceria: 'Hatchback' } })
     const c = filtrarCambios(cambiosParaVehiculo(kia, {}, despues), camposCambiados(unidad(), despues))!
     expect(c.v).toEqual({ carroceria: 'Hatchback' }) // el motor ya era 1.4
+  })
+})
+
+// RC-37 (2026-12-21): el catálogo mostraba el texto crudo del SRI y los títulos otra lectura («Break XR» sin el 306)
+describe('una sola lectura de los datos oficiales: catálogo, PDF, feria y títulos dicen lo mismo', () => {
+  const amt = (...km: number[]) => ({ encontrada: true, vehiculo: {}, revisiones: km.map((x, i) => ({ fecha: `20${15 + i}-05-01`, vence: null, estado: 'APROBADO', centro: null, intento: 1, kilometraje: x, certificado: null, pruebas: 0, defectos: [] })) })
+  const oficial = (marca: string, modelo: string, anio = 2010, rubros: unknown[] = []) => ({ placa: 'TST0001', consultado: '2026-12-20T10:00:00.000Z', atm: { encontrada: false },
+    sri: { encontrada: true, registrada: 'TST0001', base: { descripcionMarca: marca, descripcionModelo: modelo, anioAuto: anio, ultimoAnioPagado: 2026 }, rubros, pagos: [] } })
+  const u = (c: object): Unidad => ({ ...UNIDAD_VACIA, placa: 'TST0001', precio: 5000, agregado: '2026-12-20', ...c }) as unknown as Unidad
+  const pub = (x: Unidad) => publicacionDeUnidad(x, [], null, {} as never).vehiculo
+  const CASOS: [string, string, string, string][] = [
+    ['PEUGEOT', 'BREAK 306 XR 1.6', '306', 'Break XR'], ['PEUGEOT', 'BERLINA 206 XT 5P 1.6', '206', 'Berlina XT'], ['PEUGEOT', '3008 ACT TM 1.6 5P 4X2', '3008', 'ACT'],
+    ['CHEVROLET', 'SAIL STD 1.4 4P 4X2 TM', 'Sail', 'STD'], ['MAZDA', 'ALLEGRO SEDAN 1.6', 'Allegro', ''], ['CHEVROLET', 'CORSA 5P A/C 1.4L', 'Corsa', ''],
+    ['GREAT WALL', 'WINGLE STEED AC 2.4 CS 4X2 TM', 'Wingle', 'Steed CS'], ['HYUNDAI', 'ACCENT VERNA FL 4DR 1.6', 'Accent', 'Verna FL'], ['FIAT', 'FIORINO FIRE 1.3', 'Fiorino', 'Fire'],
+    ['CHEVROLET', 'LUV D-MAX V6 4X2 CD TA', 'Luv D-Max', 'V6 CD'], ['LADA', '115 GL 21150', '115', 'GL 21150'], ['GMC', 'SAFARI M15', 'Safari M15', ''], ['MERCEDES BENZ', 'E 220', 'E 220', ''], ['CITROEN', 'C3 SX 1.4I', 'C3', 'SX'],
+  ]
+  it.each(CASOS)('%s %s', (marca, desc, modelo, version) => {
+    const x = u({ consulta: oficial(marca, desc) }), f = fichaDe(x), v = pub(x)
+    expect([f.modelo, f.version]).toEqual([modelo, version])
+    expect([v.marca, v.modelo, v.version, v.anio]).toEqual([f.marca, f.modelo, f.version, f.anio])
+    expect(itemFeria(x).nombre).toBe([f.marca, modelo, version].filter(Boolean).join(' '))
+    expect(nombreCorto(x)).toBe([f.marca, modelo, version, '2010'].filter(Boolean).join(' '))
+  })
+  it('lo escrito por el vendedor manda en todos, sin repetir palabras, y se le avisa si la fuente dice otra cosa', () => {
+    const x = u({ consulta: oficial('PEUGEOT', 'BREAK 306 XR 1.6'), manual: { modelo: '306 Break', anio: '2003' } })
+    expect([pub(x).modelo, pub(x).version, pub(x).anio]).toEqual(['306 Break', 'XR', '2003'])
+    expect(nombreCorto(x)).toBe('Peugeot 306 Break XR 2003')
+    expect(diferenciasDe(x)).toEqual([{ nombre: 'Año', tuyo: '2003', oficial: '2010' }]) // «306 Break» no contradice al 306
+  })
+  it('gana la versión más completa: «CS» escrito y «Steed CS» oficial → «Steed CS»; una distinta escrita a mano se respeta', () => {
+    const c = { consulta: oficial('GREAT WALL', 'WINGLE STEED AC 2.4 CS 4X2 TM') }
+    expect([fichaDe(u({ ...c, version: 'CS' })).version, pub(u({ ...c, version: 'CS' })).version]).toEqual(['Steed CS', 'Steed CS'])
+    expect([fichaDe(u({ ...c, version: 'Luxury' })).version, pub(u({ ...c, version: 'Luxury' })).version]).toEqual(['Luxury', 'Luxury'])
+  })
+  it('una moto dice «370 cc» en los dos, nunca «370.0»', () => {
+    const x = u({ placa: 'TS123T', manual: { cilindraje: '370', carroceria: 'Moto' } })
+    expect([pub(x).motor, valorFicha(x, 'cilindraje')]).toEqual(['370 cc', '370 cc'])
+  })
+  it('un kilometraje oficial que sube y baja no sale en ninguno; uno creíble sale en los dos', () => {
+    const malo = u({ consulta: oficial('KIA', 'RIO'), amt: amt(684505, 40236, 942816) }), bueno = u({ consulta: oficial('KIA', 'RIO'), amt: amt(100000, 120000) })
+    expect(pub(malo).kilometraje).toBe('')
+    expect(fichaDe(malo).datos.map(([k]) => k)).not.toEqual(expect.arrayContaining(['Kilometraje']))
+    expect(faltantesDe(malo)).toContain('kilometraje')
+    expect(pub(bueno).kilometraje).toBe('120000')
+    expect(fichaDe(bueno).datos.find(([k]) => k === 'Kilometraje')?.[1]).toMatch(/120\.000/)
+  })
+  it('una publicación guardada se pone al día con el SRI; lo del vendedor no se toca y sin respuesta no se inventa', () => {
+    const sin = u({ consulta: oficial('KIA', 'RIO') }), v = pub(sin), o = publicacionDeUnidad(sin, [], null, {} as never).origenes
+    expect([v.matricula, v.deuda]).toEqual(['Al día 2026', ''])
+    const debe = [{ descripcionRubro: 'TASA ANT', valorRubro: 80, codigoTipoDeuda: 'MATRICULA' }]
+    const r = conOficial({ ...v, color: 'Rojo' }, { ...o, color: 'manual' }, u({ consulta: oficial('KIA', 'RIO', 2010, debe) }))
+    expect([r.v.matricula, r.v.deuda, r.v.color, r.cambio]).toEqual(['', '80.00', 'Rojo', true])
+    const dudoso = oficial('KIA', 'RIO'); Object.assign(dudoso.sri, { incompleto: ['rubros'] })
+    expect(conOficial(r.v, r.o, u({ consulta: dudoso })).v.deuda).toBe('80.00')
+    expect(conOficial(v, o, sin).cambio).toBe(false) // repetirlo no cambia nada
   })
 })

@@ -33,7 +33,7 @@ import { Resultados } from './componentes/Resultados'
 import { aplicarApariencia, seguirAlSistema } from './servicios/tema'
 import { crearRepositorio, type Foto } from './catalogo/repositorio'
 import { camposCambiados, cambiosParaUnidad, cambiosParaVehiculo, filtrarCambios, precioAnteriorTras } from './dominio/sincronia'
-import { completarPublicacion, precioPublicado, publicacionDeUnidad, unidadAlHistorial, unidadesCatalogo } from './servicios/sincronizar'
+import { completarPublicacion, conOficial, precioPublicado, publicacionDeUnidad, unidadAlHistorial, unidadesCatalogo } from './servicios/sincronizar'
 import type { Unidad } from './catalogo/inventario'
 import { CAMPOS_PENDIENTE, completarUnidad, completarVehiculo, listaCampos, pendientes, urgentes, type CampoPendiente, type Pendiente } from './dominio/pendientes'
 import { Pendientes } from './componentes/Pendientes'
@@ -146,15 +146,17 @@ export default function App() {
   const [fotosCatalogo, setFotosCatalogo] = useState<Record<string, Foto[]>>({}) // para la publicación general
   /** Una unidad del catálogo cambió: se refleja en el historial y en la publicación abierta (solo lo que cambió). */
   function recibirUnidad(u: Unidad) {
-    const campos = camposCambiados(unidadesCatalogo.get(u.placa), u)
+    const antes = unidadesCatalogo.get(u.placa), campos = camposCambiados(antes, u)
+    const oficial = JSON.stringify([antes?.consulta, antes?.amt]) !== JSON.stringify([u.consulta, u.amt]) // el servidor volvió a consultar
     unidadesCatalogo.set(u.placa, u)
     setVersionCatalogo((x) => x + 1)
-    if (!campos.size) return
+    if (!campos.size && !oficial) return
     if (unidadAlHistorial(u, campos)) setHistorial(almacen.historial())
     if (u.placa !== placaActual.current) return
-    const c = filtrarCambios(cambiosParaVehiculo(vActual.current, origenesActuales.current, u), campos)
-    if (!c) return
-    const nv = { ...vActual.current, ...c.v }, no = { ...origenesActuales.current, ...c.o }
+    const al = conOficial(vActual.current, origenesActuales.current, u)
+    const c = filtrarCambios(cambiosParaVehiculo(al.v, al.o, u), campos)
+    if (!c && !al.cambio) return
+    const nv = { ...al.v, ...c?.v }, no = { ...al.o, ...c?.o }
     vActual.current = nv; origenesActuales.current = no
     setV(nv); setOrigenes(no)
   }
@@ -529,6 +531,7 @@ export default function App() {
     // Con placa del catálogo, lo compartido (precio, estado, datos) se toma del catálogo al abrir: la copia guardada puede ser vieja
     let v0 = migrar(p.vehiculo, VEHICULO_VACIO, (c) => p.origenes?.[c] === 'manual'), o0 = p.origenes
     const enCatalogo = p.placa ? unidadesCatalogo.get(normalizarPlaca(p.placa)) : undefined
+    if (enCatalogo) { const al = conOficial(v0, o0 ?? {}, enCatalogo); v0 = al.v; o0 = al.o }
     const delCatalogo = enCatalogo && cambiosParaVehiculo(v0, o0, enCatalogo)
     if (delCatalogo) { v0 = { ...v0, ...delCatalogo.v }; o0 = { ...o0, ...delCatalogo.o } }
     setTexto(p.texto); setV(v0); setOrigenes(o0); setGenerado(true); setIdPublicacion(p.id)

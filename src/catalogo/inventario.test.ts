@@ -95,7 +95,7 @@ describe('catálogo: motos y carros', () => {
 describe('catálogo: ficha, cuentas y razones', () => {
   it('ficha técnica con datos del SRI, códigos del modelo en mayúsculas y lo que escribió el vendedor', () => {
     const f = fichaDe(unidad({ kilometraje: '185000', color: 'Rojo' }))
-    expect([f.marca, f.modelo, f.anio]).toEqual(['Chevrolet', 'Corsa 5P A/C 1.4L', '2002'])
+    expect([f.marca, f.modelo, f.anio]).toEqual(['Chevrolet', 'Corsa', '2002'])
     expect(Object.fromEntries(f.datos)).toMatchObject({ Cilindraje: '1.4 L', Kilometraje: '185.000 km', Color: 'Rojo', 'País de origen': 'Colombia', 'Matrícula pagada hasta': '2025' })
     expect(f.datos.every(([, v]) => v)).toBe(true) // sin casillas vacías
   })
@@ -148,7 +148,7 @@ describe('catálogo: elegir y enviar', () => {
     const t = textoWhatsApp(lista.slice(0, 2), { telefono: '098 765 4321' }, 'Mi Negocio')
     expect(t).toContain('*MI NEGOCIO*')
     expect(t).toContain('1. Mitsubishi Galant 1995 — *$2.550* · sin valores pendientes')
-    expect(t).toContain('2. Chevrolet Corsa 5P A/C 1.4L 2002 — *$3.990* + $121,63 de valores pendientes en el SRI')
+    expect(t).toContain('2. Chevrolet Corsa 2002 — *$3.990* + $121,63 de valores pendientes en el SRI')
     expect(t).toContain('📞 098 765 4321')
   })
   it('trae del historial solo las publicaciones con placa y precio, sin repetir ni vendidas', () => {

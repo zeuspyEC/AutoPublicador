@@ -2,7 +2,7 @@
 // comparten precio, precio anterior, kilometraje, color, versión, transmisión, combustible, negociable, puntos a favor y
 // las correcciones de la ficha (cilindraje, marca, modelo…). Lo que se edita en uno aparece al instante en el otro.
 // Estas funciones solo calculan qué cambia (nada si ya son iguales), así la sincronización nunca entra en un bucle.
-import { MAPA_MANUAL, type CampoManual, type Unidad } from '../catalogo/inventario'
+import { MAPA_MANUAL, versionDe, type CampoManual, type Unidad } from '../catalogo/inventario'
 import type { Origen, Origenes, Vehiculo } from './tipos'
 
 /** Al cambiar el precio: si bajó respecto al precio con el que se empezó a editar (el publicado), ese queda como «antes». 0 = sin precio anterior. */
@@ -21,6 +21,7 @@ export const motorDeCilindraje = (s: string) => {
   const t = s.trim().replace(',', '.')
   if (/cc$/i.test(t.replace(/[\s.]/g, ''))) return t.replace(/\s*c\.?c\.?$/i, ' cc')
   const n = +t.replace(/\s*(l|lts?|litros?)$/i, '')
+  if (n >= 50 && n < 600) return `${n} cc` // una moto: «370» son centímetros cúbicos, no litros
   return n >= 600 ? (Math.round(n / 100) / 10).toFixed(1) : n > 0 ? String(n % 1 ? n : n.toFixed(1)) : t
 }
 const mismoCilindraje = (a: string, b: string) => motorDeCilindraje(a) === motorDeCilindraje(b)
@@ -58,7 +59,10 @@ export function cambiosParaVehiculo(v: Vehiculo, o: Origenes, u: Unidad, soloVac
   if (u.precio > 0 && u.precio !== precioTexto && (!soloVacios || !precioTexto)) poner('precio', String(u.precio))
   const ant = soloVacios && precioTexto && precioTexto < u.precio ? u.precio : u.precioAnterior ?? 0
   if (ant !== (+v.precioAnterior || 0) && !(soloVacios && v.precioAnterior) && o.precioAnterior !== 'manual') poner('precioAnterior', ant ? String(ant) : '')
-  for (const k of DIRECTOS) if (u[k] && u[k] !== v[k] && (!soloVacios || !v[k])) poner(k, u[k] as Vehiculo[typeof k])
+  for (const k of DIRECTOS) {
+    const valor = k === 'version' ? u.version && versionDe(u) : u[k] // la misma que muestra el catálogo
+    if (valor && valor !== v[k] && (!soloVacios || !v[k])) poner(k, valor as Vehiculo[typeof k])
+  }
   if (!soloVacios && u.negociable !== v.negociable) poner('negociable', u.negociable)
   const destacados = lineas(u.destacados)
   if (destacados.join('\n') !== v.etiquetas.join('\n') && (!soloVacios || !v.etiquetas.length) && (destacados.length || o.etiquetas === 'catalogo')) poner('etiquetas', destacados)

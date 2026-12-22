@@ -3,7 +3,7 @@
 // nunca datos del propietario. Si el navegador no puede consultar el SRI directamente (CORS o servicio caído),
 // el vendedor abre la consulta en el SRI y pega el resultado: se interpreta igual (JSON o texto).
 import { analizar } from '../dominio/analizador'
-import { ALIAS_MARCA, MODELOS } from '../dominio/catalogo'
+import { ALIAS_MARCA, MODELOS, VERSIONES } from '../dominio/catalogo'
 import { cilindrajeDesdeIacv, litros, type LineaIacv } from '../dominio/impuestoAmbiental'
 import type { Hallazgo, Investigacion } from './investigador'
 import { clavePara, SERVIDOR_PLACAS } from './servidorPropio'
@@ -215,6 +215,24 @@ function conCodigo(modelo: string, marca: string, descripcion: string, anio?: un
   return nombre?.toLowerCase() === modelo.toLowerCase() && /^\d{3}$/.test(codigo ?? '') && codigo !== String(anio) ? `${modelo} ${codigo}` : modelo
 }
 
+/** Lo que en la descripción oficial tiene su propio campo (motor, puertas, caja, tracción, aire, carrocería): no es versión. */
+const CON_CAMPO = /^(\d[.,]\d+[LI]?|\d{3,4}CC|\d(P|DR)|A\/?C|ABS|TM|TA|T\/M|T\/A|M\/T|A\/T|MT|AT|CVT|[24]X[24]|[24]WD|AWD|SED[AÁ]N|HATCHBACK|SUV|VAN|CAMIONETA)$/i
+/** El resto de la descripción oficial, en su orden y sin perder nada: «BREAK 306 XR 1.6» (306) → «Break XR»; «ACCENT VERNA FL
+ *  4DR 1.6» (Accent) → «Verna FL». Es la única lectura: la usan los títulos, el catálogo, el PDF, la feria y las fotos con precio. */
+export function versionDeDescripcion(descripcion: string, modelo: string, anio?: string): string {
+  const letras = [...modelo.replace(/[\s-]/g, '')].map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]?')
+  const sinModelo = letras ? descripcion.replace(new RegExp(`(^|\\s)${letras}(?=\\s|$)`, 'i'), ' ') : descripcion
+  // El modelo se escribió distinto («ALEGRO» → Allegro): es la primera palabra
+  const palabras = (sinModelo === descripcion && modelo ? descripcion.trim().replace(/^\S+/, '') : sinModelo).split(/\s+/).filter(Boolean)
+  return palabras.filter((w) => !CON_CAMPO.test(w) && w !== anio).slice(0, 4)
+    .map((w) => VERSIONES.find((v) => v.toLowerCase() === w.toLowerCase()) ?? (w.length <= 3 || /\d/.test(w) ? w.toUpperCase() : titulo(w))).join(' ')
+}
+/** Modelo y versión sin palabras repetidas («306 Break» escrito a mano + «Break XR» oficial → «XR»). */
+export function versionSinRepetir(modelo: string, version: string): string {
+  const ya = new Set(modelo.toLowerCase().split(/\s+/))
+  return version.split(/\s+/).filter((w) => w && !ya.has(w.toLowerCase())).join(' ')
+}
+
 /** Convierte la respuesta del SRI en hallazgos aplicables (fuente: SRI) y avisos para el vendedor. */
 export function interpretarSri(placa: string, crudo: BaseSri, rubros: RubroSri[], pagos: PagoSri[] = [], registrada = placa, extra: ExtraSri = {}): Investigacion {
   const base = normalizarBase(crudo as Record<string, unknown>)
@@ -225,14 +243,15 @@ export function interpretarSri(placa: string, crudo: BaseSri, rubros: RubroSri[]
     if (valor) h.push({ campo, etiqueta, valor, opciones: opcion ? [opcion] : undefined, fuente })
   }
   const marcaSri = (base.descripcionMarca ?? '').trim()
-  const marca = ALIAS_MARCA[marcaSri.toLowerCase()] ?? titulo(marcaSri)
+  const marca = ALIAS_MARCA[marcaSri.toLowerCase()] ?? (/^[A-Z]{2,3}$/.test(marcaSri) ? marcaSri : titulo(marcaSri)) // «GMC», «BMW»
   // El modelo del SRI suele traer versión y datos: «AVEO FAMILY AC 1.5 4P 4X2 TM» → se analiza igual que un texto libre
   const a = analizar(`${marca} ${base.descripcionModelo ?? ''}`).vehiculo
   const modelo = a.modelo ? conCodigo(a.modelo, marca, base.descripcionModelo ?? '', base.anioAuto) : modeloDeDescripcion(base.descripcionModelo ?? '')
   add('marca', 'Marca', marca, marca)
   add('modelo', 'Modelo (SRI)', modeloLegible(base.descripcionModelo), modelo)
-  if (a.version) add('version', 'Versión', a.version, a.version)
   const anio = String(base.anioAuto ?? '').match(/\d{4}/)?.[0]
+  const version = versionDeDescripcion(base.descripcionModelo ?? '', modelo, anio)
+  if (version) add('version', 'Versión', version, version)
   add('anio', 'Año', anio, anio)
   const cc = +String(base.cilindraje ?? '').replace(/\D/g, '')
   const esMoto = /MOTO|CUADR|TRICI/i.test(base.nombreClase ?? '') || placaDeMoto(registrada)

@@ -4,7 +4,7 @@
 import { ALIAS_MARCA } from '../dominio/catalogo'
 import { COMBUSTIBLE_MOTO, PLACA_MOTO, TIPO_MOTO } from '../dominio/tipos'
 import type { Publicacion } from '../servicios/almacen'
-import { normalizarPlaca, placaValida } from '../servicios/placa'
+import { normalizarPlaca, placaValida, versionSinRepetir } from '../servicios/placa'
 import { titulo } from '../placas/consulta'
 import { estadoRtv, fecha, fuentesConDatos, interpretacion, kilometraje, resumenRtv, tipoAmt, NOMBRE_FUENTE, nivelDeVerificacion, valoresPendientes, deudasSinConfirmar, type AmtConsulta, type Fuente, type RespuestaConsulta } from '../placas/informe'
 import { dinero, km as kmTexto, plano, precio } from '../dominio/formato' // km: aquí «km» es una variable local
@@ -189,6 +189,7 @@ export function alertasDe(u: Unidad): string[] {
   const deuda = u.consulta?.sri.encontrada ? valoresPendientes(u.consulta.sri).total : 0
   if (u.deudaAnterior && deuda > u.deudaAnterior.total)
     a.push(`La deuda en el SRI subió de ${dinero(u.deudaAnterior.total)} a ${dinero(deuda)} (visto el ${fecha(u.deudaAnterior.hasta)} en la actualización diaria).`)
+  for (const d of diferenciasDe(u)) a.push(`${d.nombre}: escribiste «${d.tuyo}» y la fuente oficial dice «${d.oficial}». Se usa lo tuyo en todas partes; si prefieres la oficial, toca «Oficial» junto a ese dato.`)
   const km = +u.kilometraje.replace(/\D/g, '')
   if (km && k.ultima && km < k.ultima.km) a.push(`Escribiste ${kmTexto(km)}, pero la revisión técnica de ${fecha(k.ultima.fecha)} registró ${kmTexto(k.ultima.km)}.`)
   return a
@@ -220,6 +221,7 @@ export const MAPA_MANUAL: [CampoManual, 'marca' | 'modelo' | 'anio' | 'motor' | 
 export interface Ficha {
   marca: string
   modelo: string
+  version: string
   anio: string
   moto: boolean // moto, cuadrón o tricimoto: cilindraje en cc, sin puertas ni tracción
   datos: [string, string][] // ficha técnica en orden, solo lo que hay
@@ -242,7 +244,7 @@ export function oficialesDe(u: Unidad): Record<CampoManual, string> {
   const q = u.amt?.encontrada ? u.amt.vehiculo : undefined
   return {
     marca: ALIAS_MARCA[marcaCruda.toLowerCase()] ?? titulo(marcaCruda),
-    modelo: titulo(b.descripcionModelo ?? t?.modelo ?? ''),
+    modelo: de('modelo') || titulo(t?.modelo ?? ''), // la misma lectura que usan los títulos (RC-37)
     anio: String(b.anioAuto ?? t?.anio ?? '').match(/\d{4}/)?.[0] ?? '',
     cilindraje: !motor ? '' : /cc/i.test(motor) ? motor : `${motor} L`,
     carroceria: de('carroceria') || tipoAmt(q?.tipo, q?.subtipo).clase,
@@ -250,6 +252,30 @@ export function oficialesDe(u: Unidad): Record<CampoManual, string> {
     traccion: de('traccion'),
     pais: titulo(b.descripcionPais),
   }
+}
+
+/** La versión: la que escribió el vendedor o, si no hay o la oficial dice lo mismo y algo más («CS» y «Steed CS»), la oficial:
+ *  gana la más completa. Sin repetir palabras del modelo. */
+export function versionDe(u: Unidad, modelo = valorFicha(u, 'modelo')): string {
+  const oficial = datoInterpretado(u.consulta)('version'), palabras = plano(oficial).split(/\s+/)
+  return versionSinRepetir(modelo, plano(u.version).split(/\s+/).filter(Boolean).every((w) => palabras.includes(w)) ? oficial : u.version.trim())
+}
+
+/** El kilometraje de la revisión técnica, solo si es creíble: si alguna vez bajó no se muestra (a nadie: ni PDF ni títulos). */
+export function odometroDe(u: Unidad) {
+  const k = kilometraje(u.amt)
+  return k.retrocesos.length ? undefined : k.ultima
+}
+
+/** Lo que escribió el vendedor y no coincide con la fuente oficial: vale lo suyo, pero se le muestra para que lo revise. */
+export function diferenciasDe(u: Unidad): { nombre: string; tuyo: string; oficial: string }[] {
+  const o = oficialesDe(u), igual = (s: string) => plano(s).replace(/[^a-z0-9]/g, '')
+  return CAMPOS_MANUALES.filter((x) => x.campo !== 'carroceria').flatMap((x) => { // la oficial es genérica («Automóvil liviano»)
+    const tuyo = u.manual?.[x.campo]?.trim() ? valorFicha(u, x.campo, o) : '', oficial = o[x.campo]
+    if (!tuyo || !oficial) return []
+    const a = igual(tuyo), b = igual(oficial)
+    return a === b || (x.campo === 'modelo' && (a.includes(b) || b.includes(a))) ? [] : [{ nombre: x.nombre, tuyo, oficial }]
+  })
 }
 
 /** Valor final de un dato corregible: lo escrito por el vendedor manda; si no escribió nada, el de las fuentes. */
@@ -266,7 +292,7 @@ export function faltantesDe(u: Unidad): string[] {
   const o = oficialesDe(u)
   const falta: string[] = []
   for (const c of CAMPOS_MANUALES.filter((x) => ['marca', 'modelo', 'anio', 'cilindraje', 'carroceria'].includes(x.campo))) if (!valorFicha(u, c.campo, o)) falta.push(c.nombre.toLowerCase())
-  if (!u.kilometraje && !kilometraje(u.amt).ultima) falta.push('kilometraje')
+  if (!u.kilometraje && !odometroDe(u)) falta.push('kilometraje')
   if (!esMoto(u, o)) { // una moto con placa es a gasolina y su caja no se pregunta
     if (!u.transmision) falta.push('transmisión')
     if (!u.combustible) falta.push('combustible')
@@ -282,16 +308,16 @@ export function fichaDe(u: Unidad): Ficha {
   const o = oficialesDe(u)
   const val = (c: CampoManual) => valorFicha(u, c, o)
   const de = datoInterpretado(r)
-  const marca = val('marca'), modelo = val('modelo'), anio = val('anio')
+  const marca = val('marca'), modelo = val('modelo'), anio = val('anio'), version = versionDe(u, modelo)
   const km = u.kilometraje.replace(/\D/g, '')
-  const odometro = kilometraje(u.amt).ultima // el de la última revisión técnica, si el vendedor no escribió otro
+  const odometro = odometroDe(u) // el de la última revisión técnica, si el vendedor no escribió otro
   const pagado = String(b.ultimoAnioPagado ?? '').match(/\d{4}/)?.[0] ?? ''
   const rev = ultimaRevision(u)
   const rt = resumenRtv(u.amt)
-  const uso = kilometraje(u.amt).porAnio
+  const uso = odometro ? kilometraje(u.amt).porAnio : null
   const moto = esMoto(u, o)
   const datos: [string, string][] = [
-    ['Marca', marca], ['Modelo', modelo], ['Versión', u.version], ['Año', anio], ['Cilindraje', val('cilindraje')],
+    ['Marca', marca], ['Modelo', modelo], ['Versión', version], ['Año', anio], ['Cilindraje', val('cilindraje')],
     ['Kilometraje', km ? kmTexto(+km) : odometro ? `${kmTexto(odometro.km)} (RTV ${odometro.fecha.slice(5, 7)}/${odometro.fecha.slice(0, 4)})` : ''],
     ['Transmisión', moto ? '' : u.transmision || de('transmision')], ['Combustible', u.combustible || (moto ? COMBUSTIBLE_MOTO : '')], ['Color', u.color || de('color')], ['Matrícula pagada hasta', pagado],
     ['Revisión técnica', rev ? `${estadoRtv(rev.estado)} · ${fecha(rev.fecha)}` : ''], ['RTV vigente hasta', rt?.vigenteHasta ? fecha(rt.vigenteHasta) : ''],
@@ -302,7 +328,7 @@ export function fichaDe(u: Unidad): Ficha {
     // Tal como los entrega la AMT (la fuente oficial solo muestra el inicio y el final): el cliente los compara con el vehículo
     ['Chasis (AMT)', u.amt?.encontrada ? u.amt.vehiculo?.chasis ?? '' : ''], ['Motor n.º (AMT)', u.amt?.encontrada ? u.amt.vehiculo?.motor ?? '' : ''],
   ]
-  return { marca, modelo, anio, moto, datos: datos.filter(([, v]) => v) }
+  return { marca, modelo, version, anio, moto, datos: datos.filter(([, v]) => v) }
 }
 
 export interface Cuentas {
@@ -368,7 +394,7 @@ export function filtrar(lista: Unidad[], f: Filtro): Unidad[] {
     const ficha = fichaDe(u)
     if (f.anioDesde && +(ficha.anio || 0) < +f.anioDesde) return false
     if (f.sinDeudas) { const c = cuentasDe(u); if (c.pendientes > 0 || !c.consultado || c.sinConfirmar) return false } // solo lo confirmado
-    const texto = plano(`${u.placa} ${ficha.marca} ${ficha.modelo} ${ficha.anio} ${u.version} ${u.color}`)
+    const texto = plano(`${u.placa} ${ficha.marca} ${ficha.modelo} ${ficha.version} ${ficha.anio} ${u.color}`)
     return palabras.every((p) => texto.includes(p))
   })
 }
@@ -382,14 +408,14 @@ export const ordenar = (lista: Unidad[], por: Orden) => [...lista].sort((a, b) =
 })
 
 
-export const nombreCorto = (u: Unidad) => { const f = fichaDe(u); return [f.marca, f.modelo, f.anio].filter(Boolean).join(' ') || u.placa }
+export const nombreCorto = (u: Unidad) => { const f = fichaDe(u); return [f.marca, f.modelo, f.version, f.anio].filter(Boolean).join(' ') || u.placa }
 
 /** Un vehículo para la «Feria de vehículos» (publicación general): nombre, motor, año y precio, sin la placa. */
 export function itemFeria(u: Unidad): ItemFeria {
   const o = oficialesDe(u), f = fichaDe(u)
   const carroceria = valorFicha(u, 'carroceria', o)
   return {
-    nombre: [f.marca, f.modelo, u.version].filter(Boolean).join(' ') || 'Vehículo', motor: valorFicha(u, 'cilindraje', o), anio: f.anio,
+    nombre: [f.marca, f.modelo, f.version].filter(Boolean).join(' ') || 'Vehículo', motor: valorFicha(u, 'cilindraje', o), anio: f.anio,
     precio: u.precio, precioAnterior: u.precioAnterior, negociable: u.negociable,
     tipo: f.moto ? 'moto' : /camioneta|pick ?up|doble cabina|cabina simple/i.test(carroceria) ? 'camioneta' : 'carro',
   }

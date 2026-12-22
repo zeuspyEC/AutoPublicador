@@ -45,7 +45,7 @@ function Hoja({ clase, n, total, contacto, fecha, children, sinPie, mensaje }: {
  * y que vino por SU catálogo (la dirección del patio no sale en el PDF: se da por WhatsApp al agendar la visita). */
 export function mensajeVehiculo(u: Unidad, numero: number): string {
   const f = fichaDe(u)
-  const nombre = [f.marca, f.modelo, f.anio].filter(Boolean).join(' ')
+  const nombre = [f.marca, f.modelo, f.version, f.anio].filter(Boolean).join(' ')
   return `Hola, vi en el catálogo el vehículo ${String(numero).padStart(2, '0')}${nombre ? `, ${nombre}` : ''} (placa ${u.placa}), y me interesa. ¿Cuándo puedo ir a verlo?`
 }
 
@@ -125,7 +125,7 @@ function TablaIndice({ unidades, indice }: { unidades: Unidad[]; indice: number[
           return (
             <tr key={u.placa}>
               <td className="h-num">{String(i + 1).padStart(2, '0')}</td>
-              <td>{f.marca || f.modelo ? <><strong>{f.marca}</strong> {f.modelo}</> : <>Placa <strong>{u.placa}</strong></>}</td>
+              <td>{f.marca || f.modelo ? <><strong>{f.marca}</strong> {f.modelo} {f.version}</> : <>Placa <strong>{u.placa}</strong></>}</td>
               <td>{f.anio}</td>
               <td>{cc}</td>
               <td className="num">{(u.precioAnterior ?? 0) > u.precio && u.precio > 0 && <s>{precio(u.precioAnterior!)}</s>}<strong>{precioVenta(u.precio)}</strong></td>
@@ -199,7 +199,7 @@ export function HojaVehiculo({ u, foto, numero, n, total, comun, masFotos = 0 }:
           <div className="h-heroe-datos">
             <p className="h-marca">{f.marca}</p>
             <h2 className="h-modelo">{f.modelo || u.placa}</h2>
-            {u.version && <p className="h-version">{u.version}</p>}
+            {f.version && <p className="h-version">{f.version}</p>}
             <div className="h-chips">
               {f.anio && <span>{f.anio}</span>}
               {chip('Cilindraje') && <span>{chip('Cilindraje')}</span>}
@@ -275,13 +275,13 @@ export function HojaGaleria({ u, fotos, numero, n, total, comun }: { u: Unidad; 
   const sobran = fotos.length - lista.length
   return (
     <Hoja clase="h-ficha h-galeria" n={n} total={total} contacto={comun.contacto} fecha={comun.fecha} mensaje={mensajeVehiculo(u, numero)}>
-      <Cabecera contacto={comun.contacto} titulo="Fotos del vehículo" subtitulo={`${[f.marca, f.modelo, f.anio].filter(Boolean).join(' ')} · vehículo ${String(numero).padStart(2, '0')}`} placa={u.placa} />
+      <Cabecera contacto={comun.contacto} titulo="Fotos del vehículo" subtitulo={`${[f.marca, f.modelo, f.version, f.anio].filter(Boolean).join(' ')} · vehículo ${String(numero).padStart(2, '0')}`} placa={u.placa} />
       <div className="h-cuerpo">
         <div className={`h-fotos g${lista.length}`}>
           {lista.map((x, i) => <figure key={x.id}><FotoServidor src={x.url} alt={`Foto ${i + 2} de ${f.marca} ${f.modelo}`} lado="medir" escala={CALIDAD.escala} encuadre={x.encuadre} ancho={x.ancho} alto={x.alto} /></figure>)}
         </div>
         <div className="h-galeria-pie">
-          <div><small>{f.marca} {f.modelo} {f.anio}</small><strong className={u.precio > 0 ? undefined : 'pendiente'}>{precioVenta(u.precio)}</strong></div>
+          <div><small>{f.marca} {f.modelo} {f.version} {f.anio}</small><strong className={u.precio > 0 ? undefined : 'pendiente'}>{precioVenta(u.precio)}</strong></div>
           <p data-enlace={whatsappCon(comun.contacto, mensajeVehiculo(u, numero))}>¿Te gusta? <b>Escríbeme por WhatsApp</b> para agendar tu visita y prueba de manejo, o pide {sobran === 1 ? 'la otra foto' : sobran > 1 ? `las otras ${sobran} fotos` : 'más fotos'} y un video.</p>
         </div>
       </div>
