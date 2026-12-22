@@ -33,19 +33,18 @@ describe('cada dato se refleja al ponerlo y al quitarlo', () => {
 describe('un retoque en cualquier línea no deja datos viejos', () => {
   const a = { ...analizar('Chevrolet Corsa 1.4 2002 manual rojo 3990 negociable techo').vehiculo }
   const cambios: [string, Vehiculo, Perfil][] = [['teléfono y nombre', a, { ...perfil, nombre: 'Otra Persona', telefono: '0991112233' }], ['precio', { ...a, precio: '4100' }, perfil], ['color', { ...a, color: '' }, perfil], ['negociable', { ...a, negociable: false }, perfil], ['cambio', { ...a, recibeCambio: false }, perfil], ['modelo', { ...a, modelo: 'Vitara' }, perfil], ['equipo', { ...a, equipamiento: [] }, perfil]]
-  for (const [n, v2, p2] of cambios) it(n, () => {
-    for (const d of descripciones(c(a))) {
-      const nuevo = descripciones(c(v2, p2)).find((x) => x.id === d.id)!.texto
-      const palabras = new Set(nuevo.split(/\s+/)), viejas = [...new Set(d.texto.split(/\s+/))].filter((x) => !palabras.has(x) && /\w/.test(x))
-      d.texto.split('\n').forEach((l, i, ls) => {
-        if (!l) return
-        const texto = ls.map((x, j) => (j === i ? x + ' QQQ' : x)).join('\n')
-        const r = publicacionVigente(c(v2, p2), { ...SELECCION_VACIA, descId: d.id, retoques: { [`d:${d.id}`]: { base: d.texto, texto } } }).descripcion.split(/\s+/)
-        // Las mismas palabras de siempre, comparadas de una vez: un «expect» por palabra tardaba más de 5 s con la PC ocupada
-        const hay = new Set(r)
-        expect({ quedan: viejas.filter((w) => hay.has(w)), faltan: [...palabras].filter((w) => w && !hay.has(w)) }, `${d.id} línea ${i}`).toEqual({ quedan: [], faltan: [] })
-      })
-    }
+  // Una prueba por cambio y plantilla: juntas tardaban 2 a 3 s cada una y con la PC ocupada pasaban del límite de 5 s
+  for (const [n, v2, p2] of cambios) for (const d of descripciones(c(a))) it(`${n} · ${d.id}`, () => {
+    const nuevo = descripciones(c(v2, p2)).find((x) => x.id === d.id)!.texto
+    const palabras = new Set(nuevo.split(/\s+/)), viejas = [...new Set(d.texto.split(/\s+/))].filter((x) => !palabras.has(x) && /\w/.test(x))
+    d.texto.split('\n').forEach((l, i, ls) => {
+      if (!l) return
+      const texto = ls.map((x, j) => (j === i ? x + ' QQQ' : x)).join('\n')
+      const r = publicacionVigente(c(v2, p2), { ...SELECCION_VACIA, descId: d.id, retoques: { [`d:${d.id}`]: { base: d.texto, texto } } }).descripcion.split(/\s+/)
+      // Las mismas palabras de siempre, comparadas de una vez (un «expect» por palabra es mucho más lento)
+      const hay = new Set(r)
+      expect({ quedan: viejas.filter((w) => hay.has(w)), faltan: [...palabras].filter((w) => w && !hay.has(w)) }, `${d.id} línea ${i}`).toEqual({ quedan: [], faltan: [] })
+    })
   })
 })
 
