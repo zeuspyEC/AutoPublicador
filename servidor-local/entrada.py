@@ -186,6 +186,25 @@ def anotar_carpeta(db: sqlite3.Connection, carpeta: str, placa: str, detalle: st
     db.commit()
 
 
+def reevaluar_en_espera(db: sqlite3.Connection, base: Path, version: int, decidir: Callable[[dict], tuple[str | None, str]]) -> list[str]:
+    """Al arrancar: las carpetas que esperaban la placa se vuelven a decidir, porque la regla pudo mejorar con la versión nueva.
+    Con lo ya leído no se lee nada otra vez, y al decidirse aquí sus fotos entran juntas y en orden (la portada, primera).
+    Si falta leer alguna (lector de otra versión), vuelven a entrar todas. Devuelve las carpetas decididas."""
+    decididas = []
+    for carpeta in sorted({r.split("/")[0] for (r,) in db.execute("SELECT ruta FROM recepciones WHERE estado='buscando'") if "/" in r}):
+        en_disco = fotos_en_disco(base, carpeta)
+        leidas = {r: v for r, v in lecturas_de_carpeta(db, carpeta, version).items() if r in en_disco}
+        if en_disco - set(leidas):
+            db.execute("DELETE FROM recepciones WHERE estado='buscando' AND ruta LIKE ? ESCAPE '\\'", (_en_carpeta(carpeta),))
+            db.commit()
+            continue
+        placa, por_que = decidir(leidas) if leidas else (None, "")
+        if placa:
+            anotar_carpeta(db, carpeta, placa, por_que)
+            decididas.append(carpeta)
+    return decididas
+
+
 def _en_carpeta(carpeta: str) -> str:
     return re.sub(r"([%_\\])", r"\\\1", carpeta) + "/%"
 

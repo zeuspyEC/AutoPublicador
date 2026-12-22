@@ -6,7 +6,8 @@ placa». Dos modelos pequeños en ONNX, los dos con licencia MIT, del mismo auto
   · lector CCT-S v2 global (fast-plate-ocr; 5,3 MB): las letras y números de la placa recortada.
 Corren con lo que el teléfono-servidor ya tiene (numpy, Pillow y ONNX Runtime): sin OpenCV ni servicios externos.
 
-Una placa se da por buena SOLO si sale en 2 fotos o más de la misma carpeta (pedido del dueño) y le gana a cualquier otra.
+Una placa se da por buena SOLO si sale en 2 fotos o más de la misma carpeta (pedido del dueño) y le gana a cualquier otra;
+al menos una de esas lecturas tiene que ser segura (CONF_MIN) y las demás pueden confirmarla (CONF_CONFIRMA).
 En las fotos del patio salen otros carros, así que de cada foto cuenta solo la placa más grande, si es lo bastante grande
 (el carro principal, no los del fondo) y si se leyó con confianza en cada carácter. Medido con las 428 fotos reales de los
 35 vehículos del catálogo (2026-12-20): 32 bien, 0 mal y 3 sin decidir (2 motos y una sin placa visible); con 2 a 12 fotos
@@ -37,6 +38,10 @@ LADO_MAX = 2048  # la foto se reduce a esto antes de buscar: la placa del carro 
 # carros del patio: área mediana 1,0 ‰ o no son la más grande de la foto.
 AREA_MIN = 1.5  # ‰ de la foto
 CONF_MIN = 0.9  # la del carácter menos seguro
+# Una segunda foto puede CONFIRMAR una placa ya leída con CONF_MIN aunque se lea algo peor (carro de lado). Medido con las 443
+# fotos reales de 36 vehículos (2026-12-22) y 50 000 carpetas al azar: con 0,8, 0 equivocadas; con 0,7 ya salen
+# (un número leído de más, F por E, I por T). No bajar sin volver a medir.
+CONF_CONFIRMA = 0.8
 FOTOS_MIN = 2
 
 PATRON = re.compile(r"[A-Z]{3}\d{3,4}|[A-Z]{2}\d{3}[A-Z]")  # el mismo formato que placa_valida() del servidor
@@ -109,9 +114,9 @@ class Lector:
         return lecturas
 
 
-def placa_de_lectura(lectura: dict) -> str | None:
+def placa_de_lectura(lectura: dict, minima: float = CONF_MIN) -> str | None:
     """La placa (canónica) de una lectura si cuenta: la más grande de su foto, de buen tamaño, segura y con formato válido."""
-    if not lectura.get("mayor") or lectura.get("area", 0) < AREA_MIN or lectura.get("confianza", 0) < CONF_MIN:
+    if not lectura.get("mayor") or lectura.get("area", 0) < AREA_MIN or lectura.get("confianza", 0) < minima:
         return None
     texto = str(lectura.get("texto") or "")
     m = PATRON.fullmatch(texto) if len(texto) <= 8 else None
@@ -120,11 +125,21 @@ def placa_de_lectura(lectura: dict) -> str | None:
 
 def decidir(lecturas_por_foto: dict[str, list[dict]]) -> tuple[str | None, str]:
     """{foto: [lecturas]} de una carpeta → (placa o None, por qué). Buena solo si está en FOTOS_MIN fotos o más y en más
-    fotos que cualquier otra placa: ante un empate (otro carro del patio en tantas fotos como el propio) no se adivina."""
+    fotos que cualquier otra placa: ante un empate (otro carro del patio en tantas fotos como el propio) no se adivina.
+    Si con las lecturas seguras no alcanza, una segura se puede confirmar con otras de CONF_CONFIRMA o más."""
+    placa, por_que = _decidir_con(lecturas_por_foto, CONF_MIN)
+    if placa is None:
+        confirmada, motivo = _decidir_con(lecturas_por_foto, CONF_CONFIRMA)
+        if confirmada and any(placa_de_lectura(lec) == confirmada for lecturas in lecturas_por_foto.values() for lec in lecturas):
+            return confirmada, motivo
+    return placa, por_que
+
+
+def _decidir_con(lecturas_por_foto: dict[str, list[dict]], minima: float) -> tuple[str | None, str]:
     fotos: dict[str, set[str]] = defaultdict(set)
     for foto, lecturas in lecturas_por_foto.items():
         for lec in lecturas:
-            if p := placa_de_lectura(lec):
+            if p := placa_de_lectura(lec, minima):
                 fotos[p].add(foto)
     if not fotos:
         return None, f"no se leyó una placa clara en ninguna de las {len(lecturas_por_foto)} fotos"

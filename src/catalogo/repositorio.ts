@@ -52,6 +52,17 @@ export interface Automatizacion {
     problemas: { ruta: string; placa: string | null; estado: string; motivo: string; detalle: string | null; momento: string }[]
     ultimaRecibida: { momento: string; placa: string } | null }
 }
+/** Carpetas compartidas detenidas porque no se sabe de qué vehículo son, con el motivo. Las que se están leyendo o ya se
+ * decidieron no salen: se resuelven solas en segundos. El servidor manda lo más nuevo primero, y eso es lo que vale. */
+export function carpetasEnEspera(entrada: Automatizacion['entrada'] | undefined): { carpeta: string; motivo: string }[] {
+  const vistas = new Map<string, string>()
+  for (const p of entrada?.problemas ?? []) {
+    if ((p.estado !== 'buscando' && p.estado !== 'sin-placa') || !p.ruta.includes('/')) continue
+    const carpeta = p.ruta.split('/')[0]
+    if (!vistas.has(carpeta)) vistas.set(carpeta, (p.detalle || p.motivo).replace(/^Carpeta «.*?»: /, ''))
+  }
+  return [...vistas].filter(([, m]) => !/^(leyendo las fotos|placa [A-Z0-9]+ \()/.test(m)).map(([carpeta, motivo]) => ({ carpeta, motivo }))
+}
 /** El ZIP con las fotos listas para Marketplace de un vehículo (las pendientes no van). */
 export interface ZipMarketplace { blob: Blob; nombre: string; listas: number; pendientes: number }
 /** Dos teléfonos cambiaron el mismo dato: se elige campo por campo (nunca gana solo el último). */

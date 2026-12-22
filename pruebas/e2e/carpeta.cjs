@@ -43,7 +43,7 @@ async function fotoConPlaca(p, placa, escala) {
   const s = await servidorLocal(8796, { AP_MODELO_ENCUADRE: path.resolve(__dirname, '../../servidor-local/modelos/yolox_tiny.onnx'),
     AP_ACTUALIZAR_DIARIO: '0', AP_RELLENO: '0', AP_SEGMENTACION: '0', AP_DETECTOR_PERSONAS: '0', // como producción: sin los modelos que borran
     AP_MODELOS_PLACAS: path.resolve(__dirname, '../../servidor-local/modelos') }) // con el lector de placas, como en el S7
-  const { exigir, fallar, terminar } = comprobar('carpeta', 16)
+  const { exigir, fallar, terminar } = comprobar('carpeta', 17)
   const pedir = async (ruta) => (await fetch(s.base + ruta, { headers: { 'X-Clave': s.clave } }))
   const estado = async () => (await pedir('/catalogo/automatizacion')).json()
   const hasta = async (f, ms) => { const fin = Date.now() + ms; while (Date.now() < fin) { try { if (await f()) return true } catch { /* reiniciando */ } await new Promise((r) => setTimeout(r, 500)) } return false }
@@ -94,6 +94,8 @@ async function fotoConPlaca(p, placa, escala) {
     exigir(!e2.entrada.problemas.some((x) => x.ruta.startsWith('Toyota Corolla')), 'esa carpeta ya no figura como pendiente')
 
     await p.reload({ waitUntil: 'networkidle0' })
+    const detenidas = await p.waitForSelector('.carpetas-detenidas', { timeout: 15000 }).then((x) => x.evaluate((n) => n.textContent), () => '')
+    exigir(/sin placa/.test(detenidas) && !/Corolla|TST/.test(detenidas), `la carpeta que no entró se avisa a la vista, con el motivo, y solo esa (${detenidas.slice(0, 160)})`)
     const precios = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.item-resumen')].map((x) => [x.querySelector('.chapa')?.textContent ?? '', x.querySelector('.item-precio')?.textContent ?? ''])))
     exigir(/Precio pendiente/.test(Object.entries(precios).find(([k]) => /TST-?1111/.test(k))?.[1] ?? '') && /8\.500/.test(Object.entries(precios).find(([k]) => /TST-?2222/.test(k))?.[1] ?? ''),
       `sin precio en el nombre: «Precio pendiente», nunca «$0» (${JSON.stringify(precios)})`)

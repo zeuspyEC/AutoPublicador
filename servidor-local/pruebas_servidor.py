@@ -1183,6 +1183,12 @@ class Entrada(unittest.TestCase):
         self.assertIsNone(pf.decidir({"a": [lec("PBA1234")], "b": [lec("PBA1234")], "c": [lec("MRB0327")], "d": [lec("MRB0327")]})[0])
         # Lectura dudosa (algún carácter con poca confianza) o con otro formato: no cuenta
         self.assertIsNone(pf.decidir({"a": [lec("PBA1234", conf=0.7)], "b": [lec("PBA1234")]})[0])
+        # RC-39: una lectura segura se confirma con otra de 0,8 o más; dos dudosas, o una rival en tantas fotos, no bastan
+        self.assertEqual(pf.decidir({"a": [lec("PBA123", conf=0.999)], "b": [lec("PBA123", conf=0.852)], "c": [lec("PBA123", conf=0.66)]}),
+                         ("PBA0123", "leída en 2 de 3 fotos"))
+        self.assertIsNone(pf.decidir({"a": [lec("PBA1234", conf=0.85)], "b": [lec("PBA1234", conf=0.85)]})[0])
+        self.assertIsNone(pf.decidir({"a": [lec("PBA1234")], "b": [lec("PBA1234", conf=0.85)],
+                                      "c": [lec("MRB0327", conf=0.85)], "d": [lec("MRB0327", conf=0.85)]})[0])
         self.assertIsNone(pf.decidir({"a": [lec("ECUADOR")], "b": [lec("ECUADOR")]})[0])
         # Placa antigua de 3 números: «PRB220» y «PRB0220» son la misma; motos también
         self.assertEqual(pf.decidir({"a": [lec("PRB220")], "b": [lec("PRB0220")]})[0], "PRB0220")
@@ -1689,6 +1695,25 @@ class CarpetaSinPlaca(AioHTTPTestCase):
         self.assertEqual(await self.recibir_todo(), ["recibida"] * 3)
         self.assertEqual(alm.unidad("PDT0571")["precio"], 5800)
         self.assertEqual(L.leidas, 3)
+
+    async def test_al_arrancar_se_vuelve_a_decidir_lo_que_esperaba(self):
+        import entrada as en
+        import placas_foto as pf
+        L, alm = self.lector, self.app[s.CLAVE_APP]
+        reevaluar = lambda: en.reevaluar_en_espera(alm.db, self.entrada, pf.VERSION, pf.decidir)
+        self.poner("camioneta", "a.jpg", L.foto(1601))
+        self.poner("camioneta", "b.jpg", L.foto(1602, ("PBA1234", 4.0)))
+        self.assertEqual(await self.recibir_todo(), ["buscando"] * 2)
+        self.assertEqual(reevaluar(), [], "sigue sin saberse: sigue esperando")
+        self.assertEqual(await self.recibir_todo(), [])
+        # Como si la versión nueva diera por buena la otra foto
+        alm.db.execute("UPDATE lecturas_placa SET lecturas=? WHERE ruta='camioneta/a.jpg'",
+                       (json.dumps([{"texto": "PBA1234", "confianza": 0.85, "area": 4.0, "mayor": True}]),))
+        self.assertEqual(reevaluar(), ["camioneta"])
+        self.assertEqual(await self.recibir_todo(), ["recibida"] * 2)
+        self.assertEqual([f["ancho"] for f in alm.fotos("PBA1234")], [1601, 1602], "en orden: la portada es la primera")
+        self.assertEqual(L.leidas, 2, "sin volver a leer las fotos")
+        self.assertEqual(reevaluar(), [], "lo ya recibido no se toca")
 
     async def test_empate_entre_dos_placas_no_adivina(self):
         L, alm = self.lector, self.app[s.CLAVE_APP]

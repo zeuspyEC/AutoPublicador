@@ -29,7 +29,7 @@ import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbica
 import { entregarArchivo, esCatalogoGeneral, generarPdf, HOJA, hojaLista, nombrePdf, prepararHojas, prepararPdf, puedeEntregar } from './pdf'
 import { alternarEnMiPdf, paraMiPdf, useFotosFuera } from './miSeleccion'
 import { anotarSiEsFalla, anotarUso } from '../servicios/uso'
-import { crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type Datos as DatosCatalogo, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado, type Automatizacion, type ProgresoFoto, type Procesamiento, conProgreso, fotosDetenidas, resumenMarketplace } from './repositorio'
+import { carpetasEnEspera, crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type Datos as DatosCatalogo, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado, type Automatizacion, type ProgresoFoto, type Procesamiento, conProgreso, fotosDetenidas, resumenMarketplace } from './repositorio'
 import { migrarAlServidor, todoEnServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
 import { Datos } from './Datos'
@@ -200,6 +200,7 @@ export function Catalogo() {
       {c && esAdmin && <Vendedores c={c} />}
       {cola.conflictos.length > 0 && <Conflictos conflictos={cola.conflictos} repo={repo} />}
       {cola.noAceptados.length > 0 && <NoAceptados lista={cola.noAceptados} repo={repo} />}
+      {repo.tipo === 'servidor' && conexion === 'conectado' && <CarpetasDetenidas repo={repo} />}
       {repo.tipo === 'servidor' && esAdmin && configServidor() && <RevisionCatalogo c={configServidor()!} alCambiar={() => setRepo(crearRepositorio())} />}
       {/* key: si los datos cambian en AutoPublicador (otra pestaña), los campos se rehacen con lo nuevo al instante */}
       <DatosNegocio key={`${contacto.negocio}|${contacto.telefono}|${contacto.ubicacion}`} contacto={contacto} alCambiar={() => setContacto(leerContacto())} />
@@ -899,6 +900,26 @@ function MarcaMarketplace({ p }: { p: NonNullable<Foto['procesada']> }) {
 
 const segundos = (ms: number) => `${(ms / 1000).toLocaleString('es-EC', { maximumFractionDigits: ms < 1000 ? 2 : 1 })} s`
 
+/** Aviso a la vista: una carpeta compartida llegó, pero no se sabe de qué vehículo es (antes solo se veía al abrir «Fotos automáticas»). */
+function CarpetasDetenidas({ repo }: { repo: Repositorio }) {
+  const [lista, setLista] = useState<ReturnType<typeof carpetasEnEspera>>([])
+  useEffect(() => {
+    let vivo = true
+    const mirar = () => { if (!document.hidden) void repo.automatizacion?.().then((a) => { if (vivo) setLista(carpetasEnEspera(a.entrada)) }, () => {}) } // sin conexión ya avisa otro
+    mirar()
+    const reloj = window.setInterval(mirar, 60000)
+    document.addEventListener('visibilitychange', mirar)
+    return () => { vivo = false; clearInterval(reloj); document.removeEventListener('visibilitychange', mirar) }
+  }, [repo])
+  if (!lista.length) return null
+  return (
+    <div className="aviso carpetas-detenidas" role="status">
+      <strong>{lista.length === 1 ? 'Una carpeta compartida no entró al catálogo' : `${lista.length} carpetas compartidas no entraron al catálogo`}: falta saber la placa</strong>
+      <ul>{lista.map((x) => <li key={x.carpeta}><strong>{x.carpeta}</strong>: {x.motivo}</li>)}</ul>
+    </div>
+  )
+}
+
 /** La automatización del servidor: fotos que llegan solas desde la carpeta compartida y se preparan para Marketplace. */
 function AutomatizacionVista({ repo }: { repo: Repositorio }) {
   const [a, setA] = useState<Automatizacion | null>(null)
@@ -912,7 +933,7 @@ function AutomatizacionVista({ repo }: { repo: Repositorio }) {
   return (
     <details className="tarjeta automatizacion" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) cargar() }}>
       <summary>Fotos automáticas</summary>
-      <p className="ayuda">Las fotos que se dejan en la carpeta compartida (una carpeta por vehículo, con la placa en el nombre) llegan solas al catálogo, y el servidor prepara de cada foto una versión para Marketplace: encuadrada, sin gente alrededor y sin la ubicación. Las originales no se tocan.</p>
+      <p className="ayuda">Las fotos que se dejan en la carpeta compartida (una carpeta por vehículo; la placa se lee en las fotos o se pone en el nombre) llegan solas al catálogo, y el servidor prepara de cada foto una versión para Marketplace: encuadrada, sin gente alrededor y sin la ubicación. Las originales no se tocan.</p>
       {error && <p className="aviso" role="alert">{error}</p>}
       {a && (<>
         <p><strong>Carpeta compartida:</strong> {a.entrada.activa ? `activa · revisada ${hora(a.entrada.ultimaRevision)}` : 'no configurada (ver android/LEEME.md, «Carpeta compartida»)'}

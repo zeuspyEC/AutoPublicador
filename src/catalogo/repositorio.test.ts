@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { UNIDAD_VACIA, type Unidad } from './inventario'
-import { aplicarCambioFotos, camposDistintos, combinar, conProgreso, fotosDetenidas, type Procesamiento, resumenMarketplace, type Foto } from './repositorio'
+import { aplicarCambioFotos, camposDistintos, carpetasEnEspera, combinar, conProgreso, fotosDetenidas, type Procesamiento, resumenMarketplace, type Foto } from './repositorio'
 
 const u = (cambios: Partial<Unidad> = {}): Unidad => ({ ...UNIDAD_VACIA, placa: 'TST4567', precio: 5000, agregado: '2026-11-29T00:00:00Z', ...cambios })
 
@@ -106,5 +106,20 @@ describe('estado verdadero de la preparación de fotos', () => {
   it('sin conexión no inventa un estado; con un servidor anterior se comporta como antes', () => {
     expect(fotosDetenidas(null)?.titulo).toBe('Sin conexión')
     expect(fotosDetenidas(undefined)).toBeNull()
+  })
+})
+
+describe('carpetas compartidas detenidas', () => {
+  const p = (ruta: string, estado: string, detalle: string | null) => ({ ruta, placa: null, estado, motivo: 'motivo', detalle, momento: '' })
+  const entrada = (problemas: ReturnType<typeof p>[]) => ({ activa: true, ultimaRevision: null, ultimoError: null, cuentas: {}, problemas, ultimaRecibida: null })
+  it('una por carpeta, con el motivo más reciente; las que se están leyendo o ya se decidieron no salen', () => {
+    expect(carpetasEnEspera(entrada([
+      p('camioneta/b.jpg', 'buscando', 'Carpeta «camioneta»: la placa se leyó en 1 foto de 2 (hacen falta 2).'),
+      p('camioneta/a.jpg', 'buscando', 'Carpeta «camioneta»: leyendo las fotos (1 de 2)'),
+      p('leyendo/a.jpg', 'buscando', 'Carpeta «leyendo»: leyendo las fotos (1 de 9)'),
+      p('lista/a.jpg', 'buscando', 'Carpeta «lista»: placa PBA1234 (leída en 2 de 3 fotos)'),
+      p('PBA1234/x.heic', 'formato', 'HEIC no se puede leer aquí'),
+    ]))).toEqual([{ carpeta: 'camioneta', motivo: 'la placa se leyó en 1 foto de 2 (hacen falta 2).' }])
+    expect(carpetasEnEspera(undefined)).toEqual([])
   })
 })

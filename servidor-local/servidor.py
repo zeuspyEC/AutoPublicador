@@ -58,7 +58,7 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.17.0"
+VERSION = "1.17.1"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 11  # 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
@@ -2678,6 +2678,9 @@ async def placa_de_la_carpeta(app: web.Application, a: "ent.Archivo") -> tuple[s
 async def vigilar_entrada(app: web.Application, tarea: "tareas.TareaDeFondo"):
     """Cada 15 s mira la carpeta compartida y recibe lo que ya terminó de copiarse, en el orden en que se tomó."""
     vig, alm = app[CLAVE_VIGILANTE], app[CLAVE_APP]
+    if vig.activa():
+        for carpeta in ent.reevaluar_en_espera(alm.db, vig.carpeta, pf.VERSION, pf.decidir):
+            print(f"Carpeta compartida: «{carpeta}» esperaba la placa y ahora es {ent.placa_leida(alm.db, carpeta)}", flush=True)
     while True:
         tarea.sigue()
         try:
