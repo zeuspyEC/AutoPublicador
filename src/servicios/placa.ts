@@ -3,7 +3,7 @@
 // nunca datos del propietario. Si el navegador no puede consultar el SRI directamente (CORS o servicio caído),
 // el vendedor abre la consulta en el SRI y pega el resultado: se interpreta igual (JSON o texto).
 import { analizar } from '../dominio/analizador'
-import { ALIAS_MARCA } from '../dominio/catalogo'
+import { ALIAS_MARCA, MODELOS } from '../dominio/catalogo'
 import { cilindrajeDesdeIacv, litros, type LineaIacv } from '../dominio/impuestoAmbiental'
 import type { Hallazgo, Investigacion } from './investigador'
 import { clavePara, SERVIDOR_PLACAS } from './servidorPropio'
@@ -207,6 +207,14 @@ export function modeloDeDescripcion(d: string): string {
   return palabras.slice(0, 3).map((w) => (/\d/.test(w) || w.length <= 3 ? w.toUpperCase() : titulo(w))).join(' ')
 }
 
+/** Modelo que no está en la lista de su marca: el número de tres cifras que sigue a su nombre es parte de él («HUNTER 250 X»
+ *  → «Hunter 250»). Con dos o cuatro cifras no: suele ser el año o el cilindraje. */
+function conCodigo(modelo: string, marca: string, descripcion: string, anio?: unknown): string {
+  if ((MODELOS[marca] ?? []).includes(modelo)) return modelo
+  const [nombre, codigo] = descripcion.trim().split(/\s+/)
+  return nombre?.toLowerCase() === modelo.toLowerCase() && /^\d{3}$/.test(codigo ?? '') && codigo !== String(anio) ? `${modelo} ${codigo}` : modelo
+}
+
 /** Convierte la respuesta del SRI en hallazgos aplicables (fuente: SRI) y avisos para el vendedor. */
 export function interpretarSri(placa: string, crudo: BaseSri, rubros: RubroSri[], pagos: PagoSri[] = [], registrada = placa, extra: ExtraSri = {}): Investigacion {
   const base = normalizarBase(crudo as Record<string, unknown>)
@@ -220,7 +228,7 @@ export function interpretarSri(placa: string, crudo: BaseSri, rubros: RubroSri[]
   const marca = ALIAS_MARCA[marcaSri.toLowerCase()] ?? titulo(marcaSri)
   // El modelo del SRI suele traer versión y datos: «AVEO FAMILY AC 1.5 4P 4X2 TM» → se analiza igual que un texto libre
   const a = analizar(`${marca} ${base.descripcionModelo ?? ''}`).vehiculo
-  const modelo = a.modelo || modeloDeDescripcion(base.descripcionModelo ?? '')
+  const modelo = a.modelo ? conCodigo(a.modelo, marca, base.descripcionModelo ?? '', base.anioAuto) : modeloDeDescripcion(base.descripcionModelo ?? '')
   add('marca', 'Marca', marca, marca)
   add('modelo', 'Modelo (SRI)', modeloLegible(base.descripcionModelo), modelo)
   if (a.version) add('version', 'Versión', a.version, a.version)

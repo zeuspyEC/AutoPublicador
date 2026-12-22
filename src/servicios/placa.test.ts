@@ -277,6 +277,15 @@ describe('placa: descripciones reales de modelos del SRI (verificadas con placas
     const r = modeloDe('NISSAN', 'X-TRAIL SENSE CVT AC 2.5 5P 4X2 TA')
     expect([op(r, 'modelo'), op(r, 'motor'), op(r, 'transmision'), op(r, 'puertas'), op(r, 'traccion')]).toEqual(['X-Trail', '2.5', 'Automática', '5', '4X2'])
   })
+  it('el número del modelo no se pierde: «BREAK 306 XR 1.6» es el 306 (v0.48.1)', () => {
+    const r = modeloDe('PEUGEOT', 'BREAK 306 XR 1.6')
+    expect([op(r, 'modelo'), op(r, 'version'), op(r, 'motor')]).toEqual(['306', 'XR Break', '1.6'])
+    expect(op(modeloDe('PEUGEOT', 'BERLINA 206 XT 5P 1.6'), 'modelo')).toBe('206')
+    // Modelo que no está en la lista de su marca: conserva su número; el cilindraje no es parte del nombre
+    expect(op(modeloDe('YAMAHA', 'HUNTER 250 X'), 'modelo')).toBe('Hunter 250')
+    expect(op(modeloDe('NISSAN', 'JUNIOR 1600'), 'modelo')).toBe('Junior')
+    expect(op(modeloDe('NISSAN', 'SENTRA 200 1.6'), 'modelo')).toBe('Sentra')
+  })
   it('marca no catalogada «TUKO TK 150-7»: se conserva el modelo completo', () => {
     expect(op(modeloDe('TUKO', 'TK 150-7'), 'modelo')).toBe('TK 150-7')
     expect(modeloDeDescripcion('F-370')).toBe('F-370')

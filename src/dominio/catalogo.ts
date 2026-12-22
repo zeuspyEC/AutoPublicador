@@ -13,7 +13,7 @@ export const MODELOS: Record<string, string[]> = {
   Nissan: ['Sentra', 'Versa', 'March', 'Tiida', 'X-Trail', 'Kicks', 'Qashqai', 'Navara', 'Frontier', 'Pathfinder', 'Almera', 'Patrol', 'D21'],
   Mazda: ['BT-50', 'CX-3', 'CX-30', 'CX-5', 'CX-7', 'Mazda 2', 'Mazda 3', 'Mazda 6', 'Allegro', '323', '626', 'B2200', 'B2600'],
   Renault: ['Sandero Stepway', 'Sandero', 'Logan', 'Duster', 'Kwid', 'Clio', 'Symbol', 'Stepway', 'Koleos', 'Captur', 'Oroch', 'Twingo', 'Megane'],
-  Peugeot: ['206', '207', '208', '301', '307', '308', '2008', '3008', '405', '406', 'Partner'],
+  Peugeot: ['206', '207', '208', '301', '306', '307', '308', '2008', '3008', '405', '406', 'Partner'],
   Fiat: ['Palio', 'Premio', 'Uno', 'Siena', 'Punto', 'Strada', 'Mobi', 'Argo', 'Fiorino', 'Spazio', 'Duna'],
   Ford: ['Ranger', 'Explorer', 'Escape', 'EcoSport', 'Fiesta', 'Focus', 'F-150', 'Edge', 'Bronco', 'Courier', 'Ka'],
   Volkswagen: ['Gol', 'Golf', 'Jetta', 'Polo', 'Vento', 'Voyage', 'Saveiro', 'Amarok', 'Tiguan', 'T-Cross', 'Escarabajo', 'Fox', 'Passat'],
@@ -69,7 +69,7 @@ export const MARCA_POR_MODELO: Record<string, string> = {
 /** Versiones / acabados que suelen escribirse después del modelo. */
 export const VERSIONES = ['XT', 'XS', 'XR', 'XL', 'XLE', 'XLT', 'LX', 'EX', 'EX-L', 'LE', 'GL', 'GLS', 'GLX', 'GT', 'GTI', 'DLX', 'STD',
   'SE', 'SEL', 'LS', 'LT', 'LTZ', 'RS', 'SR', 'SRV', 'SV', 'SX', 'ST', 'Sport', 'Premium', 'Limited', 'Base', 'Plus', 'Activo',
-  'Emotion', 'Family', 'Expression', 'Dynamique', 'Privilege', 'Berlina', 'Hatchback', 'Sedán', 'Sedan', 'Clásico', 'Clasico',
+  'Emotion', 'Family', 'Expression', 'Dynamique', 'Privilege', 'Berlina', 'Break', 'Hatchback', 'Sedán', 'Sedan', 'Clásico', 'Clasico',
   'Full', 'CRDi', 'TDI', 'Turbo', 'CS', 'CD', 'Doble Cabina', 'Cabina Simple', 'Cabina Sencilla']
 
 /** Frases del texto → equipamiento con nombre estándar (en orden de importancia para el título). */

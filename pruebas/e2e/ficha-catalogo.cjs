@@ -40,7 +40,7 @@ const VEHICULOS = [
     await hasta(() => p.evaluate(() => { const x = [...document.querySelectorAll('.item-resumen')].find((y) => y.textContent.includes('TST0401')); x?.click(); return !!x }))
     const boton = await hasta(() => pulsar('Títulos y descripciones', '.item-inventario.abierta'))
     const t1 = await hasta(lista)
-    exigir(!!boton && !!t1 && /peugeot break/i.test(t1) && /2002/.test(t1) && /3[.,]?900/.test(t1), 'desde el catálogo se abren sus títulos y descripciones, con los datos oficiales y el precio')
+    exigir(!!boton && !!t1 && /peugeot 306/i.test(t1) && /2002/.test(t1) && /3[.,]?900/.test(t1), 'desde el catálogo se abren sus títulos y descripciones, con los datos oficiales y el precio')
     const variaciones = await p.evaluate(() => [...document.querySelectorAll('main button')].filter((x) => /^Copiar/.test(x.textContent.trim())).length)
     exigir(variaciones >= 2 && !(await p.evaluate(() => location.search)), `se puede copiar (${variaciones} botones) y la dirección queda limpia`)
     const enPantalla = await hasta(() => p.evaluate(() => { const y = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('Publicación lista'))?.getBoundingClientRect().top; return y > -50 && y < innerHeight }))
