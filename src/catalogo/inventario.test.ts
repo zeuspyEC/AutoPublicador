@@ -252,6 +252,12 @@ describe('catálogo: datos incompletos no rompen la pantalla', () => {
     expect(u.color).toBe('Azul')
     expect(normalizarUnidad({ placa: 'TST4567', precio: 1 } as Unidad).estado).toBe('disponible')
   })
+  it('«se les puede decir a los clientes que se vendió» nace en no y solo vale en un vendido', () => {
+    const dice = (c: object) => normalizarUnidad({ ...base, ...c } as unknown as Unidad).decirVendido
+    expect(UNIDAD_VACIA.decirVendido).toBe(false)
+    expect([dice({ estado: 'vendido' }), dice({ estado: 'vendido', decirVendido: undefined }), dice({ estado: 'vendido', decirVendido: 'si' })]).toEqual([false, false, false])
+    expect([dice({ estado: 'vendido', decirVendido: true }), dice({ estado: 'reservado', decirVendido: true }), dice({ estado: 'disponible', decirVendido: true })]).toEqual([true, false, false])
+  })
 })
 
 describe('precio con error de dedo', () => {

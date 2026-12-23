@@ -11,7 +11,7 @@ import { guardarJson, leerJson } from '../servicios/almacen'
 import { cabecerasServidor, configServidor, mismaPuertaConOtroNombre, type ConfigServidor } from '../servicios/servidorPropio'
 import { huellaImagen, sha256Hex } from './huellas'
 import { soltarFoto, urlDeFoto, type Encuadre } from './objetos'
-import { esObjeto, normalizarUnidad, type Unidad } from './inventario'
+import { esObjeto, normalizarUnidad, seDiceVendido, type Unidad } from './inventario'
 
 /** Dónde está cada foto: solo en el teléfono, en la cola, subiendo, o recibida y verificada (sha256) por el servidor. */
 export type EstadoFoto = 'local' | 'pendiente' | 'subiendo' | 'verificada'
@@ -69,7 +69,8 @@ export interface ZipMarketplace { blob: Blob; nombre: string; listas: number; pe
 export interface Conflicto { id: string; placa: string; mia: Unidad; servidor: Unidad | null; campos: string[]; mensaje: string; propuesta: Unidad | null }
 /** Un cambio que el servidor no aceptó: NO se borra (la foto y los datos siguen en el teléfono) hasta que la persona decide. */
 export interface NoAceptado { id: string; placa: string; tipo: string; motivo: string }
-export interface EstadoCola { pendientes: number; placas: string[]; conflictos: Conflicto[]; rechazos: string[]; noAceptados: NoAceptado[] }
+/** `servidorAnterior`: el servidor del negocio es de una versión anterior a esta app; lo pendiente espera a que se actualice. */
+export interface EstadoCola { pendientes: number; placas: string[]; conflictos: Conflicto[]; rechazos: string[]; noAceptados: NoAceptado[]; servidorAnterior: boolean }
 /** Lo quitado del catálogo en los últimos 30 días (en el servidor): se puede devolver con sus fotos. */
 export interface Quitado { placa: string; quitado: string; unidad: Unidad; fotos: number }
 export type Evento =
@@ -316,10 +317,12 @@ async function comprobar(r: Response, permitir404 = false): Promise<void> {
 
 const IGNORAR = new Set(['actualizado', 'edicion'])
 const igual = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+/** Que falte «decirVendido» (copia guardada antes del contrato 12, servidor anterior) es lo mismo que sin marcar, no un cambio. */
+const valor = (u: Record<string, unknown>, k: string) => (k === 'decirVendido' ? u[k] === true : u[k])
 /** Campos en los que «a» y «b» difieren (sin contar lo que pone el servidor). */
 export function camposDistintos(a: Unidad, b: Unidad | null): string[] {
   const x = a as unknown as Record<string, unknown>, y = (b ?? {}) as Record<string, unknown>
-  return [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => !IGNORAR.has(k) && !igual(x[k], y[k])).sort()
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => !IGNORAR.has(k) && !igual(valor(x, k), valor(y, k))).sort()
 }
 /**
  * Combina tres versiones: lo que este teléfono cambió (mía frente a original) y lo que cambió otro (servidor frente a
@@ -331,7 +334,7 @@ const DEL_SISTEMA = new Set(['agregado', 'consulta', 'amt', 'error'])
 export function combinar(mia: Unidad, original: Unidad, servidor: Unidad): { unida: Unidad; choques: string[] } {
   const mios = camposDistintos(mia, original), suyos = new Set(camposDistintos(servidor, original))
   const m = mia as unknown as Record<string, unknown>, s = servidor as unknown as Record<string, unknown>
-  const choques = mios.filter((k) => suyos.has(k) && !igual(m[k], s[k]) && !DEL_SISTEMA.has(k))
+  const choques = mios.filter((k) => suyos.has(k) && !igual(valor(m, k), valor(s, k)) && !DEL_SISTEMA.has(k))
   const unida = { ...servidor } as unknown as Record<string, unknown>
   for (const k of mios) if (!choques.includes(k) && !(DEL_SISTEMA.has(k) && suyos.has(k))) unida[k] = m[k]
   if (m.agregado && s.agregado && String(m.agregado) < String(s.agregado)) unida.agregado = m.agregado
@@ -490,7 +493,7 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       ? [{ id: o.id, placa: o.placa, mia: o.unidad, servidor: o.conflicto.servidor, campos: o.conflicto.campos, mensaje: o.conflicto.mensaje, propuesta: o.conflicto.propuesta }] : []))
     const noAceptados: NoAceptado[] = ops.filter((o) => o.rechazo).map((o) => ({ id: o.id, placa: o.placa, tipo: o.tipo, motivo: o.rechazo!.motivo }))
     const activos = ops.filter((o) => !o.rechazo)
-    alCambiarUI?.({ tipo: 'cola', pendientes: activos.length - conflictos.length, placas: [...new Set(activos.map((o) => o.placa))], conflictos, rechazos: rechazos.splice(0), noAceptados })
+    alCambiarUI?.({ tipo: 'cola', pendientes: activos.length - conflictos.length, placas: [...new Set(activos.map((o) => o.placa))], conflictos, rechazos: rechazos.splice(0), noAceptados, servidorAnterior: servidorAtrasado })
   }
 
   /** Un «quitar» en cola de ese vehículo: su base pasa a incluir lo que ESTE teléfono acaba de confirmar (datos o foto). */
@@ -541,8 +544,13 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       if (!j?.placa) throw new ErrorRed(OTRO_RESPONDE) // sin el vehículo en la respuesta no hay prueba de que se guardó
       const guardada = j as Unidad
       await fijarUnidad(guardada)
+      // Un servidor anterior al contrato 12 responde que guardó y descarta la marca «se puede decir que se vendió»: lo demás ya
+      // quedó, pero ella sigue por subir (operación NUEVA sobre la versión recién guardada) hasta que el servidor se actualice
+      const sinLaMarca = seDiceVendido(o.unidad) && guardada.decirVendido === undefined
+      if (sinLaMarca) await ponerOp({ ...o, id: crypto.randomUUID(), enviada: false, base: Number(guardada.edicion ?? 0), original: guardada })
       await quitarOp(o.id)
       await ajustarQuitar(o.placa, { edicion: Number(guardada.edicion ?? 0) }) // un cambio PROPIO confirmado no cuenta como ajeno
+      if (sinLaMarca) { await revisarContrato(); throw new ErrorReintentable('El servidor del negocio es de una versión anterior: hay que actualizarlo.', 500) }
       // Solo si el servidor lo combinó con otros datos se redibuja (así no se pisa lo que la persona sigue escribiendo)
       if (camposDistintos(guardada, o.unidad).length) alCambiarUI?.({ tipo: 'unidad', unidad: normalizarUnidad(guardada) })
       return 'listo'

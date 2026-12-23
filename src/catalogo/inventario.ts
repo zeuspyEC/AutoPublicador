@@ -35,6 +35,7 @@ export interface Unidad {
   deudas: Deudas
   negociable: boolean
   estado: EstadoUnidad
+  decirVendido: boolean // ¿Órbita les puede decir a los clientes que se vendió? Sin marcar, les dice que está reservado
   actualizado?: string
   edicion?: number // versión del registro en el servidor del negocio (la pone el servidor; sube con cada cambio)
   precioAnterior?: number // si el precio bajó: se muestra «Antes $X» en el PDF, WhatsApp y AutoPublicador
@@ -88,7 +89,12 @@ export function formatoCilindraje(s: string, moto = false): string {
 
 export const UNIDAD_VACIA: Omit<Unidad, 'placa' | 'precio' | 'agregado'> = {
   version: '', kilometraje: '', color: '', transmision: '', combustible: '', destacados: '', deudas: 'aparte', negociable: true, estado: 'disponible',
+  decirVendido: false,
 }
+
+/** «Se les puede decir a los clientes que se vendió» solo vale en un vendido: si deja de estarlo vuelve a no, y un vehículo
+ *  que no trae el dato (guardado antes, o de un servidor anterior) vale no. El servidor aplica la misma regla (con_decir_vendido). */
+export const seDiceVendido = (u: Pick<Unidad, 'estado'> & Partial<Pick<Unidad, 'decirVendido'>>) => u.estado === 'vendido' && u.decirVendido === true
 
 export const esObjeto = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)
 
@@ -97,6 +103,7 @@ export const esObjeto = (x: unknown): x is Record<string, unknown> => !!x && typ
 export function normalizarUnidad(u: Unidad): Unidad {
   const x: Unidad = { ...UNIDAD_VACIA, ...u }
   if (typeof x.precio !== 'number') x.precio = 0 // 0 = «sin precio»: se ve y se corrige; sin número la página se caía
+  x.decirVendido = seDiceVendido(x)
   const c: unknown = x.consulta
   if (esObjeto(c)) {
     x.consulta = { ...c, sri: esObjeto(c.sri) ? c.sri : { encontrada: false }, atm: esObjeto(c.atm) ? c.atm : { encontrada: false } } as unknown as RespuestaConsulta

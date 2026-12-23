@@ -17,7 +17,7 @@ import { registrarConsulta } from '../servicios/registroPlacas'
 import { dinero, fechaLarga, precio, precioVenta } from '../dominio/formato'
 import {
   alertasDe, camposDe, candidatosHistorial, completarConHistorial, esMoto, cuentasDe, faltantesDe, filtrar, FILTRO_INICIAL, FILTRO_VACIO, fuentesDe, LIMITES, leerLista, listaFuentes,
-  nombreCorto, normalizarUnidad, odometroDe, oficialesDe, versionDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
+  nombreCorto, normalizarUnidad, odometroDe, oficialesDe, versionDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, seDiceVendido, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
   type Orden, type Unidad,
 } from './inventario'
 import { camposCambiados, precioAnteriorTras } from '../dominio/sincronia'
@@ -45,7 +45,7 @@ import { LogoMarca } from '../componentes/LogoMarca'
 type Detenidas = ReturnType<typeof fotosDetenidas>
 
 const CLAVE_SELECCION = 'ap.catalogo.seleccion'
-const COLA_VACIA: EstadoCola = { pendientes: 0, placas: [], conflictos: [], rechazos: [], noAceptados: [] }
+const COLA_VACIA: EstadoCola = { pendientes: 0, placas: [], conflictos: [], rechazos: [], noAceptados: [], servidorAnterior: false }
 const leerSeleccion = (): string[] => leerJson<string[]>(CLAVE_SELECCION, [])
 const conServidor = usaServidorPropio
 
@@ -136,6 +136,7 @@ export function Catalogo() {
     const u = listaRef.current.find((x) => x.placa === placa)
     if (!u) return
     const nueva = { ...u, ...cambios }
+    nueva.decirVendido = seDiceVendido(nueva) // si deja de estar vendido, la marca se quita
     setLista((l) => l.map((x) => (x.placa === placa ? nueva : x)))
     guardar(nueva, inmediato)
     // Estado de venta compartido con el historial de AutoPublicador (misma placa)
@@ -208,7 +209,7 @@ export function Catalogo() {
       {aviso && <p className="aviso" role="status">{aviso} <button type="button" className="enlace" onClick={() => setAviso('')}>Cerrar</button></p>}
 
       {!cargado ? <p className="ayuda cargando-catalogo">Cargando el catálogo…</p> : lista.length > 0 && (
-        <Inventario detenidas={detenidas} total={lista.length} todas={completas} visibles={visibles} fotos={fotos} repo={repo} porSubir={cola.placas} seleccion={seleccion} setSeleccion={setSeleccion} filtro={filtro}
+        <Inventario detenidas={detenidas} total={lista.length} todas={completas} visibles={visibles} fotos={fotos} repo={repo} porSubir={cola.placas} servidorAnterior={cola.servidorAnterior} seleccion={seleccion} setSeleccion={setSeleccion} filtro={filtro}
           setFiltro={setFiltro} orden={orden} setOrden={setOrden} cambiar={cambiar} quitar={quitar} setFotos={setFotos} setAviso={setAviso} />
       )}
 
@@ -503,13 +504,17 @@ function Agregar({ lista, repo, setLista, setSeleccion, setAviso }: {
   )
 }
 
-function Inventario({ detenidas, total, todas, visibles, fotos, repo, porSubir, seleccion, setSeleccion, filtro, setFiltro, orden, setOrden, cambiar, quitar, setFotos, setAviso }: {
-  detenidas: Detenidas; total: number; todas: Unidad[]; visibles: Unidad[]; fotos: Record<string, Foto[]>; repo: Repositorio; porSubir: string[]; seleccion: string[]; setSeleccion: (f: (s: string[]) => string[]) => void
+function Inventario({ detenidas, total, todas, visibles, fotos, repo, porSubir, servidorAnterior, seleccion, setSeleccion, filtro, setFiltro, orden, setOrden, cambiar, quitar, setFotos, setAviso }: {
+  detenidas: Detenidas; total: number; todas: Unidad[]; visibles: Unidad[]; fotos: Record<string, Foto[]>; repo: Repositorio; porSubir: string[]; servidorAnterior: boolean; seleccion: string[]; setSeleccion: (f: (s: string[]) => string[]) => void
   filtro: Filtro; setFiltro: (f: Filtro) => void; orden: Orden; setOrden: (o: Orden) => void; cambiar: (placa: string, c: Partial<Unidad>, inmediato?: boolean) => void
   quitar: (placa: string) => void; setFotos: (f: (x: Record<string, Foto[]>) => Record<string, Foto[]>) => void; setAviso: (s: string) => void
 }) {
   const [abierta, setAbierta] = useState('')
   const f = (c: Partial<Filtro>) => setFiltro({ ...filtro, ...c })
+  // Los vendidos no se muestran, pero la ficha abierta no desaparece al marcarla Vendido: ahí mismo se elige si se les puede
+  // decir a los clientes. Al cerrarla sale de la lista como siempre
+  const recienVendida = todas.find((u) => u.placa === abierta && u.estado === 'vendido' && !visibles.includes(u) && filtrar([u], { ...filtro, verVendidos: true }).length > 0)
+  const enLista = recienVendida ? ordenar(todas.filter((u) => u === recienVendida || visibles.includes(u)), orden) : visibles
   const marcados = visibles.filter((u) => seleccion.includes(u.placa)).length
   const filtrando = JSON.stringify(filtro) !== JSON.stringify(FILTRO_INICIAL)
   // Avisos: qué le falta a cada vehículo (se completa aquí mismo y llega a AutoPublicador al instante)
@@ -567,21 +572,21 @@ function Inventario({ detenidas, total, todas, visibles, fotos, repo, porSubir, 
         <button type="button" className="boton secundario" onClick={() => setSeleccion((s) => s.filter((p) => !visibles.some((u) => u.placa === p)))}>Ninguno</button>
       </div>
       <ul className="inventario">
-        {visibles.map((u) => (
-          <ItemInventario key={u.placa} u={u} fotos={fotos[u.placa] ?? []} porSubir={porSubir.includes(u.placa)} elegido={seleccion.includes(u.placa)} abierta={abierta === u.placa}
+        {enLista.map((u) => (
+          <ItemInventario key={u.placa} u={u} fotos={fotos[u.placa] ?? []} porSubir={porSubir.includes(u.placa)} servidorAnterior={servidorAnterior} elegido={seleccion.includes(u.placa)} abierta={abierta === u.placa}
             alElegir={(v) => setSeleccion((s) => (v ? [...s, u.placa] : s.filter((x) => x !== u.placa)))}
             alAbrir={() => setAbierta(abierta === u.placa ? '' : u.placa)} cambiar={(c, i) => cambiar(u.placa, c, i)} quitar={() => quitar(u.placa)}
             repo={repo} alFotos={(l) => setFotos((x) => ({ ...x, [u.placa]: l }))} setAviso={setAviso} detenidas={detenidas} />
         ))}
       </ul>
-      {!visibles.length && <p className="ayuda">Ningún vehículo cumple el filtro.</p>}
+      {!enLista.length && <p className="ayuda">Ningún vehículo cumple el filtro.</p>}
     </section>
   )
 }
 
-function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbrir, cambiar, quitar, repo, alFotos, setAviso, detenidas }: {
+function ItemInventario({ u, fotos, porSubir, servidorAnterior, elegido, abierta, alElegir, alAbrir, cambiar, quitar, repo, alFotos, setAviso, detenidas }: {
   detenidas: Detenidas
-  u: Unidad; fotos: Foto[]; porSubir: boolean; elegido: boolean; abierta: boolean; alElegir: (v: boolean) => void; alAbrir: () => void; cambiar: (c: Partial<Unidad>, inmediato?: boolean) => void
+  u: Unidad; fotos: Foto[]; porSubir: boolean; servidorAnterior: boolean; elegido: boolean; abierta: boolean; alElegir: (v: boolean) => void; alAbrir: () => void; cambiar: (c: Partial<Unidad>, inmediato?: boolean) => void
   quitar: () => void; repo: Repositorio; alFotos: (l: Foto[]) => void; setAviso: (s: string) => void
 }) {
   const c = cuentasDe(u)
@@ -623,7 +628,7 @@ function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbri
       {u.error && <p className="aviso error item-aviso">{u.error} <button type="button" className="boton secundario" disabled={reintentando} onClick={() => void reintentar()}>{reintentando ? 'Consultando…' : 'Reintentar'}</button></p>}
       {abierta && <p className="fila"><a className="boton principal" href={`../?placa=${u.placa}`}>Títulos y descripciones para publicar</a></p>}
       {abierta && (
-        <EditorUnidad u={u} cambiar={cambiar} quitar={quitar} reintentar={reintentar} reintentando={reintentando} alertas={alertas}>
+        <EditorUnidad u={u} cambiar={cambiar} quitar={quitar} reintentar={reintentar} reintentando={reintentando} alertas={alertas} porSubir={porSubir} servidorAnterior={servidorAnterior}>
           <GestorFotos placa={u.placa} fotos={fotos} detenidas={detenidas} repo={repo} alFotos={alFotos} setAviso={setAviso} />
         </EditorUnidad>
       )}
@@ -631,8 +636,8 @@ function ItemInventario({ u, fotos, porSubir, elegido, abierta, alElegir, alAbri
   )
 }
 
-function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, children }: {
-  u: Unidad; cambiar: (c: Partial<Unidad>, inmediato?: boolean) => void; quitar: () => void; reintentar: () => Promise<void>; reintentando: boolean; alertas: string[]; children: ReactNode
+function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, porSubir, servidorAnterior, children }: {
+  u: Unidad; cambiar: (c: Partial<Unidad>, inmediato?: boolean) => void; quitar: () => void; reintentar: () => Promise<void>; reintentando: boolean; alertas: string[]; porSubir: boolean; servidorAnterior: boolean; children: ReactNode
 }) {
   // Mientras se escribe, el campo muestra lo escrito; si no, el precio vigente (que puede cambiar desde AutoPublicador u otro teléfono)
   const [precioTxt, setPrecioTxt] = useState<string | null>(null)
@@ -696,6 +701,15 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, c
             <option value="disponible">Disponible</option><option value="reservado">Reservado</option><option value="vendido">Vendido</option>
           </select>
         </label>
+        {u.estado === 'vendido' && (
+          <div className="decir-vendido">
+            <label className="opcion-cat"><input type="checkbox" checked={u.decirVendido} aria-describedby={`decir-vendido-${u.placa}`} onChange={(e) => cambiar({ decirVendido: e.target.checked }, true)} /> Se les puede decir a los clientes que se vendió</label>
+            <p className="ayuda" id={`decir-vendido-${u.placa}`}>Sin marcar, Órbita les dice que está reservado</p>
+            {porSubir && <p className="aviso" role="status">{servidorAnterior
+              ? 'Aún no se guardó en el servidor del negocio: es de una versión anterior y hay que actualizarlo. Tu cambio espera en este teléfono y se envía solo cuando se actualice.'
+              : 'Aún no llega al servidor del negocio: espera en este teléfono y se envía solo. Hasta entonces, Órbita no lo sabe.'}</p>}
+          </div>
+        )}
       </div>
       {(kmRtv || u.amt?.vehiculo?.chasis || u.amt?.vehiculo?.motor) && (
         <p className="ayuda">{[kmRtv && `Último kilometraje registrado: ${kmRtv.km.toLocaleString('es-EC')} km en la revisión técnica del ${fecha(kmRtv.fecha)}${u.kilometraje ? '' : odometroDe(u) ? ' (sale así en la ficha si no escribes otro)' : ' (no se muestra al cliente: el registro oficial sube y baja)'}`,
@@ -957,7 +971,7 @@ function AutomatizacionVista({ repo }: { repo: Repositorio }) {
 
 const NOMBRES_CAMPO: Record<string, string> = {
   precio: 'Precio', precioAnterior: 'Precio anterior', kilometraje: 'Kilometraje', color: 'Color', transmision: 'Transmisión', combustible: 'Combustible',
-  version: 'Versión', destacados: 'Puntos a favor', deudas: 'Valores pendientes', negociable: 'Negociable', estado: 'Estado', manual: 'Correcciones de la ficha',
+  version: 'Versión', destacados: 'Puntos a favor', deudas: 'Valores pendientes', negociable: 'Negociable', estado: 'Estado', decirVendido: 'Se puede decir que se vendió', manual: 'Correcciones de la ficha',
   consulta: 'Datos oficiales', amt: 'Revisión técnica (AMT)', agregado: 'Fecha de alta', error: 'Consulta fallida',
 }
 const valorLegible = (v: unknown) => (v === undefined || v === null || v === '' ? '—' : typeof v === 'boolean' ? (v ? 'Sí' : 'No')

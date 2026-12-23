@@ -4,6 +4,7 @@
 //  3) Mientras, el teléfono B cambia OTRO dato del mismo vehículo y el MISMO dato de otro vehículo.
 //  4) Vuelve la señal: la cola se envía sola; lo que no choca se combina (no gana «el último») y el choque se elige dato
 //     por dato. Una foto agregada sin señal se sube una sola vez y queda verificada. B ve todo al instante.
+//  Además, «Se les puede decir a los clientes que se vendió» (decirVendido) con un servidor atrasado y con dos teléfonos a la vez.
 //   node pruebas/e2e/sin-conexion.cjs
 const puppeteer = require('puppeteer-core')
 const { servidorLocal, fotosDistintas, CHROME, comprobar } = require('./comun.cjs')
@@ -15,7 +16,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
   const CATALOGO = `${s.base}/AutoPublicador/catalogo/`
   const api = async (ruta, init = {}) => (await fetch(s.base + ruta, { ...init, headers: { 'X-Clave': s.clave, 'Content-Type': 'application/json', ...(init.headers ?? {}) } })).json()
   const b = await puppeteer.launch({ executablePath: CHROME, headless: 'new' })
-  const { exigir, fallar, terminar } = comprobar('sin-conexion', 48)
+  const { exigir, fallar, terminar } = comprobar('sin-conexion', 57)
   const hasta = (p, f, arg, ms = 20000) => p.waitForFunction(f, { timeout: ms, polling: 250 }, arg).then(() => true, () => false)
   const errores = []
   try {
@@ -156,6 +157,68 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
       if (it && !it.classList.contains('abierta')) it.querySelector('.item-resumen').click()
     }, placa)
     const tocar = (p, contenedor, texto) => p.evaluate((c, t) => [...document.querySelectorAll(`${c} button`)].find((b) => b.textContent === t)?.click(), contenedor, texto)
+    // 7b) «Se les puede decir a los clientes que se vendió» con un servidor atrasado: no parece guardado si no se guardó
+    const CASILLERO = '.item-inventario.abierta .decir-vendido input'
+    const aviso = (p) => p.$eval('.item-inventario.abierta .decir-vendido .aviso', (x) => x.textContent).catch(() => '')
+    const ponerEstado = async (p, valor) => (await p.evaluateHandle(() => [...document.querySelectorAll('.item-inventario.abierta .campos-unidad label')].find((l) => l.querySelector('span')?.textContent === 'Estado').querySelector('select'))).select(valor)
+    const vendido = (placa, f = () => true) => enServidor(placa, (u) => u?.estado === 'vendido' && f(u))
+    await api('/catalogo/TST0202', { method: 'PUT', body: JSON.stringify(unidad('TST0202', 6000)) })
+    exigir(await hasta(A, () => /TST0202/.test(document.querySelector('.inventario')?.textContent ?? '')), 'un vehículo nuevo del equipo aparece en A')
+    await A.setRequestInterception(true)
+    A.on('request', atrasado)
+    await A.reload({ waitUntil: 'networkidle0' })
+    await hasta(A, () => [...document.querySelectorAll('.aviso')].some((e) => /versión anterior a esta app/.test(e.textContent)))
+    await abierto(A, 'TST0202')
+    await ponerEstado(A, 'vendido')
+    await A.waitForSelector(CASILLERO)
+    await A.click(CASILLERO)
+    await esperar(1500)
+    exigir(/Aún no se guardó.*hay que actualizarlo/.test(await aviso(A)) && (await textoItem(A, 'TST0202')).includes('Por subir'), 'servidor atrasado: junto al casillero dice que no se guardó y que hay que actualizar el servidor')
+    exigir(await enServidor('TST0202', (u) => u.estado === 'disponible' && u.decirVendido === false, 1000), 'y al servidor no le llegó nada')
+    A.off('request', atrasado)
+    await A.setRequestInterception(false)
+    await A.evaluate(() => dispatchEvent(new Event('online')))
+    exigir(await vendido('TST0202', (u) => u.decirVendido === true) && await hasta(A, () => !document.querySelector('.item-inventario.abierta .decir-vendido .aviso')), 'al actualizarse el servidor, la marca se envía sola y el aviso se quita')
+    // Un servidor 1.17 (contrato 11) contesta «guardado» y descarta la marca: si la app aún no sabía que era anterior, no la da por guardada
+    await A.click(CASILLERO)
+    await vendido('TST0202', (u) => u.decirVendido === false)
+    await A.setRequestInterception(true)
+    const descarta = async (q) => {
+      const ruta = new URL(q.url()).pathname
+      if (ruta === '/salud') return q.respond({ status: 200, contentType: 'application/json', body: '{"ok":true,"version":"1.17.1","contrato":11}' })
+      if (q.method() !== 'PUT' || ruta !== '/catalogo/TST0202') return q.continue()
+      const { decirVendido: _, ...enviado } = JSON.parse(q.postData())
+      const { decirVendido: __, ...guardado } = await api(ruta, { method: 'PUT', body: JSON.stringify(enviado) })
+      return q.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(guardado) })
+    }
+    A.on('request', descarta)
+    await A.click(CASILLERO)
+    exigir(await hasta(A, () => /hay que actualizarlo/.test(document.querySelector('.item-inventario.abierta .decir-vendido .aviso')?.textContent ?? '')) && await A.$eval(CASILLERO, (x) => x.checked)
+      && await enServidor('TST0202', (u) => u.decirVendido === false, 1000), 'si el servidor contesta «guardado» pero descartó la marca, la app lo nota: sigue por subir y lo dice')
+    A.off('request', descarta)
+    await A.setRequestInterception(false)
+    await A.evaluate(() => dispatchEvent(new Event('online')))
+    exigir(await vendido('TST0202', (u) => u.decirVendido === true), 'y llega cuando el servidor ya la entiende')
+    // Dos teléfonos a la vez: A la quita sin señal y B cambia el color → quedan los dos cambios; A la marca sin señal y B lo devuelve a la venta → sin marca
+    await B.evaluate(() => [...document.querySelectorAll('.opciones-filtro label')].find((x) => /Mostrar vendidos/.test(x.textContent)).querySelector('input').click())
+    await abierto(B, 'TST0202')
+    await A.setOfflineMode(true)
+    await A.click(CASILLERO)
+    exigir(await hasta(A, () => /Órbita no lo sabe/.test(document.querySelector('.item-inventario.abierta .decir-vendido .aviso')?.textContent ?? '')), 'sin señal: junto al casillero dice que todavía no llega')
+    await escribir(B, 'Color', 'Verde')
+    await vendido('TST0202', (u) => u.color === 'Verde')
+    await A.setOfflineMode(false)
+    await A.evaluate(() => dispatchEvent(new Event('online')))
+    exigir(await vendido('TST0202', (u) => u.decirVendido === false && u.color === 'Verde') && !(await A.$('.conflictos')), 'dos teléfonos a la vez: se combinan la marca de A y el color de B')
+    await A.setOfflineMode(true)
+    await A.click(CASILLERO)
+    await esperar(800)
+    await ponerEstado(B, 'disponible')
+    await enServidor('TST0202', (u) => u.estado === 'disponible')
+    await A.setOfflineMode(false)
+    await A.evaluate(() => dispatchEvent(new Event('online')))
+    exigir(await hasta(A, () => !document.querySelector('.por-subir')) && await enServidor('TST0202', (u) => u.estado === 'disponible' && u.decirVendido === false, 3000)
+      && await hasta(A, () => !document.querySelector('.item-inventario.abierta .decir-vendido')), 'A la marca sin saber que B lo devolvió a la venta: queda disponible y sin marca')
     // 8) A, sin señal, quita TST4567 mientras B le cambia el precio: no se quita (no se lleva lo de B); vuelve con lo nuevo y queda en «No aceptados»
     await A.setOfflineMode(true)
     await abierto(A, 'TST4567')

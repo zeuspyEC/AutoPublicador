@@ -10,7 +10,7 @@ import { pedirJson, type ConfigServidor } from '../servicios/servidorPropio'
 import { guardarJson, leerJson } from '../servicios/almacen'
 import { distanciaHuellas, huellaImagen, sha256Hex, UMBRAL_PARECIDA } from './huellas'
 import { placaCanonica } from '../servicios/placa'
-import type { Unidad } from './inventario'
+import { seDiceVendido, type Unidad } from './inventario'
 import { imagenesLocales, leerUnidadesLocales } from './repositorio'
 
 export interface FotoServidor { id: string; placa: string; orden: number; url: string; sha256?: string | null; huella?: string | null; estado?: string }
@@ -75,7 +75,7 @@ const vacio = (v: unknown) => v === null || v === undefined || v === '' || (Arra
 // Datos del vehículo que un pase puede completar. Nada más cuenta como «falta» (RC-31): ni campos de versiones viejas que el
 // servidor no guarda («foto», de la 0.17), ni los avisos que él pone y quita (AVISOS_TEMPORALES en servidor-local/servidor.py)
 const SE_COMPLETA: readonly (keyof Unidad)[] = ['precio', 'consulta', 'amt', 'version', 'kilometraje', 'color', 'transmision', 'combustible',
-  'destacados', 'deudas', 'negociable', 'estado', 'precioAnterior', 'manual']
+  'destacados', 'deudas', 'negociable', 'estado', 'decirVendido', 'precioAnterior', 'manual']
 
 /**
  * Pasa al servidor lo de este teléfono. Con `soloRevisar` NO envía nada: compara igual (placa exacta o escrita de otra forma;
@@ -107,7 +107,8 @@ export async function migrarAlServidor(c: ConfigServidor, avance?: (texto: strin
         if (actual) {
           inf.vehiculos.yaEstaban.push(u.placa)
           // Lo que el pase completaría: datos que aquí tienen valor y en el servidor están vacíos
-          const campos = SE_COMPLETA.filter((k) => !vacio(u[k]) && vacio(actual[k]))
+          // (sin marcar «se puede decir que se vendió» no falta nada: un servidor anterior al contrato 12 no trae ese dato)
+          const campos = SE_COMPLETA.filter((k) => !vacio(u[k]) && vacio(actual[k]) && (k !== 'decirVendido' || seDiceVendido(u)))
           if (campos.length) inf.vehiculos.completados.push({ placa: u.placa, campos })
         } else if (otra) inf.vehiculos.revisar.push({ placa: u.placa, parecidaA: otra })
         else {
@@ -122,7 +123,7 @@ export async function migrarAlServidor(c: ConfigServidor, avance?: (texto: strin
           continue
         }
       } else {
-        const r = await pedir<{ creada: boolean; completados: string[]; conflictos: { campo: string; servidor: unknown; recibido: unknown }[] }>(
+        const r = await pedir<{ unidad?: Partial<Unidad>; creada: boolean; completados: string[]; conflictos: { campo: string; servidor: unknown; recibido: unknown }[] }>(
           `/catalogo/${u.placa}?modo=completar`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(u) })
         if (r.creada) inf.vehiculos.nuevos.push(u.placa)
         else {
@@ -131,6 +132,8 @@ export async function migrarAlServidor(c: ConfigServidor, avance?: (texto: strin
         }
         inf.vehiculos.conflictos.push(...r.conflictos.map((x) => ({ placa: u.placa, ...x })))
         if (otra) inf.vehiculos.revisar.push({ placa: u.placa, parecidaA: otra })
+        // Un servidor anterior al contrato 12 descarta la marca: se dice, para que no parezca pasada
+        if (seDiceVendido(u) && r.unidad?.decirVendido === undefined) inf.errores.push(`${u.placa}: no se guardó «Se les puede decir a los clientes que se vendió»: hay que actualizar el servidor del negocio.`)
       }
 
       const imgs = await imagenesLocales(u.placa)

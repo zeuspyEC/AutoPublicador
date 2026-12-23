@@ -1,7 +1,8 @@
 // Roles del catálogo (v0.43, SEG-10 y CAT-09) de punta a punta, como dos teléfonos reales contra el servidor del negocio de
 // prueba: el administrador (la clave de siempre) crea un vendedor desde la app, anota cómo ingresó un vehículo (privado) y ve
 // los pagos a dueños; el vendedor abre SU enlace (servido por el propio servidor), no ve lo del administrador, cambia el
-// precio y lo marca vendido; la bitácora dice quién lo hizo; al revocarlo, su teléfono queda fuera al instante.
+// precio, lo marca vendido y elige si Órbita les puede decir a los clientes que se vendió (decirVendido); la bitácora dice quién
+// lo hizo; al revocarlo, su teléfono queda fuera al instante.
 //   node pruebas/e2e/roles.cjs      (necesita la app compilada: npm run build)
 const { abrirApp, navegador, comprobar } = require('./comun.cjs')
 
@@ -13,7 +14,7 @@ const PLACA = 'TST0101'
   const { base, clave } = app.servidor
   const { b, p, errores } = await navegador(raiz + 'catalogo/')
   p.on('dialog', (d) => d.accept())
-  const { exigir, fallar, terminar } = comprobar('roles', 11)
+  const { exigir, fallar, terminar } = comprobar('roles', 17)
   const esperar = (pg, f, arg, ms = 20000) => pg.waitForFunction(f, { timeout: ms, polling: 200 }, arg).then(() => true, () => false)
   const api = async (ruta, init = {}) => (await fetch(base + ruta, { ...init, headers: { 'X-Clave': clave, 'Content-Type': 'application/json', ...(init.headers ?? {}) } })).json()
   const abrirFicha = (pg) => pg.evaluate((pl) => [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes(pl)).click(), PLACA)
@@ -68,13 +69,40 @@ const PLACA = 'TST0101'
     await q.evaluate(() => document.activeElement.blur())
     await new Promise((r) => setTimeout(r, 1500))
     await (await campo(q, '.item-inventario.abierta .campos-unidad', 'Estado')).select('vendido')
-    let u
-    for (let n = 0; n < 40; n++) {
-      u = (await api('/catalogo')).unidades.find((x) => x.placa === PLACA)
-      if (u?.estado === 'vendido' && u.precio === 9500) break
-      await new Promise((r) => setTimeout(r, 500))
+    const enServidor = async (f) => {
+      for (let n = 0; n < 40; n++) {
+        if (f((await api('/catalogo')).unidades.find((x) => x.placa === PLACA))) return true
+        await new Promise((r) => setTimeout(r, 500))
+      }
+      return false
     }
-    exigir(u?.estado === 'vendido' && u.precio === 9500, 'el vendedor cambia el precio y lo marca vendido (llega al servidor)')
+    exigir(await enServidor((u) => u?.estado === 'vendido' && u.precio === 9500), 'el vendedor cambia el precio y lo marca vendido (llega al servidor)')
+
+    // ---------- «Se les puede decir a los clientes que se vendió» (contrato 12, para Órbita) ----------
+    const CASILLERO = '.item-inventario.abierta .decir-vendido input'
+    const estado = async (valor) => (await campo(q, '.item-inventario.abierta .campos-unidad', 'Estado')).select(valor)
+    exigir(await q.evaluate((c) => {
+      const x = document.querySelector(c), estado = [...document.querySelectorAll('.item-inventario.abierta .campos-unidad label')].find((l) => l.querySelector('span')?.textContent === 'Estado')
+      return !!x && !x.checked && x.closest('.decir-vendido').previousElementSibling === estado && x.closest('label').textContent.trim() === 'Se les puede decir a los clientes que se vendió'
+        && document.getElementById(x.getAttribute('aria-describedby'))?.textContent === 'Sin marcar, Órbita les dice que está reservado'
+    }, CASILLERO), 'al venderlo, la ficha sigue abierta y debajo de «Estado» sale el casillero, sin marcar y con su ayuda')
+    const antes = (await api('/catalogo')).hasta
+    await q.click(CASILLERO)
+    exigir(await enServidor((u) => u?.decirVendido === true) && (await api(`/catalogo/cambios?desde=${antes}`)).unidades.some((u) => u.placa === PLACA && u.decirVendido === true),
+      'lo marca: se guarda al instante y Órbita lo recibe en /catalogo y en /catalogo/cambios')
+    exigir(await esperar(p, (c) => document.querySelector(c)?.checked, CASILLERO), 'el administrador lo ve marcado en su teléfono, en vivo')
+    await estado('reservado')
+    exigir(await enServidor((u) => u?.estado === 'reservado' && u.decirVendido === false) && !(await q.$(CASILLERO)), 'si deja de estar vendido, el casillero desaparece y la marca se quita')
+    await estado('vendido')
+    exigir(await enServidor((u) => u?.estado === 'vendido' && u.decirVendido === false) && (await q.$eval(CASILLERO, (x) => x.checked)) === false, 'al venderlo otra vez, nace sin marcar')
+    // Con la ficha cerrada sale de la lista como todo vendido; con «Mostrar vendidos» se abre y se marca
+    await q.click(CASILLERO)
+    await abrirFicha(q)
+    const oculto = await esperar(q, (pl) => ![...document.querySelectorAll('.item-resumen')].some((x) => x.textContent.includes(pl)), PLACA)
+    await q.evaluate(() => [...document.querySelectorAll('.opciones-filtro label')].find((x) => /Mostrar vendidos/.test(x.textContent)).querySelector('input').click())
+    await esperar(q, (pl) => [...document.querySelectorAll('.item-resumen')].some((x) => x.textContent.includes(pl)), PLACA)
+    await abrirFicha(q)
+    exigir(oculto && await esperar(q, (c) => document.querySelector(c)?.checked, CASILLERO), 'cerrada la ficha, el vendido sale de la lista; con «Mostrar vendidos» se vuelve a abrir y sigue marcado')
 
     // ---------- administrador: pago al dueño y bitácora ----------
     await p.bringToFront()

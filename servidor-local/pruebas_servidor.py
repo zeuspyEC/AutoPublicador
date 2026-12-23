@@ -2674,6 +2674,8 @@ class SinConexion(Integridad):
             self.assertEqual(s.variantes_placa(p), v, p)
         for p, v in P["placaCanonica"].items():
             self.assertEqual(s.placa_canonica(p), v, p)
+        for c in P["decirVendido"]:
+            self.assertIs(s.con_decir_vendido(c["unidad"])["decirVendido"], c["vale"], c)
         for a, b, d in P["distanciaHuellas"]:
             self.assertEqual(s.distancia_huellas(a, b), d, (a, b))
         self.assertEqual(s.marca_puerta(P["marcaPuerta"]["secreto"]), P["marcaPuerta"]["marca"])
@@ -2737,6 +2739,110 @@ class SinConexion(Integridad):
         self.assertEqual((nada["unidades"], nada["borradas"]), ([], []))
         self.assertTrue((await (await self.client.get(f"/catalogo/cambios?desde={d['hasta'] + 50}", headers=self.h())).json())["completo"])
         self.assertEqual((await self.client.get("/catalogo/cambios?desde=0")).status, 401)
+
+    async def catalogo(self, desde=None):
+        """Un vehículo por placa, como lo lee Órbita: el catálogo entero o solo lo que cambió desde «desde»."""
+        d = await (await self.client.get("/catalogo" if desde is None else f"/catalogo/cambios?desde={desde}", headers=self.h())).json()
+        return {u["placa"]: u for u in d["unidades"]}, d["hasta"]
+
+    async def test_decir_vendido_nace_en_no_y_sale_en_el_catalogo_y_en_los_cambios(self):
+        """decirVendido (contrato 12): Órbita solo puede decir que se vendió con el casillero marcado."""
+        self.assertIs(s.unidad_nueva("ABC1234")["decirVendido"], False)
+        await self.poner(self.unidad("ABC1234"))
+        await self.poner(self.unidad("ABC1234", estado="vendido"))
+        todos, hasta = await self.catalogo()
+        self.assertIs(todos["ABC1234"]["decirVendido"], False)  # venderlo no lo marca solo
+        estado, r = await self.poner(self.unidad("ABC1234", estado="vendido", decirVendido=True), **{"X-Edicion-Base": "2"})
+        self.assertEqual((estado, r["decirVendido"], r["edicion"]), (200, True, 3))
+        self.assertIs((await self.catalogo())[0]["ABC1234"]["decirVendido"], True)
+        cambio, hasta2 = await self.catalogo(hasta)
+        self.assertGreater(hasta2, hasta)
+        self.assertIs(cambio["ABC1234"]["decirVendido"], True)
+        # Mandarlo igual no es un cambio; desmarcarlo sí
+        await self.poner(self.unidad("ABC1234", estado="vendido", decirVendido=True), **{"X-Edicion-Base": "3"})
+        self.assertEqual((await self.catalogo())[1], hasta2)
+        await self.poner(self.unidad("ABC1234", estado="vendido", decirVendido=False), **{"X-Edicion-Base": "3"})
+        cambio, hasta3 = await self.catalogo(hasta2)
+        self.assertGreater(hasta3, hasta2)
+        self.assertIs(cambio["ABC1234"]["decirVendido"], False)
+        # Cada marca queda en el historial de cambios y en la bitácora, con el antes y el después
+        detalles = [c["detalle"]["decirVendido"] for c in self.alm.cambios("ABC1234") if "decirVendido" in (c["detalle"] or {})]
+        self.assertEqual(detalles, [[True, False], [False, True]])
+        filas = self.alm.db.execute("SELECT antes, despues, dispositivo FROM eventos WHERE campo='decirVendido' ORDER BY id").fetchall()
+        self.assertEqual(filas, [("no", "sí", "telefono-de-prueba-1"), ("sí", "no", "telefono-de-prueba-1")])
+
+    async def test_decir_vendido_se_borra_si_deja_de_estar_vendido(self):
+        for otro in ("disponible", "reservado"):
+            await self.poner(self.unidad("ABC1234", estado="vendido", decirVendido=True))
+            hasta = (await self.catalogo())[1]
+            # Aunque el teléfono lo mande marcado, un vehículo que no está vendido no lo lleva
+            _, r = await self.poner(self.unidad("ABC1234", estado=otro, decirVendido=True))
+            self.assertEqual((r["estado"], r["decirVendido"]), (otro, False))
+            self.assertIs((await self.catalogo(hasta))[0]["ABC1234"]["decirVendido"], False)
+            self.assertEqual(self.alm.cambios("ABC1234")[0]["detalle"], {"estado": ["vendido", otro], "decirVendido": [True, False]})
+            # Volver a venderlo no hereda la marca de antes, tampoco si lo guarda una app que no conoce el dato
+            _, r = await self.poner(self.unidad("ABC1234", estado="vendido"))
+            self.assertIs(r["decirVendido"], False)
+
+    async def test_decir_vendido_solo_acepta_si_o_no(self):
+        await self.poner(self.unidad("ABC1234", estado="vendido", decirVendido=True))
+        antes = self.alm.unidad("ABC1234")
+        for malo in ("si", "true", 1, 0, None, [], {}):
+            for modo in ("", "?modo=completar"):
+                r = await self.client.put(f"/catalogo/ABC1234{modo}", json=self.unidad("ABC1234", estado="vendido", decirVendido=malo), headers=self.h())
+                self.assertEqual(r.status, 400, (malo, modo))
+                self.assertIn("decirVendido", (await r.json())["error"])
+        self.assertEqual(self.alm.unidad("ABC1234"), antes)
+
+    async def test_decir_vendido_no_se_pierde_con_una_app_anterior(self):
+        """Una app de antes del contrato 12 guarda el vehículo entero sin este dato: se conserva el que estaba."""
+        await self.poner(self.unidad("ABC1234", estado="vendido", decirVendido=True))
+        _, r = await self.poner(self.unidad("ABC1234", estado="vendido", precio=2900))
+        self.assertEqual((r["precio"], r["decirVendido"], r["edicion"]), (2900, True, 2))
+        _, r = await self.poner(self.unidad("ABC1234", estado="vendido", precio=2800), **{"X-Edicion-Base": "2"})
+        self.assertEqual((r["precio"], r["decirVendido"], r["edicion"]), (2800, True, 3))
+        # Lo mismo que ya tiene el servidor, reintentado con la versión vieja: que falte el dato no es un conflicto
+        estado, r = await self.poner(self.unidad("ABC1234", estado="vendido", precio=2800), **{"X-Edicion-Base": "2"})
+        self.assertEqual((estado, r["edicion"]), (200, 3))
+        # El pase de un teléfono tampoco lo cambia ni lo cuenta como conflicto: el servidor conserva el suyo
+        for extra in ({}, {"decirVendido": False}):
+            r = await self.client.put("/catalogo/ABC1234?modo=completar", json=self.unidad("ABC1234", estado="vendido", precio=2800, **extra), headers=self.h())
+            j = await r.json()
+            self.assertEqual((j["unidad"]["decirVendido"], j["completados"], j["conflictos"]), (True, [], []))
+
+    async def test_decir_vendido_vale_no_en_lo_guardado_antes(self):
+        for placa, extra in (("PRB0123", {}), ("TST4567", {"decirVendido": "si"})):
+            self.alm.db.execute("INSERT INTO unidades VALUES (?, ?, ?)", (placa, json.dumps(self.unidad(placa, estado="vendido", edicion=4, **extra)), "2026-12-01T00:00:00Z"))
+        self.alm.db.commit()
+        todos, hasta = await self.catalogo()
+        self.assertEqual([u["decirVendido"] for u in todos.values()], [False, False])
+        # Guardarlo sin cambios no crea una versión ni avisa a nadie: solo falta el dato, y vale no
+        _, r = await self.poner(self.unidad("PRB0123", estado="vendido", decirVendido=False), **{"X-Edicion-Base": "4"})
+        self.assertEqual((r["edicion"], (await self.catalogo())[1]), (4, hasta))
+
+    async def test_decir_vendido_con_dos_telefonos_a_la_vez(self):
+        """La regla de siempre: el segundo recibe un conflicto con lo del servidor y nada se pisa."""
+        await self.poner(self.unidad("ABC1234", estado="vendido"))
+        await self.poner(self.unidad("ABC1234", estado="vendido", decirVendido=True), **{"X-Edicion-Base": "1"})
+        estado, r = await self.poner(self.unidad("ABC1234", estado="vendido", decirVendido=False, color="Rojo"), **{"X-Edicion-Base": "1"})
+        self.assertEqual((estado, r["campos"], r["actual"]["decirVendido"]), (409, ["color", "decirVendido"], True))
+        self.assertIs(self.alm.unidad("ABC1234")["decirVendido"], True)
+        # Una app anterior en el mismo caso: solo choca lo que ella cambió
+        estado, r = await self.poner(self.unidad("ABC1234", estado="vendido", color="Rojo"), **{"X-Edicion-Base": "1"})
+        self.assertEqual((estado, r["campos"]), (409, ["color"]))
+        # Uno lo devuelve a la venta y el otro, sin saberlo, lo marca: combinado queda sin marca
+        await self.poner(self.unidad("ABC1234"), **{"X-Edicion-Base": "2"})
+        estado, r = await self.poner(self.unidad("ABC1234", estado="vendido", decirVendido=True), **{"X-Edicion-Base": "2"})
+        self.assertEqual((estado, r["actual"]["estado"]), (409, "disponible"))
+        _, r = await self.poner({**r["actual"], "decirVendido": True}, **{"X-Edicion-Base": "3"})
+        self.assertEqual((r["estado"], r["decirVendido"], r["edicion"]), ("disponible", False, 3))
+
+    async def test_decir_vendido_vuelve_de_la_papelera_como_estaba(self):
+        await self.poner(self.unidad("ABC1234", estado="vendido", decirVendido=True))
+        await self.client.delete("/catalogo/ABC1234", headers=self.h())
+        q = (await (await self.client.get("/catalogo/papelera", headers=self.h())).json())[0]["quitado"]
+        await self.client.post("/catalogo/papelera/ABC1234", json={"quitado": q}, headers=self.h())
+        self.assertIs((await self.catalogo())[0]["ABC1234"]["decirVendido"], True)
 
     async def test_orden_de_fotos_queda_en_el_historial(self):
         self.existe()
@@ -3011,6 +3117,9 @@ class CatalogoEnPdf(AioHTTPTestCase):
         # Uno que ya estaba vendido cambia de precio: no salía en el PDF, no es un cambio que importe
         await self.estado("PCY1234", precio=4800)
         self.assertEqual((await general())["cambios"], [])
+        firma = self.app[s.CLAVE_APP].firma_pdf()
+        await self.estado("PCY1234", decirVendido=True)  # ni decir que se vendió: el PDF no lo lleva
+        self.assertEqual((self.app[s.CLAVE_APP].firma_pdf(), (await general())["cambios"]), (firma, []))
         # Se vende uno y sube otro: quien no lo pide no lo ve; quien lo pide sabe cuáles cambiaron, y lo puede bajar
         await self.estado("ABC1234", estado="vendido")
         self.assertEqual((await general())["cambios"], ["ABC1234"])
@@ -3093,11 +3202,12 @@ class Roles(AioHTTPTestCase):
         # Puede: agregar, cambiar precio, marcar reservado y vendido
         r = await self.client.put("/catalogo/PRB0123", json={"placa": "PRB0123", "precio": 5000}, headers=hv)
         self.assertEqual(r.status, 200)
-        for cambio in ({"precio": 4800}, {"estado": "reservado"}, {"estado": "vendido"}):
+        for cambio in ({"precio": 4800}, {"estado": "reservado"}, {"estado": "vendido"}, {"decirVendido": True}):
             u = self.alm.unidad("PRB0123")
             r = await self.client.put("/catalogo/PRB0123", json={**u, **cambio}, headers=hv)
             self.assertEqual(r.status, 200, cambio)
-        self.assertEqual(self.alm.unidad("PRB0123")["estado"], "vendido")
+        self.assertEqual((self.alm.unidad("PRB0123")["estado"], self.alm.unidad("PRB0123")["decirVendido"]), ("vendido", True))
+        self.assertEqual(self.alm.db.execute("SELECT usuario FROM eventos WHERE campo='decirVendido'").fetchall(), [("Juan Pérez",)])
         self.assertEqual((await self.client.get("/catalogo", headers=hv)).status, 200)
         # No puede: quitar, papelera, unir, datos, vendedores, ingresos
         prohibidos = [("delete", "/catalogo/PRB0123", None), ("get", "/catalogo/papelera", None), ("post", "/catalogo/papelera/PRB0123", {"quitado": "x"}),

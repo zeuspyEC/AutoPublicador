@@ -6,6 +6,8 @@
 //  3) Revisión: aparece el duplicado PRB123/PRB0123 → «Unir» (confirmado) → un solo vehículo con sus fotos.
 //  Y la comprobación al abrir (sin enviar nada): antes de pasar dice cuánto falta; después, que ya está todo; un vehículo
 //  quitado en el servidor no cuenta como «falta» (antes salían siempre «N solo en este teléfono» aunque ya estuvieran allá).
+//  «Se les puede decir a los clientes que se vendió» (decirVendido): sin servidor la cuida la app sola, y con un servidor
+//  anterior al contrato 12 no se inventa que falte ni se da por pasada.
 //   node pruebas/e2e/migracion.cjs        (usa dist/: npm run build antes)
 const fs = require('fs')
 const path = require('path')
@@ -77,7 +79,7 @@ async function pasar(p) {
 }
 
 ;(async () => {
-  const { exigir, fallar, terminar } = comprobar('migracion', 17)
+  const { exigir, fallar, terminar } = comprobar('migracion', 21)
   const s = await servidorLocal(PUERTO, {}, 'ap-migracion-') // el arranque común: espera de verdad y dice por qué falló
   const { datos, clave } = s
   const b = await puppeteer.launch({ executablePath: CHROME, headless: 'new' })
@@ -87,6 +89,27 @@ async function pasar(p) {
     const navegador = await (await b.createBrowserContext()).newPage()
     const app = await (await b.createBrowserContext()).newPage()
     for (const p of [navegador, app]) { p.on('dialog', (d) => d.accept()); await p.setViewport({ width: 390, height: 844 }); await p.goto(CATALOGO, { waitUntil: 'networkidle0' }) }
+
+    // 0) Un teléfono sin servidor: el casillero se guarda en él y, si deja de estar vendido, la marca se borra
+    const solo = await (await b.createBrowserContext()).newPage()
+    await solo.setViewport({ width: 390, height: 844 }); await solo.goto(CATALOGO, { waitUntil: 'networkidle0' })
+    await sembrar(solo, [unidad('TST0303', { estado: 'vendido' })], [])
+    const CASILLERO = '.item-inventario.abierta .decir-vendido input'
+    const enTelefono = () => solo.evaluate(() => { const u = JSON.parse(localStorage.getItem('ap.catalogo'))[0]; return `${u.estado} ${u.decirVendido}` })
+    const abrirVendido = async () => {
+      await solo.reload({ waitUntil: 'networkidle0' })
+      await solo.evaluate(() => [...document.querySelectorAll('.opciones-filtro label')].find((x) => /Mostrar vendidos/.test(x.textContent)).querySelector('input').click())
+      await (await solo.waitForSelector('.item-resumen')).click()
+      return solo.$eval(CASILLERO, (x) => x.checked)
+    }
+    const ponerEstado = async (v) => { await (await solo.evaluateHandle(() => [...document.querySelectorAll('.item-inventario.abierta .campos-unidad label')].find((l) => l.querySelector('span')?.textContent === 'Estado').querySelector('select'))).select(v); await esperar(400) }
+    const alAbrir = await abrirVendido()
+    await solo.click(CASILLERO); await esperar(400)
+    exigir(alAbrir === false && await enTelefono() === 'vendido true' && await abrirVendido() === true, 'sin servidor: un vendido guardado antes abre sin marcar; al marcarlo queda en el teléfono')
+    await ponerEstado('reservado')
+    const reservado = `${await enTelefono()} ${!!(await solo.$(CASILLERO))}`
+    await ponerEstado('vendido')
+    exigir(reservado === 'reservado false false' && await enTelefono() === 'vendido false' && await solo.$eval(CASILLERO, (x) => x.checked) === false, `sin servidor: al dejar de estar vendido se borra, y volver a venderlo no la recupera (${reservado})`)
 
     // 1) Navegador: 3 vehículos, 3 fotos
     await sembrar(navegador, [unidad('PRB123', { color: 'Azul' }), unidad('TST4567'), unidad('EJM0890', { precio: 4200 })],
@@ -117,6 +140,24 @@ async function pasar(p) {
     exigir(/faltan datos de 1 vehículo/.test(r.aviso) && /no se envió nada/.test(recuadro) && /Datos que faltan en el servidor: TST4567 \(color\)/.test(recuadro) && !/Paso terminado|Datos completados/.test(recuadro),
       `la comprobación no se presenta como un pase y dice qué dato falta («${recuadro.slice(0, 80)}»)`)
     await retocar({ color: '' })
+    // Servidor anterior al contrato 12: ni recibe ni devuelve la marca. Sin marcar no falta nada; marcada, falta y el pase no la da por hecha
+    const sinMarca = ({ decirVendido: _, ...u }) => u
+    const anterior = async (q) => {
+      const { pathname, search } = new URL(q.url())
+      if (!/^\/catalogo(\/[A-Z]{3}\d{3,4})?$/.test(pathname) || !['GET', 'PUT'].includes(q.method())) return q.continue()
+      const j = await api(pathname + search, q.method() === 'PUT' ? { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sinMarca(JSON.parse(q.postData()))) } : {})
+      return q.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...j, ...(j.unidades && { unidades: j.unidades.map(sinMarca) }), ...(j.unidad && { unidad: sinMarca(j.unidad) }) }) })
+    }
+    await navegador.setRequestInterception(true)
+    navegador.on('request', anterior)
+    r = await abrirYComprobar(navegador)
+    exigir(/ya están en el servidor con sus fotos/.test(r.aviso) && !r.informe.vehiculos.completados.length, `con un servidor anterior, lo que está sin marcar no cuenta como dato que falta («${r.aviso.slice(0, 90)}»)`)
+    await retocar({ estado: 'vendido', decirVendido: true })
+    inf = await pasar(navegador)
+    exigir(inf.errores.length === 1 && /TST4567.*hay que actualizar el servidor/.test(inf.errores[0]), `y una marcada no se da por pasada: dice que hay que actualizar el servidor (${inf.errores.join(' · ')})`)
+    navegador.off('request', anterior)
+    await navegador.setRequestInterception(false)
+    await retocar({ estado: 'disponible', decirVendido: false })
     // Un vehículo que se vendió y se quitó en el servidor sigue guardado en este teléfono: no «falta», se quitó a propósito
     await api('/catalogo/EJM0890', { method: 'DELETE' })
     r = await abrirYComprobar(navegador)

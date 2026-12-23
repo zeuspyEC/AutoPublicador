@@ -58,10 +58,10 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.17.1"
+VERSION = "1.18.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 11  # 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 12  # 12: «decirVendido» en cada vehículo (¿Órbita les puede decir a los clientes que se vendió?) · 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -364,9 +364,9 @@ def leer_detalle_amt(det: dict) -> dict | None:
 
 # Campos cuyo historial se guarda (precio, precio anterior, datos que completa el vendedor y correcciones)
 CAMPOS_HISTORIAL = ("precio", "precioAnterior", "deudaAnterior", "version", "kilometraje", "color", "transmision", "combustible", "destacados", "deudas",
-                    "negociable", "estado", "manual")
+                    "negociable", "estado", "decirVendido", "manual")
 # Campos que la app llena con valores por defecto: si difieren no se tratan como conflicto (el servidor conserva el suyo)
-CAMPOS_POR_DEFECTO = ("deudas", "negociable", "estado")
+CAMPOS_POR_DEFECTO = ("deudas", "negociable", "estado", "decirVendido")
 UMBRAL_PARECIDA = 4  # bits de diferencia (de 64) entre huellas visuales: la misma foto con otro tamaño o compresión da 0–3
 
 
@@ -388,6 +388,12 @@ IGNORAR_AL_COMPARAR = ("actualizado", "edicion")
 def mismo_contenido(a: dict, b: dict) -> bool:
     quitar = lambda d: {k: v for k, v in d.items() if k not in IGNORAR_AL_COMPARAR}  # noqa: E731
     return quitar(a) == quitar(b)
+
+
+def con_decir_vendido(u: dict) -> dict:
+    """«decirVendido»: ¿Órbita les puede decir a los clientes que se vendió? Siempre sale como sí o no, y solo puede ser sí en
+    un vendido: si deja de estarlo vuelve a no. Un vehículo guardado antes del contrato 12 no lo tiene y vale no."""
+    return {**u, "decirVendido": u.get("estado") == "vendido" and u.get("decirVendido") is True}
 
 
 # Avisos del momento, no datos del vehículo: el servidor los pone y los quita. La copia vieja de un teléfono no los devuelve
@@ -647,16 +653,16 @@ class Almacen:
         self.db.commit()
 
     def unidades(self) -> list[dict]:
-        return [json.loads(f[0]) for f in self.db.execute("SELECT datos FROM unidades ORDER BY actualizado")]
+        return [con_decir_vendido(json.loads(f[0])) for f in self.db.execute("SELECT datos FROM unidades ORDER BY actualizado")]
 
     def unidad(self, placa: str) -> dict | None:
         f = self.db.execute("SELECT datos FROM unidades WHERE placa=?", (placa,)).fetchone()
-        return json.loads(f[0]) if f else None
+        return con_decir_vendido(json.loads(f[0])) if f else None
 
     def guardar_unidad(self, u: dict, origen: str | None = None) -> dict:
         """Guarda y devuelve el vehículo. «edicion» la pone el servidor (sube con cada cambio real): los teléfonos la mandan
         de vuelta para saber si alguien más lo cambió mientras tanto. Si nada cambió, no se crea otra edición."""
-        antes = self.unidad(u["placa"])
+        antes, u = self.unidad(u["placa"]), con_decir_vendido(u)
         if antes is not None and mismo_contenido(antes, u):
             return antes
         u = {**u, "edicion": int((antes or {}).get("edicion") or 0) + 1}
@@ -1541,6 +1547,8 @@ def problema_unidad(u: dict) -> str | None:
         return "las deudas deben ser «aparte» o «incluidas»"
     if u.get("negociable") is not None and not isinstance(u["negociable"], bool):
         return "«negociable» debe ser sí o no"
+    if "decirVendido" in u and not isinstance(u["decirVendido"], bool):
+        return "«decirVendido» debe ser sí o no"
     # Lo que llenan el servidor o las fuentes también se mira: un solo vehículo con «consulta: -1» rompía los indicadores, la
     # exportación y las uniones de todos (RC-33)
     for campo in ("consulta", "amt", "deudaAnterior"):
@@ -1775,7 +1783,7 @@ async def placa_sri(request: web.Request):
 # Catálogo y fotos (con clave) ─────────────────────────────────────────────
 
 CAMPOS_UNIDAD = {"placa", "precio", "agregado", "consulta", "amt", "error", "version", "kilometraje", "color", "transmision", "combustible", "destacados",
-                 "deudas", "negociable", "estado", "actualizado", "precioAnterior", "manual", "deudaAnterior"}  # precioAnterior y manual se perdían antes de v0.22
+                 "deudas", "negociable", "estado", "decirVendido", "actualizado", "precioAnterior", "manual", "deudaAnterior"}  # precioAnterior y manual se perdían antes de v0.22
 
 
 @con_clave
@@ -1858,6 +1866,9 @@ async def guardar_unidad(request: web.Request):
     if problema := problema_unidad(u):
         return json_r({"error": f"Datos del vehículo no válidos: {problema}"}, 400)
     alm, origen = request.app[CLAVE_APP], dispositivo(request)
+    if "decirVendido" not in u and (actual := alm.unidad(placa)):
+        u["decirVendido"] = actual["decirVendido"]  # una app anterior al contrato 12 no lo manda: se conserva el que estaba
+    u = con_decir_vendido(u)
     base = request.headers.get("X-Edicion-Base")
     if base is not None and request.query.get("modo") != "completar":
         # Control de versión (cola sin conexión y apps al día): nunca gana «el último que sincronizó»
@@ -2550,7 +2561,8 @@ def unidad_nueva(placa: str) -> dict:
     """Vehículo que llega solo por sus fotos: sin precio todavía (la app avisa «falta precio») y con los valores por
     defecto de la app (UNIDAD_VACIA en inventario.ts). Los datos oficiales los trae enseguida la actualización."""
     return {"placa": placa, "precio": 0, "agregado": ahora_iso()[:10], "version": "", "kilometraje": "", "color": "", "transmision": "",
-            "combustible": "", "destacados": "", "deudas": "aparte", "negociable": True, "estado": "disponible", "actualizado": ahora_iso()}
+            "combustible": "", "destacados": "", "deudas": "aparte", "negociable": True, "estado": "disponible",
+            "decirVendido": False, "actualizado": ahora_iso()}
 
 
 def placa_del_catalogo(alm: Almacen, placa: str) -> str:

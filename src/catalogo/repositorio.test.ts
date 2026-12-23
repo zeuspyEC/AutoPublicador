@@ -29,6 +29,19 @@ describe('sin conexión: combinar lo de dos teléfonos (nunca gana solo el últi
     expect([unida.precio, unida.color, unida.kilometraje]).toEqual([4900, 'Azul', '120000']) // el precio queda el del servidor hasta elegir
   })
 
+  it('«se puede decir que se vendió» se combina como los demás datos; que falte (copia o servidor anterior) no es un cambio', () => {
+    const sin = (x: Unidad) => { const { decirVendido: _, ...resto } = x; return resto as Unidad }
+    const original = u({ edicion: 1, estado: 'vendido' })
+    // Este teléfono lo marcó y otro cambió el precio: quedan los dos cambios
+    const a = combinar(u({ edicion: 1, estado: 'vendido', decirVendido: true }), original, u({ edicion: 2, estado: 'vendido', precio: 4500 }))
+    expect([a.choques, a.unida.decirVendido, a.unida.precio]).toEqual([[], true, 4500])
+    // Otro lo marcó y este cambió el color sin saberlo, con una copia guardada antes de que existiera el dato: no se desmarca ni se pregunta
+    const b = combinar(u({ edicion: 1, estado: 'vendido', color: 'Rojo' }), sin(original), u({ edicion: 2, estado: 'vendido', decirVendido: true }))
+    expect([b.choques, b.unida.decirVendido, b.unida.color]).toEqual([[], true, 'Rojo'])
+    expect(camposDistintos(u({ estado: 'vendido' }), sin(original))).toEqual([])
+    expect(camposDistintos(u({ estado: 'vendido', decirVendido: true }), sin(original))).toEqual(['decirVendido'])
+  })
+
   it('los dos llegaron al mismo valor: no es conflicto', () => {
     const { choques } = combinar(u({ precio: 4500 }), u(), u({ precio: 4500, edicion: 2 }))
     expect(choques).toEqual([])
