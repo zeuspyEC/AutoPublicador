@@ -133,6 +133,8 @@
 | SRV-12 | El espacio se acaba sin aviso | Aviso con menos de 10 % libre | Pan | — | B | pruebas_admin | ◐ (falta proyección) |
 | SRV-13 | Con la base de la caché ocupada, sin permiso, sin espacio o imposible de abrir, se trataba como dañada y se intentaba borrar entera. Al empezar otra, las fotos guardadas quedaban sin control | Solo se borra si está dañada de verdad; si no, se trabaja en memoria y se reintenta cada minuto. Las fotos sin su fila se quitan | Srv | FOT-26 | B | 5 pruebas con bloqueo real entre dos conexiones; 4 fallan con el código anterior | ◐ en el S7 desde la 0.38; la base de la caché dañada u ocupada solo se probó en la PC |
 | SRV-14 | Si la app se cerraba justo al conectarse, el servidor la seguía contando como conectada hasta el siguiente aviso (la actualización sola espera a que no haya nadie, hasta 12 h) y dejaba un error en el registro | El tiempo real limpia siempre y calla lo que es normal | Srv | — | B | `test_tiempo_real_si_el_telefono_se_va_antes_de_leer` | ✔ 0.53.0 |
+| SRV-15 | Dos actualizaciones a la vez (la automática y una a mano) se reiniciaban el servidor una a la otra y dejaban `revertir` sin a dónde volver (RC-43) | Una a la vez, y la versión anterior solo cambia si cambia la versión | Cmd | — | M | `pruebas_comando.sh` (21) | ✔ 0.53.1 |
+| SRV-16 | Volver atrás a mano se deshacía solo a los 10 minutos: el vigilante volvía a instalar la versión publicada | La que se deja no se reinstala sola; una más nueva sí, y `actualizar` a mano también | Cmd | SRV-15 | B | `pruebas_comando.sh` | ✔ 0.53.1 |
 
 ## SYN · Sin conexión y sincronización
 

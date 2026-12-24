@@ -137,6 +137,35 @@ git_prueba checkout -q -b suelta; echo cuatro > "$ORIGEN/nota"; git_prueba commi
 actualizar >/dev/null 2>&1; r=$?
 exigir '[ "$r" = 2 ] && grep -q tres "$CODIGO/nota"' "una versión que no está en la rama principal se rechaza y no se toca nada"
 
+# RC-43: el 2026-12-24 la actualización automática empezó 25 s después de una a mano; se reiniciaron el servidor una a la otra y «revertir»
+# quedó apuntando a la misma versión. Con las funciones reales y dos procesos de verdad a la vez.
+eval "$(sed -n '/^actualizando() {/,/^}/p' "$SCRIPT")"
+eval "$(sed -n '/^con_turno() {/,/^}/p' "$SCRIPT")"
+git_prueba checkout -q main; echo cinco > "$ORIGEN/nota"; git_prueba commit -qam cinco; git_prueba rev-parse HEAD > "$SIM/publicada"
+antes="$(git -C "$CODIGO" rev-parse HEAD)"; mkdir -p "$APP"; echo vieja > "$APP/version.txt"; descargar_app() { echo nueva > "$APP/version.txt"; }
+echo 'sleep 3' > "$YO"   # reiniciar tarda, como en el teléfono
+con_turno actualizar >/dev/null 2>&1 & primera=$!
+fin=$((SECONDS + 10)); until [ -s "$BASE/actualizando" ] || [ $SECONDS -ge $fin ]; do sleep 0.1; done
+con_turno actualizar > "$SIM/segunda" 2>&1; segunda=$?
+wait "$primera"; r=$?
+exigir '[ "$segunda" = 3 ] && grep -q "otra actualización en marcha" "$SIM/segunda" && [ "$r" = 0 ] && grep -q cinco "$CODIGO/nota"' "dos actualizaciones a la vez: la segunda no toca nada y la primera termina (RC-43)"
+: > "$YO"; con_turno actualizar >/dev/null 2>&1; r=$?
+exigir '[ "$r" = 0 ] && [ "$(cat "$BASE/version-anterior")" = "$antes" ] && grep -q vieja "$APP.anterior/version.txt" && grep -q nueva "$APP/version.txt"' "repetir «actualizar» sin versión nueva no cambia a dónde vuelve «revertir» (código y app)"
+servidor_sano() { return 1; }; revertir() { echo revertido >> "$SIM/revertidos"; }
+con_turno actualizar >/dev/null 2>&1; r=$?; sin_cambio="$r$(cat "$SIM/revertidos" 2>/dev/null)"
+echo seis > "$ORIGEN/nota"; git_prueba commit -qam seis; git_prueba rev-parse HEAD > "$SIM/publicada"
+con_turno actualizar >/dev/null 2>&1; r=$?
+exigir '[ "$sin_cambio" = 1 ] && [ "$r$(cat "$SIM/revertidos")" = 1revertido ]' "si la versión nueva no responde se vuelve a la anterior; si no había versión nueva, no"
+eval "$(sed -n '/^revertir() {/,/^}/p' "$SCRIPT")"; eval "$(sed -n '/^revertir_a_mano() {/,/^}/p' "$SCRIPT")"; eval "$(sed -n '/^actualizar_si_hay() {/,/^}/p' "$SCRIPT")"
+anotar() { echo "$*" >> "$SIM/anotado"; }; dato() { echo 0; }; rm -f "$BASE/ultima-revision-version" "$SIM/anotado"
+con_turno revertir_a_mano >/dev/null 2>&1; r="$?$(cat "$CODIGO/nota")"; actualizar_si_hay; sola="$(grep -c 'se actualiza sola' "$SIM/anotado")"
+echo siete > "$ORIGEN/nota"; git_prueba commit -qam siete; git_prueba rev-parse HEAD > "$SIM/publicada"; rm -f "$BASE/ultima-revision-version"; actualizar_si_hay
+exigir '[ "${r%$(printf "\r")}" = 0cinco ] && [ "$sola" = 0 ] && [ "$(grep -c "se actualiza sola" "$SIM/anotado")" = 1 ]' "volver atrás a mano se respeta: la misma versión no se reinstala sola, una más nueva sí"
+( exit 0 ) & muerto=$!; wait "$muerto"; echo "$muerto" > "$BASE/actualizando"; con_turno true; r=$?
+echo $$ > "$BASE/actualizando"; con_turno true; vivo=$?
+touch -d '-40 minutes' "$BASE/actualizando"; con_turno true; viejo=$?
+exigir '[ "$r$vivo$viejo" = 030 ] && [ ! -e "$BASE/actualizando" ]' "un turno que quedó de un apagón no traba las actualizaciones"
+
 echo
 # Lo de verdad aquí: las funciones restaurar/importar del comando, servidor.py y respaldos.py. Encender y apagar el
 # servidor se sustituyen (para eso está la prueba real en el teléfono: servidor-local/prueba_real.sh)

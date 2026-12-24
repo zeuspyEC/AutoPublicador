@@ -13,7 +13,7 @@ umask 077  # archivos nuevos: solo los lee el usuario de Termux (otras apps no)
 #   autopublicador revisar         revisa TODO (servidor, panel, SSH, Tailscale, puerta, arranque…) y repara lo que falte
 #   autopublicador registro [-f]   registro de AutoPublicador (en vivo con -f) · admin-registro: el del panel
 #   autopublicador actualizar      última versión del servidor, del panel y de la app; si falla, vuelve a la anterior sola
-#   autopublicador revertir        vuelve a la versión anterior a la última actualización
+#   autopublicador revertir        vuelve a la versión anterior a la última actualización (y no la reinstala sola hasta que salga una más nueva)
 #   autopublicador respaldo        copia completa ahora (catálogo, fotos, clave, ajustes y usuarios del panel), para descargar o migrar
 #   autopublicador punto           punto de restauración ahora (solos: 03, 13 y 20 h; cada uno ocupa solo lo que cambió)
 #   autopublicador puntos          puntos de restauración, cuánto ocupan y espacio libre · puntos ID: vehículos de ese punto
@@ -245,6 +245,7 @@ respaldos_py() { "$VENV/bin/python" "$CODIGO/servidor-local/respaldos.py" "$@"; 
 # (se revierte sola), no se reintenta esa misma. Se apaga con ACTUALIZAR_SOLO=0 en ajustes.conf (o desde el panel).
 actualizar_si_hay() {
   [ "${ACTUALIZAR_SOLO:-1}" = 1 ] || return 0
+  ! actualizando || return 0
   local marca="$BASE/ultima-revision-version" publicada instalada
   [ -f "$marca" ] && [ $(( $(date +%s) - $(stat -c %Y "$marca") )) -lt 600 ] && return 0
   touch "$marca"
@@ -961,11 +962,30 @@ servidor_sano() {
   esperado="$("$VENV/bin/python" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$CODIGO/src/contrato.json" 2>/dev/null)"
   [ -z "$esperado" ] || salud | grep -q "\"contrato\": *$esperado\b"
 }
+# ¿Hay una actualización en marcha? El turno de un proceso que ya no existe, o de hace más de 30 min, quedó de un apagón y no cuenta.
+actualizando() {
+  local turno="$BASE/actualizando" otro
+  [ -f "$turno" ] && [ $(( $(date +%s) - $(stat -c %Y "$turno") )) -lt 1800 ] || return 1
+  otro="$(cat "$turno" 2>/dev/null)"; [ -z "$otro" ] || kill -0 "$otro" 2>/dev/null
+}
+
+# con_turno actualizar | con_turno revertir: nunca dos a la vez. El 2026-12-24 la automática empezó 25 s después de una a mano: se
+# reiniciaron el servidor una a la otra y la primera creyó que la versión nueva fallaba (RC-43). Código 3: ya hay otra.
+con_turno() {
+  local turno="$BASE/actualizando" yo=$BASHPID r
+  actualizando || rm -f "$turno"
+  (set -C; echo "$yo" > "$turno") 2>/dev/null || { aviso "Ya hay otra actualización en marcha. Espera un par de minutos y mira «autopublicador estado»."; return 3; }
+  "$@"; r=$?
+  rm -f "$turno"; return "$r"
+}
+
 actualizar() {
   info "Respaldo previo…"; respaldo >/dev/null 2>&1 || aviso "No se pudo hacer el respaldo previo (se sigue)."
-  local previo destino; previo="$(git -C "$CODIGO" rev-parse HEAD)"
-  echo "$previo" > "$BASE/version-anterior"
-  rm -rf "$APP.anterior"; [ -d "$APP" ] && cp -r "$APP" "$APP.anterior"
+  local previo destino cambia=""; previo="$(git -C "$CODIGO" rev-parse HEAD)"
+  no_quedo() {  # sin versión nueva no hay a dónde volver: revertir dejaría una más vieja que la que funcionaba
+    if [ -n "$cambia" ]; then falla "$1: se vuelve a la versión anterior."; alerta "La actualización falló y se volvió a la versión anterior."; revertir
+    else falla "$1. No había versión nueva, así que no se cambia nada más: mira «autopublicador registro»."; fi
+  }
   info "Código (desde $(git -C "$CODIGO" rev-parse --short HEAD))…"
   git -C "$CODIGO" fetch -q origin || { falla "No se pudo traer el código nuevo (¿hay internet?)."; return 2; }
   # Se va a la versión PUBLICADA (la misma de la app del equipo); si no se puede saber, a la última del repositorio
@@ -974,21 +994,26 @@ actualizar() {
   # Solo versiones que están en la rama principal del repositorio (auditoría de seguridad 2026-12-05): un version.txt
   # alterado no puede llevar el teléfono a un commit cualquiera.
   git -C "$CODIGO" merge-base --is-ancestor "$destino" origin/main 2>/dev/null || { falla "La versión publicada ($destino) no está en la rama principal: no se actualiza."; alerta "Actualización rechazada: la versión publicada no está en la rama principal."; return 2; }
+  # Lo de antes (a donde vuelve «revertir») solo se cambia si de verdad se va a otra versión: repetir «actualizar» lo dejaba en la misma
+  if [ "$(git -C "$CODIGO" rev-parse "$destino^{commit}")" != "$previo" ]; then
+    cambia=1; echo "$previo" > "$BASE/version-anterior"
+    rm -rf "$APP.anterior"; [ -d "$APP" ] && cp -r "$APP" "$APP.anterior"
+  fi
   # Si el historial del repositorio se reescribió (2026-12-24: se quitaron placas reales de versiones viejas) no se puede avanzar sin más:
   # se pasa directo a la publicada, que arriba ya se comprobó que está en la rama principal. Aquí no hay cambios propios que perder
   git -C "$CODIGO" merge -q --ff-only "$destino" 2>/dev/null || git -C "$CODIGO" reset -q --hard "$destino" || { falla "No se pudo pasar a la versión $destino."; return 2; }
-  if [ "$(git -C "$CODIGO" rev-parse HEAD)" = "$previo" ]; then ok "El código ya estaba al día."; else ok "Código nuevo: $(git -C "$CODIGO" log --oneline -1)"; fi
+  if [ -z "$cambia" ]; then ok "El código ya estaba al día."; else ok "Código nuevo: $(git -C "$CODIGO" log --oneline -1)"; fi
   info "Dependencias…"
-  instalar_python || { falla "Fallaron las dependencias: se vuelve a la versión anterior."; revertir; return 1; }
+  instalar_python || { no_quedo "Fallaron las dependencias"; return 1; }
   "$VENV/bin/python" -m py_compile "$CODIGO/servidor-local/servidor.py" "$CODIGO/servidor-local/admin.py" "$CODIGO/servidor-local/respaldos.py" \
     "$CODIGO/servidor-local/procesado.py" "$CODIGO/servidor-local/encuadre.py" "$CODIGO/servidor-local/cache_fotos.py" "$CODIGO/servidor-local/tareas.py" \
     "$CODIGO/servidor-local/comun.py" "$CODIGO/servidor-local/datos.py" "$CODIGO/servidor-local/entrada.py" "$CODIGO/servidor-local/placas_foto.py" "$CODIGO/servidor-local/dibujante.py" \
-    && bash -n "$CODIGO/servidor-local/android/autopublicador" || { falla "El código nuevo tiene errores: se vuelve a la versión anterior."; revertir; return 1; }
+    && bash -n "$CODIGO/servidor-local/android/autopublicador" || { no_quedo "El código nuevo tiene errores"; return 1; }
   info "App…"; descargar_app || alerta "Se actualizó el servidor pero no se pudo bajar la app nueva: el teléfono sirve la anterior (se reintenta en la próxima actualización)."
   copiar_comandos
   info "Reiniciando AutoPublicador con la versión nueva…"
   bash "$YO" reiniciar >/dev/null 2>&1
-  if ! servidor_sano; then falla "La versión nueva no lee el catálogo o no es la de la app: se vuelve a la anterior."; alerta "La actualización falló y se volvió a la versión anterior."; revertir; return 1; fi
+  servidor_sano || { no_quedo "El servidor no lee el catálogo o no es el de la app"; return 1; }
   anotar "Actualizado a $(git -C "$CODIGO" rev-parse --short HEAD)."
   ok "Actualizado. El panel se reinicia en unos segundos para usar su versión nueva."
   ( sleep 3; bash "$YO" admin-reiniciar ) >/dev/null 2>&1 &
@@ -1005,6 +1030,13 @@ revertir() {
   anotar "Revertido a $(git -C "$CODIGO" rev-parse --short HEAD)."
   salud >/dev/null && ok "De vuelta en la versión $(git -C "$CODIGO" rev-parse --short HEAD)." || falla "Revertido, pero AutoPublicador no responde: revisa el registro."
   ( sleep 3; bash "$YO" admin-reiniciar ) >/dev/null 2>&1 &
+}
+
+# Volver atrás a mano: la versión publicada no se vuelve a instalar sola a los 10 minutos; solo una más nueva, o «actualizar» a mano
+revertir_a_mano() {
+  local publicada; publicada="$(version_publicada)"
+  revertir || return 1
+  [ -z "$publicada" ] || echo "$publicada" > "$BASE/version-fallida"
 }
 
 importar() {
@@ -1128,8 +1160,8 @@ case "${1:-estado}" in
   clave) clave ;;
   registro) shift; [ "${1:-}" = "-f" ] && tail -n 30 -f "$REG" || tail -n 40 "$REG" ;;
   admin-registro) shift; [ "${1:-}" = "-f" ] && tail -n 30 -f "$AREG" || tail -n 40 "$AREG" ;;
-  actualizar) actualizar ;;
-  revertir) revertir ;;
+  actualizar) con_turno actualizar ;;
+  revertir) con_turno revertir_a_mano ;;
   dependencias) instalar_python && ok "Dependencias reinstaladas (se usan al reiniciar)." ;;
   respaldo) respaldo ;;
   punto) punto ;;
