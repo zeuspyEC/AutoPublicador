@@ -10,10 +10,11 @@ import '../fuentes'
 import '../index.css'
 import './catalogo.css'
 import { Catalogo } from './Catalogo'
-import { ParaOrbita } from './ParaOrbita'
+import { ParaOrbita, tomarTurno } from './ParaOrbita'
 
-// «?orbita=1»: la app la abre oculta para armar y subir el catálogo y las fichas en PDF para Órbita (ParaOrbita.tsx).
-// Solo eso: sin pantalla, sin bitácora de uso y sin tocar lo guardado para trabajar sin conexión.
+// «?orbita=1»: se abre oculta para armar y subir el catálogo y las fichas en PDF para Órbita (ParaOrbita.tsx): la abre el
+// servidor del negocio o, si él no puede, la app. Solo eso: sin pantalla, sin bitácora de uso y sin tocar lo guardado para
+// trabajar sin conexión.
 const paraOrbita = new URLSearchParams(location.search).has('orbita')
 // Enlace del servidor propio con «#clave=…»: conecta esta página a ese servidor antes de dibujarla
 configurarDesdeEnlace()
@@ -25,8 +26,7 @@ if (!paraOrbita) {
   iniciarUso('catalogo')
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <SinPantallaBlanca app="catalogo">{paraOrbita ? <ParaOrbita /> : <Catalogo />}</SinPantallaBlanca>
-  </StrictMode>,
-)
+const raiz = createRoot(document.getElementById('root')!)
+// Sin StrictMode: la vuelta del servidor es una sola, y en desarrollo React la empezaría dos veces. Un turno que no vale no hace nada
+if (paraOrbita) void tomarTurno().then((turno) => raiz.render(<SinPantallaBlanca app="catalogo"><ParaOrbita turno={turno} /></SinPantallaBlanca>), () => undefined)
+else raiz.render(<StrictMode><SinPantallaBlanca app="catalogo"><Catalogo /></SinPantallaBlanca></StrictMode>)

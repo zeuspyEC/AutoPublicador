@@ -52,5 +52,5 @@ npm run verificar -- --completa --continuar  # si el sistema la cortó por memor
 - **Catálogo local o servidor con la misma interfaz:** `src/catalogo/repositorio.ts` decide, guarda la cola sin conexión y resuelve conflictos.
 - **Sin conexión:** `public/sw.js` guarda todos los archivos de la versión según `archivos-app.json`, que genera el complemento de `vite.config.ts`.
 - **Servidor del negocio** (`servidor-local/`, Python + aiohttp + SQLite): corre 24/7 en un Galaxy S7 con Termux detrás de un túnel y la puerta
-  de Cloudflare; procesa y encuadra las fotos y guarda puntos de restauración. Lo que usan varios módulos va en `servidor-local/comun.py`.
+  de Cloudflare; procesa y encuadra las fotos, rehace solo el catálogo en PDF (`dibujante.py` abre la propia app sin ventana) y guarda puntos de restauración. Lo que usan varios módulos va en `servidor-local/comun.py`.
 - **Grafo del código:** servidor MCP `grafo-codigo` para quién llama a qué y qué afecta un cambio; es un mapa, no la prueba (CONTEXTO §9).

@@ -490,5 +490,10 @@ export function paginasIndice(n: number): number[][] {
 export const firmaDe = (unidades: Pick<Unidad, 'placa' | 'precio' | 'estado'>[]) =>
   unidades.map((u) => `${u.placa}:${Math.round(Number(u.precio) || 0)}:${u.estado || 'disponible'}`).sort().join(',')
 
+const NO_SE_VE = new Set(contrato.noSeVeEnElPdf)
+/** Para JSON.stringify: deja fuera lo que cambia sin que se note (y de la fecha de consulta, solo el día, que es lo que se
+ *  escribe). Sin esto, la actualización diaria del SRI hacía rehacer el catálogo entero por cada vehículo, idéntico. */
+export const soloLoQueSeVe = (k: string, v: unknown) => (NO_SE_VE.has(k) ? undefined : k === 'consultado' ? String(v).slice(0, 10) : v)
+
 /** Los del catálogo general: lo que se ve al abrir el catálogo (carros disponibles), por precio. */
 export const delGeneral = (unidades: Unidad[]) => ordenar(filtrar(unidades, FILTRO_INICIAL), 'precio')

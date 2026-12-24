@@ -25,7 +25,7 @@ import { fusionar, valorParaCampo, type Diferencia } from './dominio/fusion'
 import { migrar } from './dominio/etiquetas'
 import { Respuestas } from './componentes/Respuestas'
 import { PublicacionGeneral } from './componentes/PublicacionGeneral'
-import { useFotosConPrecio } from './catalogo/fotosConPrecio'
+import { useFotosConPrecio, useServidorDibuja } from './catalogo/fotosConPrecio'
 import { useNegocioEnServidor } from './catalogo/marca'
 import type { AvancePdf } from './catalogo/ParaOrbita'
 import { useFotosFuera } from './catalogo/miSeleccion'
@@ -192,10 +192,14 @@ export default function App() {
   const fuera = useFotosFuera()
   const [fondo, setFondo] = useState(false)
   useEffect(() => { const t = setTimeout(() => setFondo(true), 5000); return () => clearTimeout(t) }, [])
-  const conPrecio = useFotosConPrecio(unidadesLista, fotosCatalogo, fuera, perfil, ajustes, vista === 'general' ? 'vista' : fondo ? 'fondo' : 'nada')
+  const conServidor = useMemo(() => !!configServidor()?.clave, [])
+  // El catálogo en PDF, las fichas y las fotos con precio para Órbita los rehace solo el servidor del negocio; si él no puede
+  // (no tiene con qué, falla o el administrador lo apagó), los arma esta app mientras está abierta, como siempre
+  const dibuja = useServidorDibuja(fondo && conServidor)
+  const armaEstaApp = fondo && (!conServidor || (dibuja !== undefined && !dibuja?.solo))
+  const conPrecio = useFotosConPrecio(unidadesLista, fotosCatalogo, fuera, perfil, ajustes, vista === 'general' ? 'vista' : armaEstaApp ? 'fondo' : 'nada')
   // Datos del negocio para Órbita (nombre, asesor, teléfono, ubicación): los mismos de las fotos con precio y el PDF
   useNegocioEnServidor(perfil, ajustes, fondo)
-  const conServidor = useMemo(() => !!configServidor()?.clave, [])
   // Lo que cuenta el marco oculto que arma los PDF para Órbita (src/catalogo/ParaOrbita.tsx). Solo le importa al administrador
   const [avancePdf, setAvancePdf] = useState<AvancePdf | null>(null)
   useEffect(() => {
@@ -204,10 +208,12 @@ export default function App() {
     return () => window.removeEventListener('message', oir)
   }, [])
   const faltaPdf = useMemo(() => {
-    if (!avancePdf?.faltan || identidadGuardada(configServidor())?.rol === 'vendedor') return ''
+    if (identidadGuardada(configServidor())?.rol === 'vendedor') return ''
+    const delServidor = dibuja?.estado === 'fallido' ? `${dibuja.texto}. ` : ''
+    if (!armaEstaApp || !avancePdf?.faltan) return delServidor.trim()
     const { faltan, total, general, fallo } = avancePdf
-    return `${general ? 'Falta el catálogo para Órbita.' : 'Faltan fichas en PDF para Órbita.'} ${fallo ? `${fallo.replace(/\.+$/, '')}. Se intenta de nuevo en un minuto: ${total - faltan} de ${total} listos.` : `Se está armando: ${total - faltan} de ${total}. Deja la app abierta.`}`
-  }, [avancePdf])
+    return `${delServidor}${general ? 'Falta el catálogo para Órbita.' : 'Faltan fichas en PDF para Órbita.'} ${fallo ? `${fallo.replace(/\.+$/, '')}. Se intenta de nuevo en un minuto: ${total - faltan} de ${total} listos.` : `Se está armando: ${total - faltan} de ${total}. Deja la app abierta.`}`
+  }, [avancePdf, dibuja, armaEstaApp])
   const listaPendientes = useMemo(() => pendientes(historial, [...unidadesCatalogo.values()]), [historial, versionCatalogo]) // eslint-disable-line react-hooks/exhaustive-deps
   const nUrgentes = urgentes(listaPendientes).length
   const urgentesAntes = useRef<number | null>(null)
@@ -568,8 +574,8 @@ export default function App() {
   return (
     <>
       {/* Catálogo y fichas en PDF para Órbita: la página del catálogo, oculta, los arma con sus mismas hojas y los sube al
-          servidor del negocio (src/catalogo/ParaOrbita.tsx). Solo con servidor del negocio. */}
-      {fondo && conServidor && <iframe src="catalogo/?orbita=1" title="Catálogo en PDF para Órbita" aria-hidden="true" tabIndex={-1}
+          servidor del negocio (src/catalogo/ParaOrbita.tsx). Solo si el servidor no se encarga él mismo. */}
+      {armaEstaApp && conServidor && <iframe src="catalogo/?orbita=1" title="Catálogo en PDF para Órbita" aria-hidden="true" tabIndex={-1}
         style={{ position: 'fixed', left: -10000, top: 0, width: 794, height: 1123, border: 0, pointerEvents: 'none' }} />}
       <header className="barra">
         <div className="marca-app">

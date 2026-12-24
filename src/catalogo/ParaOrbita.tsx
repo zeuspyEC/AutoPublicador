@@ -4,13 +4,18 @@
 // falten o hayan cambiado. Órbita los manda por WhatsApp tal cual: nunca dibuja un PDF propio.
 // Solo se dibuja lo que cambió (la huella junta los datos, las fotos, el contacto, las ventajas, la fecha y la versión), de
 // uno en uno y en ratos libres. Lo que no llega se reintenta en la siguiente vuelta.
+//
+// Desde la v0.53 la abre el PROPIO SERVIDOR del negocio, sin ventana, cuando cambia algo que se ve (`#turno=…`,
+// servidor-local/dibujante.py): hace una sola vuelta, también con las fotos con precio, y avisa que terminó. La app abierta
+// solo la usa si el servidor no puede (App.tsx).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { almacen } from '../servicios/almacen'
-import { configServidor, pedirJson } from '../servicios/servidorPropio'
+import { configServidor, guardarServidor, pedirJson, servidorDeEstaPagina } from '../servicios/servidorPropio'
 import { fechaLarga } from '../dominio/formato'
-import { completarConHistorial, delGeneral, firmaDe, ordenar, paginasIndice, type Unidad } from './inventario'
+import { completarConHistorial, delGeneral, firmaDe, ordenar, paginasIndice, soloLoQueSeVe, type Unidad } from './inventario'
 import { HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
-import { contacto as leerContacto } from './marca'
+import { contacto as leerContacto, usarDatosPdf, ventajasActivas } from './marca'
+import { fotosQueFaltan, ponerFoto } from './fotosConPrecio'
 import { generarPdf, huellaTexto, respiro } from './pdf'
 import { paraMiPdf } from './miSeleccion'
 import { crearRepositorio, type Foto } from './repositorio'
@@ -32,7 +37,7 @@ function trabajos(crudas: Unidad[], fotos: Record<string, Foto[]>, comun: Comun,
   const general = delGeneral(completas)
   const usadas = (lista: Unidad[]) => Object.fromEntries(lista.map((u) => [u.placa, paraMiPdf(u.placa, fotos[u.placa] ?? [])]))
   const huella = (clave: string, lista: Unidad[], f: Record<string, Foto[]>) =>
-    huellaTexto(JSON.stringify([clave, lista, Object.values(f).map((x) => x.slice(0, 1).map((y) => [y.id, y.encuadre ?? null])), comun]))
+    huellaTexto(JSON.stringify([clave, lista, Object.values(f).map((x) => x.slice(0, 1).map((y) => [y.id, y.encuadre ?? null])), comun], soloLoQueSeVe))
   const lista: Trabajo[] = []
   if (general.length) {
     const f = usadas(general)
@@ -72,7 +77,21 @@ function Hojas({ t, comun }: { t: Trabajo; comun: Comun }) {
   )
 }
 
-export function ParaOrbita() {
+const enviar = (cuerpo: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) })
+
+/** `#turno=…`: esta página la abrió el servidor. Cambia el código, una vez, por la clave con que sube y los datos del negocio, y los
+ *  deja donde la app los lee siempre: así dibuja lo mismo que el teléfono del dueño. null: la abrió la app. */
+export async function tomarTurno(): Promise<string | null> {
+  const codigo = /(?:^#|&)turno=([\w-]+)/.exec(location.hash)?.[1], url = servidorDeEstaPagina()
+  if (!codigo || !url) return null
+  history.replaceState(null, '', location.pathname + location.search)
+  const r = await pedirJson<{ clave: string; negocio: Parameters<typeof usarDatosPdf>[0] | null }>({ url, clave: '' }, '/catalogo/dibujante/turno', enviar({ turno: codigo }), 30000)
+  guardarServidor({ url, clave: r.clave })
+  usarDatosPdf(r.negocio ?? {})
+  return codigo
+}
+
+export function ParaOrbita({ turno }: { turno: string | null }) {
   const [actual, setActual] = useState<{ t: Trabajo; comun: Comun; listo: (fallo: string) => void } | null>(null)
   const caja = useRef<HTMLDivElement>(null)
 
@@ -91,7 +110,7 @@ export function ParaOrbita() {
       try {
         visto = await marca().catch(() => visto)
         const [datos, suyos] = await Promise.all([crearRepositorio().cargar(), pedirJson<Suyos>(c, '/catalogo/pdfs', {}, 30000)])
-        const comun: Comun = { contacto: leerContacto(), fecha: fechaLarga(), ventajas: almacen.ajustes().beneficios.filter((b) => b.activo).map((b) => b.texto) }
+        const comun: Comun = { contacto: leerContacto(), fecha: fechaLarga(), ventajas: ventajasActivas() }
         const { lista, total } = trabajos(datos.unidades, datos.fotos, comun, suyos)
         const faltan = new Set(lista.filter((t) => t.falta).map((t) => t.clave))
         let ultimoFallo = ''
@@ -112,6 +131,33 @@ export function ParaOrbita() {
       ocupado = false
       if (vivo) reloj = setTimeout(() => void vuelta(), espera)
     }
+    /** La única vuelta de la página que abrió el servidor: el general, las fichas y las fotos con precio, contando cómo va. */
+    const porElServidor = async (codigo: string) => {
+      const fallos: string[] = []
+      let hechos = 0, total = 0
+      const contar = (fin = false) => pedirJson(c, '/catalogo/dibujante/avance', enviar({ turno: codigo, hechos, total, fallos, fin }), 15000).catch(() => undefined)
+      try {
+        const [datos, suyos] = await Promise.all([crearRepositorio().cargar(), pedirJson<Suyos>(c, '/catalogo/pdfs', {}, 30000)])
+        const comun: Comun = { contacto: leerContacto(), fecha: fechaLarga(), ventajas: ventajasActivas() }
+        const { lista } = trabajos(datos.unidades, datos.fotos, comun, suyos)
+        const fotos = await fotosQueFaltan(datos.unidades, datos.fotos, almacen.perfil()!, almacen.ajustes().ubicacion)
+        total = lista.length + fotos.length
+        await contar()
+        for (const t of lista) {
+          const fallo = await dibujar(t, comun)
+          if (fallo) fallos.push(fallo); else hechos++
+          await contar()
+        }
+        setActual(null)
+        for (const x of fotos) {
+          try { await ponerFoto(x); hechos++ } catch (e) { fallos.push(e instanceof Error ? e.message : 'No se pudo dibujar una foto con precio') }
+          await contar()
+        }
+      } catch (e) { fallos.push(e instanceof Error ? e.message : 'No se pudo leer el catálogo') }
+      await new Promise((r) => setTimeout(r, 1000)) // que lo dibujado termine de guardarse: la vuelta siguiente no lo repite
+      for (let i = 0; i < 5 && !(await contar(true)); i++) await new Promise((r) => setTimeout(r, 2000))
+    }
+    if (turno) { void porElServidor(turno); return () => { vivo = false } }
     // Un solo marco a la vez aunque la app esté abierta en dos pestañas
     const correr = () => (navigator.locks
       ? navigator.locks.request('ap-pdf-orbita', { ifAvailable: true }, async (l) => { if (l) await vuelta() })
@@ -123,7 +169,7 @@ export function ParaOrbita() {
       void marca().then((h) => { if (vivo && visto >= 0 && h !== visto) void correr() }).catch(() => {})
     }, MIRAR_MS)
     return () => { vivo = false; clearTimeout(reloj); clearInterval(mira) }
-  }, [])
+  }, [turno])
 
   // Con las hojas en la página: se espera a las letras y a las fotos, se arma el PDF y se sube
   useLayoutEffect(() => {

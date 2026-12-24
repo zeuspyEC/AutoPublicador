@@ -118,8 +118,27 @@ exigir '[ "$(tail -1 "$SIM/registrados" 2>/dev/null)" = "https://tunel-2.tryclou
 exigir '[ "$(wc -l < "$SIM/aperturas")" -eq 2 ] && kill -0 "$tunel"' "un túnel que se reconecta tras rechazos sueltos no se cierra"
 kill "$tunel" 2>/dev/null; wait "$tunel" 2>/dev/null
 
+# El historial del repositorio se reescribe (2026-12-24: se quitaron placas reales de versiones viejas). Se ejecuta la función real
+# actualizar con repositorios de git de verdad; solo se sustituye lo que sale a la red, instala o reinicia.
+eval "$(sed -n '/^actualizar() {/,/^}/p' "$SCRIPT")"
+version_publicada() { cat "$SIM/publicada"; }; instalar_python() { :; }; descargar_app() { :; }; copiar_comandos() { :; }; servidor_sano() { return 0; }; revertir() { :; }
+APP="$SIM/app"; CODIGO="$SIM/codigo"; ORIGEN="$SIM/origen"; YO="$SIM/reiniciar.sh"; : > "$YO"
+git_prueba() { git -C "$ORIGEN" -c user.name=prueba -c user.email=prueba@prueba -c commit.gpgsign=false "$@"; }
+mkdir -p "$ORIGEN/servidor-local/android" && cp "$AQUI"/*.py "$ORIGEN/servidor-local/" && cp "$SCRIPT" "$ORIGEN/servidor-local/android/"
+git init -q "$ORIGEN" && git_prueba checkout -q -b main 2>/dev/null; echo uno > "$ORIGEN/nota"; git_prueba add -A 2>/dev/null; git_prueba commit -qm uno
+git clone -q -b main "$ORIGEN" "$CODIGO" 2>/dev/null
+echo dos > "$ORIGEN/nota"; git_prueba commit -qam dos; git_prueba rev-parse HEAD > "$SIM/publicada"
+actualizar >/dev/null 2>&1; avance="$?$(cat "$CODIGO/nota")"
+git_prueba checkout -q --orphan limpia; echo tres > "$ORIGEN/nota"; git_prueba add -A 2>/dev/null; git_prueba commit -qm limpio; git_prueba branch -qM main
+git_prueba rev-parse HEAD > "$SIM/publicada"
+actualizar >/dev/null 2>&1; r=$?
+exigir '[ "${avance%$(printf "\r")}" = 0dos ] && [ "$r" = 0 ] && [ "$(git -C "$CODIGO" rev-parse HEAD)" = "$(cat "$SIM/publicada")" ] && grep -q tres "$CODIGO/nota"' "actualizar avanza a la versión publicada, también si el historial del repositorio se reescribió"
+git_prueba checkout -q -b suelta; echo cuatro > "$ORIGEN/nota"; git_prueba commit -qam suelta; git_prueba rev-parse HEAD > "$SIM/publicada"
+actualizar >/dev/null 2>&1; r=$?
+exigir '[ "$r" = 2 ] && grep -q tres "$CODIGO/nota"' "una versión que no está en la rama principal se rechaza y no se toca nada"
+
 echo
 # Lo de verdad aquí: las funciones restaurar/importar del comando, servidor.py y respaldos.py. Encender y apagar el
 # servidor se sustituyen (para eso está la prueba real en el teléfono: servidor-local/prueba_real.sh)
-[ "$fallos" -eq 0 ] && echo "Todo bien en $DONDE: restaurar e importar con datos de prueba (encender y apagar sustituidos)" || echo "$fallos falla(s)"
+[ "$fallos" -eq 0 ] && echo "Todo bien en $DONDE: restaurar, importar y actualizar con datos de prueba (encender y apagar sustituidos)" || echo "$fallos falla(s)"
 exit "$fallos"

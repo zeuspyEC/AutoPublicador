@@ -92,6 +92,8 @@ describe('contrato único (src/contrato.json)', () => {
     expect(Number(servidorPy.match(/^CARACTERES_POR_DATO = (\d+)/m)?.[1])).toBe(contrato.limites.caracteresPorDato)
     expect(Number(servidorPy.match(/^CARACTERES_DESTACADOS = (\d+)/m)?.[1])).toBe(contrato.limites.caracteresDestacados)
     expect(Number(servidorPy.match(/^PRECIO_MAXIMO = (\d+)/m)?.[1])).toBe(contrato.limites.precioMaximo)
+    // Lo que no se ve en el PDF: si las listas no coincidieran, el servidor abriría la app en vano o no la abriría cuando toca
+    expect(conjunto([...(servidorPy.match(/^NO_SE_VE = \(([^)]+)\)/m)?.[1] ?? '').matchAll(/"(\w+)"/g)].map((m) => m[1])), 'NO_SE_VE de servidor.py ≠ contrato.noSeVeEnElPdf').toEqual(conjunto(contrato.noSeVeEnElPdf))
   })
 })
 

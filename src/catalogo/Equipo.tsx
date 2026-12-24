@@ -41,7 +41,8 @@ const dia = (iso: string) => fechaCorta(`${iso.slice(0, 10)}T12:00:00`)
 const diasHasta = (iso: string) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse(`${fechaHace(0)}T00:00:00Z`)) / 86400e3)
 
 // ── Vendedores ──
-interface Vendedor { id: string; nombre: string; creado: string; revocado: string | null }
+/** `delServidor`: la clave con que el propio servidor rehace el catálogo (servidor-local/dibujante.py); quitarle el acceso lo apaga. */
+interface Vendedor { id: string; nombre: string; creado: string; revocado: string | null; delServidor?: boolean }
 
 /** «Vendedores» (solo el administrador): crear uno da SU enlace una sola vez (para mandarlo por WhatsApp); revocar lo
  *  desconecta al instante. */
@@ -63,7 +64,8 @@ export function Vendedores({ c }: { c: ConfigServidor }) {
     } catch (e) { setError((e as Error).message) } finally { setTrabajando(false) }
   }
   async function revocar(v: Vendedor) {
-    if (!confirm(`¿Quitarle el acceso a ${v.nombre}? Su enlace deja de funcionar al instante. Lo que ya hizo queda en el catálogo y en la bitácora.`)) return
+    if (!confirm(v.delServidor ? `¿Quitarle el acceso a ${v.nombre}? El servidor dejará de rehacer solo el catálogo en PDF, las fichas y las fotos con precio: los armará AutoPublicador cuando lo abras. Se vuelve a encender en «Fotos automáticas».`
+      : `¿Quitarle el acceso a ${v.nombre}? Su enlace deja de funcionar al instante. Lo que ya hizo queda en el catálogo y en la bitácora.`)) return
     setError('')
     try { await pedirJson(c, `/catalogo/vendedores/${v.id}`, { method: 'DELETE' }); cargar() } catch (e) { setError((e as Error).message) }
   }
@@ -94,9 +96,9 @@ export function Vendedores({ c }: { c: ConfigServidor }) {
       {error && <p className="aviso" role="alert">{error}</p>}
       {lista && (
         <ul className="lista-vendedores">
-          {activos.length === 0 && <li className="ayuda">Todavía no hay vendedores: solo tú entras.</li>}
+          {activos.every((v) => v.delServidor) && <li className="ayuda">Todavía no hay vendedores: solo tú entras.</li>}
           {activos.map((v) => (
-            <li key={v.id}><span><strong>{v.nombre}</strong> <small className="ayuda">desde {dia(v.creado)}</small></span>
+            <li key={v.id}><span><strong>{v.nombre}</strong> <small className="ayuda">{v.delServidor ? 'la usa el servidor para rehacer solo el catálogo, las fichas y las fotos con precio' : `desde ${dia(v.creado)}`}</small></span>
               <button type="button" className="boton peligro" onClick={() => void revocar(v)}>Quitar acceso</button></li>
           ))}
           {revocados.length > 0 && <li className="ayuda">Sin acceso: {revocados.map((v) => v.nombre).join(', ')}</li>}

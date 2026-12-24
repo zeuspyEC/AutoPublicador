@@ -30,6 +30,7 @@ umask 077  # archivos nuevos: solo los lee el usuario de Termux (otras apps no)
 #   autopublicador ssh-llave "…"   autoriza una llave pública SSH · ssh-iniciar / ssh-detener
 #   autopublicador entrada         crea la carpeta compartida de fotos (~/autopublicador/entrada) y explica cómo enlazarla con Syncthing
 #   autopublicador relleno         instala los modelos que BORRAN personas de las fotos para Marketplace (SAM 2.1 + LaMa + D-FINE, ~800 MB, opcional) · relleno-quitar
+#   autopublicador dibujante       el servidor rehace SOLO el catálogo en PDF, las fichas y las fotos con precio, sin abrir la app (navegador sin ventana en su carpeta, ~205 MB, opcional) · dibujante-quitar
 #   autopublicador limpiar | verificar | dependencias | rotar | escritorio
 set -u
 
@@ -471,7 +472,12 @@ revisar() {
     fallido|recuperando|pausado) pendientes+=("Fotos para Marketplace: $(echo "$s" | dato procesamiento.texto).") ;;
     activo|pendiente|alDia) ok "Fotos para Marketplace: $(echo "$s" | dato procesamiento.texto)." ;;
   esac
-  for t in encuadre placas carpeta; do case "$(echo "$s" | dato "tareas.$t")" in recuperando|fallida|bloqueada) pendientes+=("La tarea «$t» del servidor no está bien: mira «autopublicador registro».") ;; esac; done
+  case "$(echo "$s" | dato catalogo.estado)" in
+    fallido|apagado|sinDatos) pendientes+=("Catálogo en PDF: $(echo "$s" | dato catalogo.texto).") ;;
+    "") info "El catálogo en PDF lo arma la app abierta (para que lo haga solo el servidor: «autopublicador dibujante»)." ;;
+    *) ok "Catálogo en PDF: lo rehace solo el servidor. $(echo "$s" | dato catalogo.texto)." ;;
+  esac
+  for t in encuadre placas carpeta catalogo; do case "$(echo "$s" | dato "tareas.$t")" in recuperando|fallida|bloqueada) pendientes+=("La tarea «$t» del servidor no está bien: mira «autopublicador registro».") ;; esac; done
   if [ "$SSH" = 1 ]; then if pgrep -x sshd >/dev/null 2>&1; then ok "SSH encendido (puerto 8022, solo con llave)."; else aviso "SSH estaba apagado."; arreglar=1; fi; fi
   if [ "$PUBLICO" = 1 ] && ! vivo_pid "$TPIDF"; then aviso "El túnel hacia la dirección del negocio estaba cerrado."; arreglar=1; fi
   if [ "$arreglar" = 1 ]; then info "Encendiendo lo que faltaba…"; AP_REVISANDO=1 iniciar >/dev/null 2>&1; sleep 3
@@ -700,6 +706,7 @@ estado() {
     [ "$APP_SOLO_TAILSCALE" = 1 ] || echo "    En el Wi-Fi:         $red/AutoPublicador/catalogo/#clave=$(clave_visible)"
     echo "  Conectados ahora:      $(echo "$s" | dato conectados)"
     echo "  Fotos (Marketplace):   $(echo "$s" | dato procesamiento.estado | sed "s/alDia/al día/") · $(echo "$s" | dato procesamiento.texto)"
+    [ -n "$(echo "$s" | dato catalogo.estado)" ] && echo "  Catálogo en PDF:       el servidor lo rehace solo · $(echo "$s" | dato catalogo.texto)"
   fi
   if salud_admin >/dev/null; then
     local red_admin; red_admin="$(echo "$s" | dato red)"
@@ -812,6 +819,43 @@ relleno_quitar() {
   rm -rf "$BASE/modelos/lama_fp32.onnx" "$BASE/modelos/lama_fp32.onnx.parcial" "$BASE/modelos/sam2.1-tiny" \
     "$BASE/modelos/dfine_s_coco.onnx" "$BASE/modelos/dfine_s_coco.onnx.parcial" "$BASE/modelos/optimizados"
   ok "Modelos para borrar personas quitados."; detener >/dev/null; iniciar
+}
+# El servidor rehace solo el catálogo en PDF, las fichas y las fotos con precio (dibujante.py, v0.53): abre la app en un navegador
+# sin ventana. Es el «headless_shell» del paquete chromium de Termux, con lo justo (~205 MB), en SU carpeta: apt lo baja y
+# comprueba la firma del repositorio y la suma de cada paquete, pero no se instala ni se cambia ningún paquete de Termux. Se quita
+# borrándola. Sin él, los PDF los arma la app abierta, como antes.
+abrir_navegador() { local dir="$1"; shift; LD_LIBRARY_PATH="$dir:$dir/lib:$PREFIX/lib" "$dir/headless_shell" "$@"; }
+dibujante() {
+  [ -n "${AP_PRUEBA:-}" ] && return 1
+  local libre tmp="$BASE/navegador.tmp" nuevo="$BASE/navegador.nuevo" raiz salida lib d f o
+  libre="$(df -Pk "$BASE" | awk 'NR==2{print int($4/1024)}')"
+  [ "${libre:-0}" -ge 2000 ] || { falla "Hacen falta 2 GB libres mientras se prepara (hay ${libre:-?} MB); al terminar ocupa ~205 MB."; return 1; }
+  rm -rf "$tmp" "$nuevo"; mkdir -p "$tmp/listas/partial" "$tmp/cache/archives/partial" "$tmp/raiz" "$nuevo/lib"
+  printf '%s\n' "deb https://packages.termux.dev/apt/termux-main stable main" "deb https://packages.termux.dev/apt/termux-x11 x11 main" > "$tmp/fuentes.list"
+  o=(-o "Dir::Etc::sourcelist=$tmp/fuentes.list" -o "Dir::Etc::sourceparts=$tmp/nada" -o "Dir::State::lists=$tmp/listas" -o "Dir::Cache=$tmp/cache")
+  info "Bajando el navegador del repositorio de Termux (~220 MB, una sola vez)…"
+  { apt-get "${o[@]}" -q update && apt-get "${o[@]}" -y -q --no-install-recommends --download-only install chromium; } > "$tmp/apt.log" 2>&1 ||
+    { tail -3 "$tmp/apt.log"; rm -rf "$tmp" "$nuevo"; falla "No se pudo bajar el navegador."; return 1; }
+  raiz="$tmp/raiz/data/data/com.termux/files/usr"
+  for d in "$tmp"/cache/archives/*.deb; do dpkg-deb -x "$d" "$tmp/raiz" && rm -f "$d" || { rm -rf "$tmp" "$nuevo"; falla "No se pudo abrir $(basename "$d")."; return 1; }; done
+  for f in headless_shell libffmpeg.so icudtl.dat headless_lib_data.pak headless_lib_strings.pak v8_context_snapshot.bin snapshot_blob.bin; do
+    [ ! -e "$raiz/lib/chromium/$f" ] || cp "$raiz/lib/chromium/$f" "$nuevo/"
+  done
+  # Las librerías que Termux no tiene se agregan una por una, hasta que arranca (cambian con la versión: no se escriben a mano)
+  until salida="$(abrir_navegador "$nuevo" --version 2>&1)"; do
+    lib="$(printf '%s\n' "$salida" | sed -n 's/.*library "\([^"]*\)" not found.*/\1/p' | head -1)"
+    if [ -z "$lib" ] || [ ! -e "$raiz/lib/$lib" ] || [ -e "$nuevo/lib/$lib" ]; then rm -rf "$tmp" "$nuevo"; falla "El navegador no arranca en este teléfono: $(printf '%s' "$salida" | tail -1 | cut -c1-200)"; return 1; fi
+    cp -L "$raiz/lib/$lib" "$nuevo/lib/"
+  done
+  # Que abra una página de verdad, lanzado igual que lo hará el servidor, antes de ponerlo en su lugar
+  "$VENV/bin/python" "$CODIGO/servidor-local/dibujante.py" probar "$nuevo/headless_shell" || { rm -rf "$tmp" "$nuevo"; falla "El navegador arranca pero no abre páginas: no se usa."; return 1; }
+  rm -rf "$BASE/navegador"; mv "$nuevo" "$BASE/navegador"; rm -rf "$tmp"
+  ok "$salida listo en su carpeta ($(du -sm "$BASE/navegador" | cut -f1) MB). El servidor rehace solo el catálogo, las fichas y las fotos con precio cuando cambia algo."
+  detener >/dev/null; iniciar
+}
+dibujante_quitar() {
+  rm -rf "$BASE/navegador" "$BASE/navegador-perfil" "$BASE/navegador.log"
+  ok "Navegador quitado: el catálogo en PDF lo arma la app abierta."; detener >/dev/null; iniciar
 }
 # Carpeta compartida (entrada.py): lo que aparezca aquí, en una carpeta por vehículo con la placa en el nombre, entra solo
 # al catálogo. La sincronización la hace Syncthing (cifrada de punta a punta; por Tailscale o por sus relevos desde
@@ -930,13 +974,15 @@ actualizar() {
   # Solo versiones que están en la rama principal del repositorio (auditoría de seguridad 2026-12-05): un version.txt
   # alterado no puede llevar el teléfono a un commit cualquiera.
   git -C "$CODIGO" merge-base --is-ancestor "$destino" origin/main 2>/dev/null || { falla "La versión publicada ($destino) no está en la rama principal: no se actualiza."; alerta "Actualización rechazada: la versión publicada no está en la rama principal."; return 2; }
-  git -C "$CODIGO" merge -q --ff-only "$destino" || { falla "No se pudo pasar a la versión $destino."; return 2; }
+  # Si el historial del repositorio se reescribió (2026-12-24: se quitaron placas reales de versiones viejas) no se puede avanzar sin más:
+  # se pasa directo a la publicada, que arriba ya se comprobó que está en la rama principal. Aquí no hay cambios propios que perder
+  git -C "$CODIGO" merge -q --ff-only "$destino" 2>/dev/null || git -C "$CODIGO" reset -q --hard "$destino" || { falla "No se pudo pasar a la versión $destino."; return 2; }
   if [ "$(git -C "$CODIGO" rev-parse HEAD)" = "$previo" ]; then ok "El código ya estaba al día."; else ok "Código nuevo: $(git -C "$CODIGO" log --oneline -1)"; fi
   info "Dependencias…"
   instalar_python || { falla "Fallaron las dependencias: se vuelve a la versión anterior."; revertir; return 1; }
   "$VENV/bin/python" -m py_compile "$CODIGO/servidor-local/servidor.py" "$CODIGO/servidor-local/admin.py" "$CODIGO/servidor-local/respaldos.py" \
     "$CODIGO/servidor-local/procesado.py" "$CODIGO/servidor-local/encuadre.py" "$CODIGO/servidor-local/cache_fotos.py" "$CODIGO/servidor-local/tareas.py" \
-    "$CODIGO/servidor-local/comun.py" "$CODIGO/servidor-local/datos.py" "$CODIGO/servidor-local/entrada.py" "$CODIGO/servidor-local/placas_foto.py" \
+    "$CODIGO/servidor-local/comun.py" "$CODIGO/servidor-local/datos.py" "$CODIGO/servidor-local/entrada.py" "$CODIGO/servidor-local/placas_foto.py" "$CODIGO/servidor-local/dibujante.py" \
     && bash -n "$CODIGO/servidor-local/android/autopublicador" || { falla "El código nuevo tiene errores: se vuelve a la versión anterior."; revertir; return 1; }
   info "App…"; descargar_app || alerta "Se actualizó el servidor pero no se pudo bajar la app nueva: el teléfono sirve la anterior (se reintenta en la próxima actualización)."
   copiar_comandos
@@ -1099,6 +1145,8 @@ case "${1:-estado}" in
   entrada) entrada ;;
   relleno) relleno ;;
   relleno-quitar) relleno_quitar ;;
+  dibujante) dibujante ;;
+  dibujante-quitar) dibujante_quitar ;;
   verificar) verificar ;;
   rotar) rotar forzar ;;
   ssh-iniciar) ssh_iniciar ;;

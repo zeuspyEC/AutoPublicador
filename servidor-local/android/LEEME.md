@@ -115,6 +115,7 @@ autopublicador admin-usuario     crear NOMBRE --rol lector | revocar NOMBRE | bo
 autopublicador ssh-llave "ssh-ed25519 AAAA… mi-pc"   luego: ssh-iniciar (o SSH=1 en la configuración)
 autopublicador entrada           carpeta compartida de fotos (~/autopublicador/entrada) + Syncthing; ver «Fotos automáticas» abajo
 autopublicador relleno           modelos que borran personas de las fotos para Marketplace (SAM 2.1 + LaMa + D-FINE, ~800 MB con sus copias optimizadas, opcional; pide 1,8 GB libres) · relleno-quitar
+autopublicador dibujante         el servidor rehace SOLO el catálogo en PDF, las fichas y las fotos con precio (navegador sin ventana en su carpeta, ~205 MB; pide 2 GB libres mientras se prepara) · dibujante-quitar
 autopublicador limpiar | verificar | dependencias | rotar | publico | publico-cerrar | escritorio
 ```
 
@@ -144,6 +145,18 @@ autopublicador limpiar | verificar | dependencias | rotar | publico | publico-ce
 Borrar personas que el encuadre no deja fuera necesita `autopublicador relleno` (SAM 2.1 + LaMa + D-FINE, 380 MB y otro tanto de copias optimizadas que cargan 5 veces más rápido; medido en el S7: pico 1,1-1,3 GB, 86 s de mediana por foto con personas borradas, 9-12 s las demás; se cargan de a uno y se sueltan).
 **Pruébalo primero** y mira `autopublicador estado`; si el teléfono se queda sin memoria, `autopublicador relleno-quitar`.
 Sin él, esas fotos se marcan «Revisar».
+
+### El catálogo en PDF se rehace solo (v0.53)
+
+`autopublicador dibujante` baja el `headless_shell` de Chromium del repositorio de Termux (apt comprueba su firma), lo deja en `~/autopublicador/navegador`
+**sin instalar ni cambiar ningún paquete de Termux**, comprueba que abra páginas y reinicia el servidor. Desde ahí, cuando cambia algo que se ve
+(precio, estado, foto principal, color…), el servidor abre su propia página sin ventana, rehace solo lo que cambió y la cierra. Medido en el S7: un cambio,
+unos 30 s de trabajo; todo (58 piezas), 111 s; la memoria disponible baja unos 660 MB, así que pide 1 GB libre y se corta por debajo de 250 MB.
+
+* **Cómo va:** `autopublicador estado` o el catálogo → «Fotos automáticas». Lo que pasa queda en `registro.log` («Catálogo: rehecho solo en 28 s…»).
+* **Apagarlo:** quítale el acceso a «PC catálogo» en el catálogo → «Vendedores» (es su clave; nunca usa la del administrador), o `autopublicador dibujante-quitar`.
+* **La primera vez** necesita tu horario y tus ventajas: los manda la app al abrirla en tu teléfono (0.53 o posterior).
+* Si falla, queda lo anterior, lo dice con el motivo y lo arma la app abierta. Lo último que dijo el navegador: `navegador.log`.
 
 ## 6. Respaldos y recuperación
 
@@ -185,6 +198,7 @@ Comprime `servidor-local\datos` de la PC, cópialo al teléfono y: `autopublicad
 ~/autopublicador/codigo         código (git)               ~/autopublicador/app          app compilada
 ~/autopublicador/datos          catálogo, fotos, clave     ~/autopublicador/ajustes.conf configuración
 ~/autopublicador/modelos        modelo del encuadre (YOLOX-tiny, Apache-2.0; se baja una vez y se comprueba su SHA-256)
+~/autopublicador/navegador      Chromium sin ventana (rehace el catálogo en PDF) · navegador-perfil: lo ya dibujado · navegador-clave.json: su clave de vendedor (600)
 ~/autopublicador/fotos-reducidas  versiones reducidas de las fotos (PDF y miniaturas; se regeneran solas, sin respaldo)
 ~/autopublicador/respaldos      copias completas y puntos de restauración (privada de Termux)
 ~/autopublicador/admin          usuarios, auditoría, tareas, historial de configuración

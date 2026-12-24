@@ -12,6 +12,7 @@ import { cabecerasServidor, configServidor, mismaPuertaConOtroNombre, type Confi
 import { huellaImagen, sha256Hex } from './huellas'
 import { soltarFoto, urlDeFoto, type Encuadre } from './objetos'
 import { esObjeto, normalizarUnidad, seDiceVendido, type Unidad } from './inventario'
+import type { ServidorDibuja } from './fotosConPrecio'
 
 /** Dónde está cada foto: solo en el teléfono, en la cola, subiendo, o recibida y verificada (sha256) por el servidor. */
 export type EstadoFoto = 'local' | 'pendiente' | 'subiendo' | 'verificada'
@@ -51,6 +52,8 @@ export interface Automatizacion {
   entrada: { activa: boolean; ultimaRevision: string | null; ultimoError: string | null; cuentas: Record<string, number>
     problemas: { ruta: string; placa: string | null; estado: string; motivo: string; detalle: string | null; momento: string }[]
     ultimaRecibida: { momento: string; placa: string } | null }
+  /** El catálogo, las fichas y las fotos con precio los rehace solo el servidor (v0.53). Ausente: los arma la app abierta. */
+  servidor?: ServidorDibuja
 }
 /** Carpetas compartidas detenidas porque no se sabe de qué vehículo son, con el motivo. Las que se están leyendo o ya se
  * decidieron no salen: se resuelven solas en segundos. El servidor manda lo más nuevo primero, y eso es lo que vale. */

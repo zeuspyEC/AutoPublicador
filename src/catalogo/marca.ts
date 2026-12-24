@@ -52,6 +52,20 @@ export function datosNegocio(): DatosNegocio {
   return { nombre: dato(c.negocio), asesor: dato(p?.nombre), telefono: telefonoValido(p?.telefono ?? '') ? c.telefono : null, ubicacion: dato(c.ubicacion) }
 }
 
+/** Las ventajas que van en la portada y en cada ficha («Garantía incluida»…): las activas de Ajustes. */
+export const ventajasActivas = () => almacen.ajustes().beneficios.filter((b) => b.activo).map((b) => b.texto)
+
+// Desde la v0.53 van también el horario y las ventajas, lo demás que lleva el PDF: con ellos el servidor lo rehace solo, igual
+// que este teléfono (servidor-local/dibujante.py). Órbita no los recibe.
+interface DatosPdf extends DatosNegocio { horario: string; ventajas: string[] }
+
+/** Al revés: la página que abre el servidor para dibujar guarda los datos que él tiene donde la app los lee siempre. */
+export function usarDatosPdf(n: Partial<DatosPdf>) {
+  almacen.guardarPerfil({ nombre: n.asesor ?? '', telefono: n.telefono ?? '', estiloTelefono: 'puntos', horario: n.horario ?? '' })
+  almacen.guardarAjustes({ ...almacen.ajustes(), ubicacion: n.ubicacion ?? '', beneficios: (n.ventajas ?? []).map((texto, i) => ({ id: `v${i}`, texto, activo: true })) })
+  guardarNegocio(n.nombre ?? '')
+}
+
 // Espera tras el último cambio: en Ajustes el perfil se guarda mientras se escribe; sin ella cada letra sería un cambio a medias
 const REVISION_NEGOCIO_MS = 10 * 60000, REINTENTO_NEGOCIO_MS = 60000, CALMA_NEGOCIO_MS = 3000
 
@@ -65,9 +79,10 @@ export function useNegocioEnServidor(perfil: Perfil | null, ajustes: Ajustes, ac
     const enviar = async () => {
       const c = configServidor()
       if (!c?.clave || identidadGuardada(c)?.rol === 'vendedor') return
-      const n = datosNegocio()
+      const publicos = datosNegocio()
+      const n: DatosPdf = { ...publicos, horario: almacen.perfil()?.horario ?? '', ventajas: ventajasActivas() }
       let espera = REVISION_NEGOCIO_MS
-      if (Object.values(n).some(Boolean)) {
+      if (Object.values(publicos).some(Boolean)) {
         try {
           await pedirJson(c, '/catalogo/negocio', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(n) }, 20000)
         } catch (e) {

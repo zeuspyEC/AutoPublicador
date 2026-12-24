@@ -44,6 +44,7 @@ import entrada as ent  # recepción automática desde una carpeta compartida (v0
 import placas_foto as pf  # leer la placa en las fotos de una carpeta sin placa en el nombre (v0.44; opcional)
 import cache_fotos
 import procesado as proc  # cadena de procesamiento: fotos listas para Marketplace (v0.35)
+import dibujante as dib  # abre la app sin ventana para que rehaga sola el catálogo en PDF (v0.53; opcional: sin navegador no se usa)
 
 try:  # Reducir fotos al tamaño que se muestra (PDF y miniaturas). Opcional: sin Pillow se entrega la original.
     from PIL import Image, ImageOps
@@ -58,10 +59,10 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.19.0"
+VERSION = "1.20.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 13  # 13: el general en PDF vence solo por lo que sale en él (X-Firma: los carros disponibles) · 12: «decirVendido» en cada vehículo (¿Órbita les puede decir a los clientes que se vendió?) · 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 14  # 14: el servidor rehace solo el catálogo, las fichas y las fotos con precio («servidor» en /catalogo/pdfs y /catalogo/tarjetas, /catalogo/dibujante/…, horario y ventajas en PUT /catalogo/negocio) · 13: el general en PDF vence solo por lo que sale en él (X-Firma: los carros disponibles) · 12: «decirVendido» en cada vehículo (¿Órbita les puede decir a los clientes que se vendió?) · 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -396,6 +397,22 @@ def con_decir_vendido(u: dict) -> dict:
     return {**u, "decirVendido": u.get("estado") == "vendido" and u.get("decirVendido") is True}
 
 
+# Lo que cambia sin que se note en el PDF, las fichas ni las fotos con precio: los momentos en que se guardó y los códigos que el SRI
+# inventa en cada consulta. La misma lista está en src/contrato.json (noSeVeEnElPdf) y la usa la app para no rehacer en vano.
+NO_SE_VE = ("actualizado", "edicion", "decirVendido", "codigoRubro", "codigoConsultaComponente")
+
+
+def lo_que_se_ve(v: Any) -> Any:
+    if isinstance(v, dict):
+        return {k: lo_que_se_ve(x) for k, x in v.items() if k not in NO_SE_VE and k != "consultado"}
+    return [lo_que_se_ve(x) for x in v] if isinstance(v, list) else v
+
+
+def en_enteros(precio: Any) -> int:
+    """El precio como lo redondea la app (Math.round). No round(): Python lleva 2100,5 a 2100 y la app a 2101, y nunca coincidirían."""
+    return math.floor(float(precio or 0) + 0.5)
+
+
 def sale_en_general(u: dict) -> bool:
     """¿Sale en el catálogo general en PDF? Solo los carros disponibles, lo que se ve al abrir el catálogo (= delGeneral() de
     src/catalogo/inventario.ts). Un reservado ya no se le vende a nadie más (pedido del dueño, 2026-12-24)."""
@@ -492,6 +509,7 @@ class Almacen:
         datos.crear(self.db)  # bitácora permanente (la primera vez se reconstruye con lo que había)
         ent.crear(self.db)  # registro de lo recibido de la carpeta compartida
         self.firma_procesado: str | None = None  # firma de la cadena de procesamiento en uso (None: no corre)
+        self._visto: tuple = (None, ("", ""))  # la última huella de lo que se ve, para no calcularla si nada cambió
         self.pausa_procesado: str | None = None  # por qué la cadena está esperando (calor, espacio), o None
         self.esperan: dict[str, tuple[float, int, str]] = {}  # foto que espera un modelo, memoria o espacio → (cuándo reintentar, veces, motivo)
         self.trabajando = False  # la cadena está recorriendo fotos ahora (no dormida ni esperando)
@@ -716,12 +734,16 @@ class Almacen:
         return json.loads(f[0]) if f else None
 
     def con_negocio(self) -> dict:
+        """Lo que lee Órbita. El horario y las ventajas se guardan junto a ellos pero son solo para dibujar el PDF (dibujante.py)."""
         n = self.negocio()
-        return {"negocio": n} if n else {}
+        return {"negocio": {k: n.get(k) for k in CAMPOS_NEGOCIO}} if n else {}
 
     def guardar_negocio(self, n: dict, origen: str | None) -> bool:
-        """Guarda los datos del negocio; True si cambiaron (solo entonces se anota el cambio y sube el «hasta»)."""
-        if n == self.negocio():
+        """Guarda los datos del negocio; True si cambiaron (solo entonces se anota el cambio y sube el «hasta»). Lo que no llega (una app
+        anterior no manda el horario ni las ventajas) se conserva."""
+        antes = self.negocio()
+        n = {**(antes or {}), **n}
+        if n == antes:
             return False
         self.db.execute("INSERT OR REPLACE INTO meta VALUES ('negocio', ?)", (json.dumps(n, ensure_ascii=False),))
         self.anotar_cambio(None, "negocio", n, origen)
@@ -990,7 +1012,7 @@ class Almacen:
         hoy es su foto PRINCIPAL (la primera del orden). Si se borra, se reordena o cambia el precio o el estado, deja de
         valer al instante (pedido del dueño: «imagínate enviar una foto con una referencia vieja»)."""
         u, fotos = self.unidad(placa), self.fotos(placa)
-        return bool(u and (u.get("estado") or "disponible") == "disponible" and int(u.get("precio") or 0) == precio
+        return bool(u and (u.get("estado") or "disponible") == "disponible" and en_enteros(u.get("precio")) == precio
                     and foto and fotos and fotos[0]["id"] == foto)
 
     # Catálogo en PDF (v0.47, pedido del dueño 2026-12-21 para Órbita): la app dibuja con las hojas del catálogo el general
@@ -1000,8 +1022,7 @@ class Almacen:
     # un reservado, no: antes una moto nueva dejaba a Órbita sin catálogo (RC-40, pedido del dueño 2026-12-24).
     def firma_pdf(self, placa: str | None = None) -> str:
         unidades = [u for u in self.unidades() if sale_en_general(u)] if placa is None else [u for u in [self.unidad(placa)] if u]
-        # floor(x + 0,5) y no round(): Python redondea 2100,5 a 2100 y la app a 2101, y las firmas nunca coincidirían
-        return ",".join(sorted(f"{u['placa']}:{math.floor(float(u.get('precio') or 0) + 0.5)}:{u.get('estado') or 'disponible'}" for u in unidades))
+        return ",".join(sorted(f"{u['placa']}:{en_enteros(u.get('precio'))}:{u.get('estado') or 'disponible'}" for u in unidades))
 
     def firma_del_general(self, firma: str) -> str:
         """Lo que de verdad salía en un general con la firma de antes de la 1.19.0 (de un PDF ya guardado o de una app sin
@@ -1068,6 +1089,40 @@ class Almacen:
         self.db.commit()
         if fila:
             self.ruta_pdf(clave, fila[0]).unlink(missing_ok=True)
+
+    # Lo que rehace solo este servidor (dibujante.py): el general, las fichas y las fotos con precio
+    def visto(self, version_app: str) -> tuple[str, str]:
+        """Huella de todo lo que sale en ellos: (lo que se rehace ya, las fechas de consulta). La primera: los vehículos sin vender (sin
+        lo que no se ve), su foto principal con su encuadre, los datos del negocio, la app que dibuja y el día, que va en cada
+        hoja (cambia a las 5:00, cuando nadie lo usa). La segunda, «Consultado el…»: con la actualización diaria cambia en
+        decenas de fichas a lo largo de la mañana, así que se rehace una vez, cuando ya pasó por todas. Iguales = nada por hacer."""
+        dia = (datetime.now(datos.ZONA) - timedelta(hours=5)).date().isoformat()
+        marca = (self.db.total_changes, dia, version_app)
+        if self._visto[0] != marca:
+            us = [u for u in self.unidades() if u.get("estado") != "vendido"]
+            principal = {u["placa"]: [{k: f[k] for k in ("id", "ancho", "alto", "encuadre")} for f in self.fotos(u["placa"])[:1]] for u in us}
+            resumir = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]  # noqa: E731
+            self._visto = (marca, (resumir([[lo_que_se_ve(u) for u in us], principal, self.negocio(), dia, version_app]),
+                                   resumir([[u["placa"], str((u.get("consulta") or {}).get("consultado") or "")[:10]] for u in us])))
+        return self._visto[1]
+
+    def dibujado(self) -> dict:
+        """La última vuelta completa: {visto, cuando, segundos}."""
+        f = self.db.execute("SELECT valor FROM meta WHERE clave='dibujado'").fetchone()
+        return json.loads(f[0]) if f else {}
+
+    def guardar_dibujado(self, visto: tuple[str, str], segundos: float) -> None:
+        self.db.execute("INSERT OR REPLACE INTO meta VALUES ('dibujado', ?)", (json.dumps({"visto": list(visto), "cuando": ahora_iso(), "segundos": round(segundos)}),))
+        self.db.commit()
+
+    def piezas_que_faltan(self) -> str:
+        """Qué debería estar vigente ahora mismo y no está, dicho para el dueño ("" si está todo)."""
+        us, p, t = [u for u in self.unidades() if u.get("estado") != "vendido"], self.pdfs(), self.tarjetas()
+        fichas = sum(u["placa"] not in p["fichas"] for u in us)
+        fotos = sum(u["placa"] not in t and en_enteros(u.get("precio")) > 0 and (u.get("estado") or "disponible") == "disponible" and bool(self.fotos(u["placa"])) for u in us)
+        return ", ".join(x for x in ("el catálogo general" if not p["general"] and any(map(sale_en_general, us)) else "",
+                                     f"{fichas} {'ficha' if fichas == 1 else 'fichas'}" if fichas else "",
+                                     f"{fotos} {'foto' if fotos == 1 else 'fotos'} con precio" if fotos else "") if x)
 
     def tarjetas(self, placas: list[str] | None = None, con_huella: bool = False) -> dict[str, dict]:
         """Las vigentes que existen de verdad (fila y archivo), por placa: {url, precio, hecha} (y la huella de la app, si
@@ -1355,8 +1410,11 @@ async def cabeceras_seguridad(request: web.Request, resp: web.StreamResponse):
     resp.headers["Server"] = "AutoPublicador"
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
-    resp.headers.setdefault("X-Frame-Options", "DENY")
-    if "text/html" in (resp.headers.get("Content-Type") or "") and "Content-Security-Policy" not in resp.headers:
+    # Nadie enmarca nada, salvo la propia app a sí misma: abre oculta la página que arma los PDF. Con DENY también en sus páginas, desde
+    # la dirección del servidor (Tailscale) el marco no cargaba y los PDF no se armaban, sin decirlo (RC-41)
+    pagina = "text/html" in (resp.headers.get("Content-Type") or "")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN" if pagina else "DENY")
+    if pagina and "Content-Security-Policy" not in resp.headers:
         archivo = getattr(resp, "_path", None)
         huellas = scripts_en_linea(Path(archivo)) if archivo else ""
         resp.headers["Content-Security-Policy"] = (
@@ -1364,7 +1422,7 @@ async def cabeceras_seguridad(request: web.Request, resp: web.StreamResponse):
             # connect-src: la app lee con fetch las fotos que aún esperan en la cola (blob:/data:, PDF y migración) y puede
             # hablar con un servidor de la red local por http: (Ajustes). Sin eso fallaba con «Failed to fetch» (fotos-subiendo).
             "font-src 'self' data:; connect-src 'self' https: http: wss: ws: blob: data:; worker-src 'self' blob:; manifest-src 'self'; "
-            "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+            "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'")
 
 
 class DatosNoValidos(Exception):
@@ -1617,7 +1675,8 @@ async def salud(request: web.Request):
                    "fuentes": f.estado, "sriDirecto": time.time() >= f.sri_sin_acceso_hasta, "conectados": len(request.app[CLAVE_CLIENTES]),
                    "consultasConClave": request.app[CLAVE_PROTEGIDAS], "red": f"http://{ip_local()}:{PUERTO}",
                    # «ok» solo dice que el servidor atiende. Si las fotos avanzan o no, lo dice esto:
-                   "procesamiento": procesamiento(request.app), "tareas": {n: t.estado for n, t in request.app[CLAVE_TAREAS].items()}})
+                   "procesamiento": procesamiento(request.app), "tareas": {n: t.estado for n, t in request.app[CLAVE_TAREAS].items()},
+                   **({"catalogo": quien_dibuja(request.app)["servidor"]} if request.app[CLAVE_DIBUJANTE] else {})})
 
 
 async def consultar_sri_atm(app: web.Application, placa: str) -> dict:
@@ -1831,14 +1890,26 @@ async def guardar_negocio(request: web.Request):
         n[campo] = v
     if not any(n.values()):
         return json_r({"error": "No llegó ningún dato del negocio."}, 400)
-    cambio = request.app[CLAVE_APP].guardar_negocio(n, dispositivo(request))
+    # Desde el contrato 14, lo demás que lleva el PDF: el horario y las ventajas («Garantía incluida»…), para dibujarlo aquí igual. Con
+    # topes holgados: el vendedor los escribe libres, y un texto largo no puede dejar sin actualizar el nombre o el teléfono
+    para_pdf: dict[str, Any] = {}
+    if "horario" in d:
+        if not isinstance(d["horario"], str | None) or len(d["horario"] or "") > 1000:
+            return json_r({"error": "El horario debe ser un texto, o null."}, 400)
+        para_pdf["horario"] = d["horario"] or ""
+    if "ventajas" in d:
+        v = d["ventajas"]
+        if not isinstance(v, list) or len(v) > 100 or not all(isinstance(x, str) and len(x) <= 1000 for x in v):
+            return json_r({"error": "Las ventajas deben ser una lista de textos."}, 400)
+        para_pdf["ventajas"] = v
+    cambio = request.app[CLAVE_APP].guardar_negocio({**n, **para_pdf}, dispositivo(request))
     return json_r({"negocio": n, "cambio": cambio})
 
 
 @con_clave
 async def catalogo_tarjetas(request: web.Request):
     """Las fotos con precio que tiene el servidor, con la huella con que la app las dibujó: así sabe cuáles le faltan subir."""
-    return json_r({"tarjetas": request.app[CLAVE_APP].tarjetas(con_huella=True)})
+    return json_r({"tarjetas": request.app[CLAVE_APP].tarjetas(con_huella=True), **quien_dibuja(request.app)})
 
 
 @con_clave
@@ -1997,7 +2068,7 @@ MAX_PDF_FICHA = 8 * 1024 * 1024
 async def catalogo_pdfs(request: web.Request):
     """El catálogo general y las fichas en PDF que tiene el servidor, con la huella con que la app los dibujó. Con
     «?anterior=1», si el general venció va el último bueno con «vigente»: false y sus «cambios»."""
-    return json_r(request.app[CLAVE_APP].pdfs(con_huella=True, con_anterior=request.query.get("anterior") == "1"))
+    return json_r({**request.app[CLAVE_APP].pdfs(con_huella=True, con_anterior=request.query.get("anterior") == "1"), **quien_dibuja(request.app)})
 
 
 async def recibir_pdf(request: web.Request, clave: str, maximo: int) -> web.Response:
@@ -2437,7 +2508,7 @@ async def procesar_fotos(app: web.Application, tarea: "tareas.TareaDeFondo"):
                 continue
             for ident, placa in pendientes:
                 tarea.sigue()
-                while motivo := await tarea.en_hilo(proc.freno, alm.carpeta, alm.pausa_procesado is not None, ctx.memoria_minima()):
+                while motivo := rehaciendo(app) or await tarea.en_hilo(proc.freno, alm.carpeta, alm.pausa_procesado is not None, ctx.memoria_minima()):
                     if alm.pausa_procesado is None:
                         await tarea.en_hilo(ctx.liberar_todo)  # que la espera no ocupe memoria
                     await tarea.avanza()
@@ -2559,6 +2630,138 @@ async def zip_marketplace(request: web.Request):
                                               "Access-Control-Expose-Headers": "X-Fotos-Listas, X-Fotos-Pendientes, Content-Disposition"})
 
 
+# ── El catálogo en PDF, las fichas y las fotos con precio se rehacen solos (dibujante.py) ───────────────────────────
+
+CLAVE_DIBUJANTE = web.AppKey("dibujante", object)  # dib.Dibujante, o None: este servidor no dibuja y lo hace la app abierta
+CALMA_FECHAS_S = 30 * 60  # si solo cambiaron fechas de consulta: cuando la actualización diaria ya pasó por todos
+ESPERA_FOTOS_S, ESPERA_MAXIMA_S = 20 * 60, 2 * 3600
+
+
+def carpeta_app() -> Path:
+    return Path(os.environ.get("AP_APP", RAIZ.parent / "dist"))  # en el teléfono: la app descargada (app.zip)
+
+
+def version_app() -> str:
+    try:
+        return (carpeta_app() / "version.txt").read_text(encoding="utf-8").strip()[:60]
+    except OSError:
+        return ""
+
+
+def quien_dibuja(app: web.Application) -> dict:
+    """{"servidor": {estado, texto, solo, hecho}} si este servidor los rehace solo; {} si no puede (lo hace la app abierta)."""
+    d = app[CLAVE_DIBUJANTE]
+    return {"servidor": {**d.resumen(), "hecho": app[CLAVE_APP].dibujado().get("cuando")}} if d else {}
+
+
+def por_que_no_ahora(app: web.Application, visto: tuple[str, str], quieto: float, pendiente: float) -> tuple[str, str] | None:
+    """(estado, texto) si no toca dibujar ahora; None si toca. `quieto`: segundos sin cambios; `pendiente`: desde que hay algo por hacer."""
+    d, alm = app[CLAVE_DIBUJANTE], app[CLAVE_APP]
+    hecho = alm.dibujado().get("visto") or ["", ""]
+    if d.clave(alm) is None:
+        return "apagado", f"El servidor ya no rehace solo el catálogo: se le quitó el acceso a «{dib.NOMBRE}» en «Vendedores». Lo hace la app cuando la abres"
+    if "ventajas" not in (alm.negocio() or {}):
+        return "sinDatos", "El servidor todavía no tiene tu horario ni tus ventajas para dibujar el catálogo: abre AutoPublicador una vez en tu teléfono"
+    if list(visto) == hecho:
+        return "alDia", "El catálogo, las fichas y las fotos con precio están al día"
+    if d.fallos and time.monotonic() < d.proximo:
+        return ("fallido" if d.fallos >= dib.FALLIDO_TRAS else "reintentando"), f"El servidor no pudo rehacer el catálogo: {d.motivo}. Queda el anterior y se intenta de nuevo solo"
+    calma = CALMA_FECHAS_S if visto[0] == hecho[0] else dib.CALMA_S
+    if quieto < calma and pendiente < max(calma, dib.CALMA_MAXIMA_S):
+        return ("alDia", "Todo está al día; las fechas de consulta se ponen al terminar la actualización diaria") if visto[0] == hecho[0] \
+            else ("pendiente", "Cambió algo: se rehace en un momento")
+    grados, libre = proc.temperatura_bateria(), proc.memoria_disponible()
+    espera = "se están preparando fotos nuevas" if alm.trabajando and pendiente < ESPERA_FOTOS_S \
+        else f"el servidor está caliente ({grados:.0f} °C)" if grados is not None and grados >= (proc.BATERIA_FRESCA if d.estado == "esperando" else proc.BATERIA_CALIENTE) \
+        else f"el servidor tiene poca memoria libre ({libre // dib.MB} MB)" if libre is not None and libre < dib.MEMORIA_ABRIR else None
+    if not espera:
+        return None
+    return ("fallido" if pendiente > ESPERA_MAXIMA_S else "esperando"), f"El catálogo se rehace cuando se pueda: {espera}"
+
+
+def rehaciendo(app: web.Application) -> str | None:
+    """De uno en uno: mientras se dibuja el catálogo no se prepara otra foto (y para dibujar se espera a que terminen)."""
+    d = app[CLAVE_DIBUJANTE]
+    return "El servidor está rehaciendo el catálogo: las fotos siguen al terminar" if d and d.turno else None
+
+
+async def rehacer_catalogo(app: web.Application, tarea: "tareas.TareaDeFondo"):
+    """Cada 10 s mira si cambió algo que se ve y, cuando queda quieto, abre la app sin ventana para que lo rehaga. Lo que no cambió
+    no se vuelve a dibujar (lo decide la app, pieza por pieza). Si no se pudo, queda lo anterior, se dice y se reintenta."""
+    d, alm = app[CLAVE_DIBUJANTE], app[CLAVE_APP]
+    if await tarea.en_hilo(d.barrer):
+        print("Catálogo: se cerró el navegador que dejó abierto el servidor anterior.", flush=True)
+    antes, cambio, primero = None, time.monotonic(), time.monotonic()
+    while True:
+        tarea.sigue(dib.TOPE_S + tareas.SIN_SENALES_S)
+        visto = alm.visto(version_app())
+        if visto != antes:
+            if d.estado == "alDia":
+                primero = time.monotonic()
+            antes, cambio = visto, time.monotonic()
+        espera = por_que_no_ahora(app, visto, time.monotonic() - cambio, time.monotonic() - primero)
+        if espera is None:
+            await una_vuelta(app, visto)
+        elif d.pasa(*espera):
+            print(f"Catálogo: {espera[1]}.", flush=True)
+        await tarea.avanza()
+        await asyncio.sleep(dib.REVISAR_S)
+
+
+async def una_vuelta(app: web.Application, visto: tuple[str, str]):
+    d, alm, inicio = app[CLAVE_DIBUJANTE], app[CLAVE_APP], time.monotonic()
+    d.pasa("dibujando", "El servidor está rehaciendo el catálogo")
+    try:
+        t = await d.dibujar(d.clave(alm) or "", proc.memoria_disponible)
+        # Lo que cuenta es lo que quedó guardado, no lo que diga la página. Si algo cambió mientras tanto, lo hace la vuelta siguiente
+        if (faltan := alm.piezas_que_faltan()) and alm.visto(version_app()) == visto:
+            raise dib.NoSePudo(f"falta {faltan}")
+    except (dib.NoSePudo, OSError) as ex:
+        d.fallo(str(ex))
+        print(f"Catálogo: no se pudo rehacer ({ex}); intento {d.fallos}. Queda el anterior.", flush=True)
+        return
+    d.bien()
+    alm.guardar_dibujado(visto, time.monotonic() - inicio)
+    print(f"Catálogo: rehecho solo en {time.monotonic() - inicio:.0f} s ({t.hechos} de {t.total} piezas).", flush=True)
+
+
+async def turno_del_dibujante(request: web.Request):
+    """La página que abrió este servidor cambia su código, UNA vez, por la clave «PC catálogo» y los datos con que se dibuja. El código
+    lo creó el servidor al abrirla y deja de existir al cerrarla. Nunca por internet (lo que llega por el túnel trae Cf-…)."""
+    d, codigo = request.app[CLAVE_DIBUJANTE], str((await cuerpo_json(request)).get("turno") or "")
+    t = None if not d or request.headers.get("Cf-Ray") or request.headers.get("Cf-Connecting-Ip") else d.entregar(codigo)
+    if not t:
+        return json_r({"error": "Ese turno no vale."}, 403)
+    resp = json_r({"clave": t.clave, "negocio": request.app[CLAVE_APP].negocio()})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@con_clave
+async def avance_del_dibujante(request: web.Request):
+    """La página cuenta cuántas piezas lleva, cuáles no pudo y si terminó."""
+    d, b = request.app[CLAVE_DIBUJANTE], await cuerpo_json(request)
+    try:
+        hechos, total, fallos = int(b.get("hechos") or 0), int(b.get("total") or 0), [str(x)[:200] for x in (b.get("fallos") or [])][:10]
+    except (TypeError, ValueError):
+        return json_r({"error": "Pedido no válido."}, 400)
+    if not d or not d.avance(str(b.get("turno") or ""), hechos, total, fallos, b.get("fin") is True):
+        return json_r({"error": "Ese turno no vale."}, 409)
+    return json_r({"ok": True})
+
+
+@solo_admin
+async def encender_dibujante(request: web.Request):
+    """El administrador lo vuelve a encender después de quitarle el acceso a «PC catálogo» (se crea otra clave)."""
+    d = request.app[CLAVE_DIBUJANTE]
+    if not d:
+        return json_r({"error": "Este servidor no tiene con qué dibujar el catálogo (falta «autopublicador dibujante»)."}, 409)
+    d.clave(request.app[CLAVE_APP], de_nuevo=True)
+    d.bien()
+    d.pasa("pendiente", "Encendido: se revisa en unos segundos")
+    return json_r(quien_dibuja(request.app))
+
+
 @con_clave
 async def ver_automatizacion(request: web.Request):
     """Estado de la automatización para la app: la cadena (pasos y avisos), cuántas fotos están listas y la recepción."""
@@ -2567,7 +2770,7 @@ async def ver_automatizacion(request: web.Request):
     return json_r({"cadena": {"activa": bool(cadena), "firma": alm.firma_procesado, "pasos": proc.describir(*cadena) if cadena else []},
                    "procesamiento": procesamiento(app), "tareas": {n: t.resumen() for n, t in app[CLAVE_TAREAS].items()},
                    "cache": {**cadena[1].cache.tamano(), **alm.tiempos_procesado()} if cadena else None,
-                   "fotos": alm.cuentas_procesado(), "entrada": ent.resumen(alm.db, app[CLAVE_VIGILANTE])})
+                   "fotos": alm.cuentas_procesado(), "entrada": ent.resumen(alm.db, app[CLAVE_VIGILANTE]), **quien_dibuja(app)})
 
 
 # ── Recepción desde la carpeta compartida (entrada.py) ────────────────────────────────────────────────────────────
@@ -2939,7 +3142,8 @@ NOMBRE_VENDEDOR = re.compile(r"[^\W\d_][\w .'-]{1,39}")
 
 @solo_admin
 async def ver_vendedores(request: web.Request):
-    return json_r(request.app[CLAVE_APP].vendedores())
+    d = request.app[CLAVE_DIBUJANTE]
+    return json_r([{**v, **({"delServidor": True} if d and d.es_suya(v["id"]) else {})} for v in request.app[CLAVE_APP].vendedores()])
 
 
 @solo_admin
@@ -2964,6 +3168,8 @@ async def revocar_vendedor(request: web.Request):
     v = request.app[CLAVE_APP].revocar_vendedor(ident)
     if not v:
         return json_r({"error": "Ese vendedor no existe o ya estaba revocado."}, 404)
+    if (d := request.app[CLAVE_DIBUJANTE]) and d.es_suya(ident):
+        d.soltar("se le quitó el acceso")  # si estaba dibujando, se cierra ya
     for ws, de in list(request.app[CLAVE_WS_VENDEDOR].items()):
         if de == ident:
             await ws.close(code=4401, message="Tu acceso fue revocado.".encode())
@@ -3058,9 +3264,10 @@ async def guardar_ingreso(request: web.Request):
 # ───────────────────────────── Arranque ─────────────────────────────
 
 def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuadrador="del-telefono", actualizar_diario: bool = False,
-              cadena=None, entrada: Path | None = None, lector_placas="del-servidor") -> web.Application:
+              cadena=None, entrada: Path | None = None, lector_placas="del-servidor", navegador: Path | None = None) -> web.Application:
     """cadena: "del-servidor" (la de este equipo), (pasos, contexto) en pruebas, o None (sin fotos para Marketplace).
-    entrada: carpeta compartida que se vigila (None: sin recepción automática). En pruebas ambas van apagadas."""
+    entrada: carpeta compartida que se vigila (None: sin recepción automática). navegador: el que abre la app para que rehaga
+    sola el catálogo (None: lo hace la app abierta). En pruebas van apagados."""
     app = web.Application(middlewares=[red, cors, datos_validos], client_max_size=MAX_FOTO_BYTES + 1024)
     app.on_response_prepare.append(cabeceras_seguridad)
     app[CLAVE_APP] = Almacen(carpeta)
@@ -3076,6 +3283,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     app[CLAVE_VIGILANTE] = ent.Vigilante(entrada) if entrada else None
     app[CLAVE_LECTOR_PLACAS] = pf.Lector(Path(os.environ.get("AP_MODELOS_PLACAS", str(carpeta.parent / "modelos")))) \
         if lector_placas == "del-servidor" else lector_placas
+    app[CLAVE_DIBUJANTE] = dib.Dibujante(navegador, carpeta.parent, f"http://127.0.0.1:{PUERTO}/AutoPublicador/catalogo/?orbita=1") if navegador else None
     app[CLAVE_CONSULTAR_NUEVOS] = actualizar_diario
     app[CLAVE_TAREAS] = {}
     app[CLAVE_ANUNCIADO] = {}
@@ -3095,6 +3303,8 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
             de_fondo("fotos", procesar_fotos, soltar=ctx.detener.set, liberar=ctx.liberar_todo, al_abrir_hilo=proc.prioridad_baja)
         if a[CLAVE_VIGILANTE]:
             de_fondo("carpeta", vigilar_entrada)
+        if a[CLAVE_DIBUJANTE]:
+            de_fondo("catalogo", rehacer_catalogo)
 
     async def al_cerrar(a: web.Application):
         await asyncio.gather(*(t.apagar() for t in a[CLAVE_TAREAS].values()))  # cada una deja su foto «por hacer» antes de cerrar la base
@@ -3133,6 +3343,9 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_put("/catalogo/pdf", subir_pdf_general)
     r.add_get("/catalogo/pdf-{archivo}.pdf", ver_pdf_general)
     r.add_put("/catalogo/negocio", guardar_negocio)
+    r.add_post("/catalogo/dibujante/turno", turno_del_dibujante)
+    r.add_post("/catalogo/dibujante/avance", avance_del_dibujante)
+    r.add_post("/catalogo/dibujante/encender", encender_dibujante)
     r.add_get("/catalogo/yo", quien_soy)
     r.add_get("/catalogo/vendedores", ver_vendedores)
     r.add_post("/catalogo/vendedores", crear_vendedor)
@@ -3156,7 +3369,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_delete("/fotos/{placa}/{id}", borrar_foto)
     r.add_get("/ws", tiempo_real)
     # La app compilada (npm run build) también se sirve aquí: en la misma red Wi-Fi el teléfono la abre sin internet
-    dist = Path(os.environ.get("AP_APP", RAIZ.parent / "dist"))  # en el teléfono: la app descargada (app.zip)
+    dist = carpeta_app()
     if dist.exists():
         async def ir_a_app(_):
             raise web.HTTPFound("/AutoPublicador/")
@@ -3191,7 +3404,8 @@ if __name__ == "__main__":
             flujo.reconfigure(encoding="utf-8", errors="replace")
     app = crear_app(actualizar_diario=os.environ.get("AP_ACTUALIZAR_DIARIO", "1") == "1",
                     cadena="del-servidor" if os.environ.get("AP_PROCESAR", "1") == "1" else None,
-                    entrada=Path(os.environ.get("AP_ENTRADA", str(DATOS.parent / "entrada"))) if os.environ.get("AP_ENTRADA", "x") else None)
+                    entrada=Path(os.environ.get("AP_ENTRADA", str(DATOS.parent / "entrada"))) if os.environ.get("AP_ENTRADA", "x") else None,
+                    navegador=dib.buscar_navegador(DATOS.parent))
     print(f"""
   AutoPublicador · servidor propio {VERSION}
   ─────────────────────────────────────────────

@@ -9,7 +9,7 @@ import { Copiar } from '../componentes/Copiar'
 import { placasConocidas, sugerir } from '../dominio/sugerencias'
 import { usePlacasEquipo } from '../servicios/placasEquipo'
 import { SERVIDOR_PLACAS } from '../servicios/placa'
-import { configServidor, guardarServidor, probarServidor, servidorDeEstaPagina, usaServidorPropio, type Salud } from '../servicios/servidorPropio'
+import { configServidor, guardarServidor, pedirJson, probarServidor, servidorDeEstaPagina, usaServidorPropio, type Salud } from '../servicios/servidorPropio'
 import { avisarFotosVigentes } from '../servicios/sinConexion'
 import { aplicarApariencia } from '../servicios/tema'
 import { pedirAmt, pedirConsulta } from '../placas/consulta'
@@ -25,7 +25,7 @@ import { unidadAlHistorial } from '../servicios/sincronizar'
 import { CAMPOS_PENDIENTE, completarUnidad, pendientes } from '../dominio/pendientes'
 import { Pendientes } from '../componentes/Pendientes'
 import { HojaGaleria, HojaIndice, HojaVehiculo, Portada, type Comun } from './Hojas'
-import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion, pareceDireccion } from './marca'
+import { contacto as leerContacto, guardarNegocio, guardarTelefono, guardarUbicacion, pareceDireccion, ventajasActivas } from './marca'
 import { entregarArchivo, esCatalogoGeneral, generarPdf, HOJA, hojaLista, nombrePdf, prepararHojas, prepararPdf, puedeEntregar } from './pdf'
 import { alternarEnMiPdf, paraMiPdf, useFotosFuera } from './miSeleccion'
 import { anotarSiEsFalla, anotarUso } from '../servicios/uso'
@@ -61,7 +61,7 @@ export function Catalogo() {
   const [cargado, setCargado] = useState(false)
   const [historial, setHistorial] = useState(() => almacen.historial())
   const [contacto, setContacto] = useState(leerContacto)
-  const [ventajas, setVentajas] = useState(() => almacen.ajustes().beneficios.filter((b) => b.activo).map((b) => b.texto))
+  const [ventajas, setVentajas] = useState(ventajasActivas)
   // ?placa=ABC1234 (desde la consulta de placas): se muestra solo ese vehículo
   const [seleccion, setSeleccion] = useState<string[]>(() => { const p = new URLSearchParams(location.search).get('placa'); return p ? [p] : leerSeleccion() })
   const [filtro, setFiltro] = useState<Filtro>(FILTRO_INICIAL)
@@ -150,7 +150,7 @@ export function Catalogo() {
     const f = (e: StorageEvent) => {
       if (e.key === 'ap.perfil' || e.key === 'ap.ajustes' || e.key === 'ap.catalogo.marca') {
         setContacto(leerContacto())
-        setVentajas(almacen.ajustes().beneficios.filter((b) => b.activo).map((b) => b.texto))
+        setVentajas(ventajasActivas())
       }
       if (e.key === 'ap.historial') {
         const h = almacen.historial()
@@ -201,7 +201,7 @@ export function Catalogo() {
       {c && esAdmin && <Vendedores c={c} />}
       {cola.conflictos.length > 0 && <Conflictos conflictos={cola.conflictos} repo={repo} />}
       {cola.noAceptados.length > 0 && <NoAceptados lista={cola.noAceptados} repo={repo} />}
-      {repo.tipo === 'servidor' && conexion === 'conectado' && <CarpetasDetenidas repo={repo} />}
+      {repo.tipo === 'servidor' && conexion === 'conectado' && <AvisosDelServidor repo={repo} />}
       {repo.tipo === 'servidor' && esAdmin && configServidor() && <RevisionCatalogo c={configServidor()!} alCambiar={() => setRepo(crearRepositorio())} />}
       {/* key: si los datos cambian en AutoPublicador (otra pestaña), los campos se rehacen con lo nuevo al instante */}
       <DatosNegocio key={`${contacto.negocio}|${contacto.telefono}|${contacto.ubicacion}`} contacto={contacto} alCambiar={() => setContacto(leerContacto())} />
@@ -916,22 +916,28 @@ function MarcaMarketplace({ p }: { p: NonNullable<Foto['procesada']> }) {
 const segundos = (ms: number) => `${(ms / 1000).toLocaleString('es-EC', { maximumFractionDigits: ms < 1000 ? 2 : 1 })} s`
 
 /** Aviso a la vista: una carpeta compartida llegó, pero no se sabe de qué vehículo es (antes solo se veía al abrir «Fotos automáticas»). */
-function CarpetasDetenidas({ repo }: { repo: Repositorio }) {
-  const [lista, setLista] = useState<ReturnType<typeof carpetasEnEspera>>([])
+function AvisosDelServidor({ repo }: { repo: Repositorio }) {
+  const [a, setA] = useState<Automatizacion | null>(null)
+  const esAdmin = useEsAdmin()
+  const lista = carpetasEnEspera(a?.entrada)
   useEffect(() => {
     let vivo = true
-    const mirar = () => { if (!document.hidden) void repo.automatizacion?.().then((a) => { if (vivo) setLista(carpetasEnEspera(a.entrada)) }, () => {}) } // sin conexión ya avisa otro
+    const mirar = () => { if (!document.hidden) void repo.automatizacion?.().then((x) => { if (vivo) setA(x) }, () => {}) } // sin conexión ya avisa otro
     mirar()
     const reloj = window.setInterval(mirar, 60000)
     document.addEventListener('visibilitychange', mirar)
     return () => { vivo = false; clearInterval(reloj); document.removeEventListener('visibilitychange', mirar) }
   }, [repo])
-  if (!lista.length) return null
   return (
-    <div className="aviso carpetas-detenidas" role="status">
-      <strong>{lista.length === 1 ? 'Una carpeta compartida no entró al catálogo' : `${lista.length} carpetas compartidas no entraron al catálogo`}: falta saber la placa</strong>
-      <ul>{lista.map((x) => <li key={x.carpeta}><strong>{x.carpeta}</strong>: {x.motivo}</li>)}</ul>
-    </div>
+    <>
+      {lista.length > 0 && (
+        <div className="aviso carpetas-detenidas" role="status">
+          <strong>{lista.length === 1 ? 'Una carpeta compartida no entró al catálogo' : `${lista.length} carpetas compartidas no entraron al catálogo`}: falta saber la placa</strong>
+          <ul>{lista.map((x) => <li key={x.carpeta}><strong>{x.carpeta}</strong>: {x.motivo}</li>)}</ul>
+        </div>
+      )}
+      {esAdmin && a?.servidor?.estado === 'fallido' && <p className="aviso catalogo-no-rehecho" role="status">{a.servidor.texto}. Mientras tanto lo arma AutoPublicador si lo dejas abierto.</p>}
+    </>
   )
 }
 
@@ -939,6 +945,11 @@ function CarpetasDetenidas({ repo }: { repo: Repositorio }) {
 function AutomatizacionVista({ repo }: { repo: Repositorio }) {
   const [a, setA] = useState<Automatizacion | null>(null)
   const [error, setError] = useState('')
+  const esAdmin = useEsAdmin()
+  const volverAEncender = async () => {
+    setError('')
+    try { await pedirJson(configServidor()!, '/catalogo/dibujante/encender', { method: 'POST' }); cargar() } catch (e) { setError((e as Error).message) }
+  }
   const cargar = () => {
     setError('')
     void repo.automatizacion?.().then(setA, (e: Error) => setError(/404|no existe|Not Found/i.test(e.message)
@@ -957,6 +968,9 @@ function AutomatizacionVista({ repo }: { repo: Repositorio }) {
         {a.entrada.ultimoError && <p className="aviso">No se pudo revisar la carpeta: {a.entrada.ultimoError}</p>}
         <p><strong>Para Marketplace:</strong> {a.cadena.activa ? `${a.fotos.listas} listas · ${a.fotos.pendientes} preparándose${a.fotos.errores ? ` · ${a.fotos.errores} con error` : ''}` : 'apagado en este servidor'}</p>
         {a.procesamiento && <p className={fotosDetenidas(a.procesamiento) ? 'aviso' : 'ayuda'}>{a.procesamiento.texto}.{a.procesamiento.ultimaLista ? ` Última terminada: ${hora(a.procesamiento.ultimaLista)}.` : ''}</p>}
+        {a.servidor && <p className={a.servidor.solo ? 'ayuda' : 'aviso'}><strong>Catálogo en PDF, fichas y fotos con precio:</strong> {a.servidor.solo ? 'el servidor los rehace solo, sin abrir la app. ' : ''}{a.servidor.texto}{a.servidor.total ? ` (${a.servidor.hechos} de ${a.servidor.total})` : ''}.
+          {a.servidor.hecho ? ` Última vez: ${hora(a.servidor.hecho)}.` : ''}
+          {esAdmin && a.servidor.estado === 'apagado' && <> <button type="button" className="boton secundario" onClick={() => void volverAEncender()}>Volver a encenderlo</button></>}</p>}
         {a.cache && a.cache.fotos > 0 && <p className="ayuda">Resultados guardados para no repetir trabajo: {a.cache.fotos} fotos ({Math.round((a.cache.bytesFotos + a.cache.bytesOperaciones) / 1048576)} MB).
           {a.cache.primeraVez.msMediana != null ? ` La primera vez, una foto tarda ${segundos(a.cache.primeraVez.msMediana)}` : ''}{a.cache.reutilizadas.msMediana != null ? `; si ya estaba hecha, ${segundos(a.cache.reutilizadas.msMediana)}` : ''}.</p>}
         {a.cadena.activa && <ol className="pasos-cadena">{a.cadena.pasos.map((p) => <li key={p.nombre}>{p.descripcion ?? p.nombre}{p.aviso ? <small> — {p.aviso}</small> : null}</li>)}</ol>}

@@ -15,7 +15,7 @@ import { guardarImagen, huellaTexto, leerImagenGuardada, respiro } from './pdf'
 import { recorteFoto } from './objetos'
 import { traerFoto } from './FotoServidor'
 import { telefonoLegible } from './marca'
-import { configServidor, pedirJson } from '../servicios/servidorPropio'
+import { configServidor, pedirJson, SIN_RESPUESTA } from '../servicios/servidorPropio'
 
 const ADELANTE = 3 // fotos que se piden mientras se dibuja la anterior
 
@@ -59,44 +59,82 @@ function armarFuentes(unidades: Unidad[], fotos: Record<string, Foto[]>, fuera: 
 }
 
 type Suyas = Record<string, { huella?: string }>
+/** Cómo va el servidor del negocio con el catálogo, las fichas y las fotos con precio (servidor-local/dibujante.py). `solo`: se
+ *  encarga él y esta app no dibuja ni sube nada (si los hicieran los dos, se los cambiarían sin parar). */
+export interface ServidorDibuja { estado: string; texto: string; solo: boolean; hecho: string | null; hechos?: number; total?: number }
 const REINTENTO_MS = 60000 // lo que no llegó (sin señal, servidor reiniciándose) se vuelve a intentar solo
 const REVISION_MS = 10 * 60000 // y cada 10 minutos se comprueba que el servidor siga teniendo todas (si perdió alguna, se sube)
 
 /** Las que tiene el servidor del negocio, con su huella. undefined: no hay servidor del negocio; null: no respondió (sin
  *  señal, reiniciándose o anterior al contrato 8): se vuelve a intentar. */
-async function delServidor(): Promise<Suyas | null | undefined> {
+async function delServidor(): Promise<{ suyas: Suyas; servidor?: ServidorDibuja } | null | undefined> {
   const c = configServidor()
   if (!c?.clave) return undefined
-  try { return (await pedirJson<{ tarjetas: Suyas }>(c, '/catalogo/tarjetas', {}, 15000)).tarjetas ?? {} } catch { return null }
+  try { const r = await pedirJson<{ tarjetas?: Suyas; servidor?: ServidorDibuja }>(c, '/catalogo/tarjetas', {}, 15000); return { suyas: r.tarjetas ?? {}, servidor: r.servidor } } catch { return null }
+}
+
+/** ¿Se encarga el servidor del negocio? undefined: todavía no se sabe; null: no (es anterior, no tiene con qué o no hay servidor). */
+export function useServidorDibuja(activo: boolean): ServidorDibuja | null | undefined {
+  const [s, setS] = useState<ServidorDibuja | null | undefined>(undefined)
+  useEffect(() => {
+    if (!activo) return
+    let vivo = true, reloj: ReturnType<typeof setTimeout> | undefined
+    const mirar = async () => {
+      const r = await delServidor()
+      if (!vivo) return
+      if (r !== null) setS(r?.servidor ?? null) // sin respuesta: se sigue con lo último que se supo
+      reloj = setTimeout(() => void mirar(), r === null || (r?.servidor && !r.servidor.solo) ? REINTENTO_MS : REVISION_MS)
+    }
+    void mirar()
+    return () => { vivo = false; clearTimeout(reloj) }
+  }, [activo])
+  return s
 }
 
 /** Le falta al servidor (o tiene otra): solo las dibujadas sobre la foto principal del catálogo (si en este teléfono se
  *  dejó fuera, la del equipo es otra y el servidor la rechazaría). */
 const leFalta = (x: Fuente, suyas: Suyas) => x.foto === x.principal && suyas[x.u.placa]?.huella !== x.clave
 
-/** Sube las que le faltan, con el precio y la foto principal con que se dibujaron: el servidor solo acepta la del vehículo
- *  tal como está ahora (una vieja la rechaza con 409 y no se insiste: ya hay otra en camino). Devuelve cuántas no llegaron
- *  por la red, para reintentarlas. */
+/** Sube una, con el precio y la foto principal con que se dibujó: el servidor solo acepta la del vehículo tal como está ahora
+ *  (una vieja la rechaza con 409 y no se insiste: ya hay otra en camino). false: no llegó por la red, hay que reintentarla. */
+async function subirUna(x: Fuente, b: Blob): Promise<boolean> {
+  try {
+    await pedirJson(configServidor()!, `/fotos/${x.u.placa}/tarjeta`, { method: 'PUT', body: b, headers: { 'Content-Type': 'image/jpeg', 'X-Huella': x.clave, 'X-Precio': String(Math.round(x.u.precio)), 'X-Foto': x.foto } }, 60000)
+  } catch (e) { return !!(e as { datos?: unknown }).datos } // sin respuesta: se reintenta
+  return true
+}
+/** Sube las que le faltan. Devuelve cuántas no llegaron por la red, para reintentarlas. */
 async function subirFaltantes(fuentes: Fuente[], listas: Map<string, { blob: Blob }>, suyas: Suyas, vivo: () => boolean): Promise<number> {
-  const c = configServidor()
-  if (!c?.clave) return 0
+  if (!configServidor()?.clave) return 0
   let sinLlegar = 0
   for (const x of fuentes) {
     const l = listas.get(x.clave)
     if (!vivo() || !l || !leFalta(x, suyas)) continue
-    try {
-      await pedirJson(c, `/fotos/${x.u.placa}/tarjeta`, { method: 'PUT', body: l.blob, headers: { 'Content-Type': 'image/jpeg', 'X-Huella': x.clave, 'X-Precio': String(x.u.precio), 'X-Foto': x.foto } }, 60000)
-    } catch (e) { if (!(e as { datos?: { vieja?: boolean; sinVehiculo?: boolean } }).datos) sinLlegar++ } // sin respuesta: se reintenta
+    if (!(await subirUna(x, l.blob))) sinLlegar++
     await respiro()
   }
   return sinLlegar
+}
+
+/** Para la página que abre el propio servidor (ParaOrbita.tsx): cuáles le faltan… */
+export async function fotosQueFaltan(unidades: Unidad[], fotos: Record<string, Foto[]>, perfil: Perfil, ubicacion: string): Promise<Fuente[]> {
+  const r = await delServidor()
+  if (!r) throw new Error(SIN_RESPUESTA)
+  return armarFuentes(unidades, fotos, {}, perfil, ubicacion).filter((x) => leFalta(x, r.suyas))
+}
+/** …y dibujar y subir una. Lanza un error si no se pudo. */
+export async function ponerFoto(x: Fuente): Promise<void> {
+  const b = (await leerImagenGuardada(x.clave)) ?? await tarjetaVehiculo({ ...x.datos, foto: await traerFoto(x.url, x.lado) })
+  void guardarImagen(x.clave, b)
+  if (!(await subirUna(x, b))) throw new Error(SIN_RESPUESTA)
 }
 
 /** Un rato libre del teléfono (en segundo plano no se le quita tiempo a lo que se está usando). */
 const ratoLibre = () => new Promise<void>((r) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => r(), { timeout: 3000 }) : setTimeout(r, 200)))
 
 /** Prepara (y sube) las fotos con precio. `modo`: «vista» (pestaña General) prepara todas para mostrarlas; «fondo» solo
- *  dibuja y sube las que le faltan al servidor, en ratos libres (si ya las tiene todas no hace nada); «nada» espera. */
+ *  dibuja y sube las que le faltan al servidor, en ratos libres (si ya las tiene todas no hace nada); «nada» espera. Si el
+ *  servidor se encarga solo, no se le sube ninguna. */
 export function useFotosConPrecio(unidades: Unidad[], fotos: Record<string, Foto[]>, fuera: Fuera, perfil: Perfil | null, ajustes: Ajustes, modo: 'vista' | 'fondo' | 'nada'): FotosConPrecio {
   const fuentes = useMemo(() => (perfil ? armarFuentes(unidades, fotos, fuera, perfil, ajustes.ubicacion) : []), [unidades, fotos, fuera, perfil, ajustes.ubicacion])
   const firma = fuentes.map((x) => x.clave).join()
@@ -119,10 +157,11 @@ export function useFotosConPrecio(unidades: Unidad[], fotos: Record<string, Foto
     const otraVuelta = (ms: number) => { if (vivo) reintento = setTimeout(() => setOtraVez((x) => x + 1), ms) }
     void (async () => {
       // 0) En segundo plano, solo las que le faltan al servidor
-      let suyas = fondo ? await delServidor() : null
-      if (fondo && suyas === null) return otraVuelta(REINTENTO_MS)
-      if (fondo && !suyas) return
-      const lista = suyas ? fuentes.filter((x) => leFalta(x, suyas!)) : fuentes
+      let r = fondo ? await delServidor() : null
+      if (fondo && r === null) return otraVuelta(REINTENTO_MS)
+      if (fondo && !r) return
+      if (fondo && r?.servidor?.solo) return otraVuelta(REVISION_MS)
+      const lista = r ? fuentes.filter((x) => leFalta(x, r!.suyas)) : fuentes
       // 1) Las que ya se armaron antes (otro día, otra vez que se abrió la app): al instante
       const faltan: Fuente[] = []
       for (const x of lista) {
@@ -152,10 +191,10 @@ export function useFotosConPrecio(unidades: Unidad[], fotos: Record<string, Foto
         await respiro()
       }
       // 3) Al servidor del negocio, las que le falten; lo que no llegó (o no se pudo dibujar) se reintenta solo
-      suyas = suyas ?? (await delServidor())
-      if (suyas === undefined || !vivo) return
-      const sinLlegar = suyas ? await subirFaltantes(lista, guardadas.current, suyas, () => vivo) : 0
-      otraVuelta(!suyas || sinLlegar || (fondo && fallas.length) ? REINTENTO_MS : REVISION_MS)
+      r = r ?? (await delServidor())
+      if (r === undefined || !vivo) return
+      const sinLlegar = r && !r.servidor?.solo ? await subirFaltantes(lista, guardadas.current, r.suyas, () => vivo) : 0
+      otraVuelta(!r || sinLlegar || (fondo && fallas.length) ? REINTENTO_MS : REVISION_MS)
     })()
     return () => { vivo = false; clearTimeout(reintento) }
   }, [firma, otraVez, modo]) // eslint-disable-line react-hooks/exhaustive-deps

@@ -5,6 +5,7 @@ import os
 from urllib.parse import quote
 import sqlite3
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -2382,14 +2383,15 @@ class CspDeLaApp(Api):
         csp = r.headers.get("Content-Security-Policy", "")
         huella = base64.b64encode(hashlib.sha256(b"var tema=1").digest()).decode()
         self.assertIn(f"'sha256-{huella}'", csp)
-        for d in ("default-src 'self'", "object-src 'none'", "frame-ancestors 'none'", "base-uri 'self'"):
+        for d in ("default-src 'self'", "object-src 'none'", "frame-ancestors 'self'", "base-uri 'self'"):
             self.assertIn(d, csp)
         self.assertNotIn("unsafe-inline", csp.split("script-src")[1].split(";")[0])
         # La app lee con fetch las fotos de la cola (blob:) para el PDF: sin esto falla «Failed to fetch» (fotos-subiendo)
         conectar = csp.split("connect-src")[1].split(";")[0].split()
         for origen in ("'self'", "https:", "blob:", "data:"):
             self.assertIn(origen, conectar)
-        self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
+        # Solo la propia app se enmarca a sí misma (la página oculta que arma los PDF); otro sitio, no (RC-41)
+        self.assertEqual(r.headers.get("X-Frame-Options"), "SAMEORIGIN")
         # Las fotos conservan su propia CSP (sandbox): la general no la pisa
         self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
 
@@ -3415,3 +3417,259 @@ class DatosDelNegocio(AioHTTPTestCase):
         self.assertTrue((await r.json()).get("soloAdministrador"))
         cat = await (await self.client.get("/catalogo", headers=self.h(v["clave"]))).json()
         self.assertEqual(cat["negocio"], self.NEGOCIO)
+
+
+class CatalogoSolo(AioHTTPTestCase):
+    """v0.53 (FOT-40, pedido del dueño el 2026-12-24): el servidor rehace solo el catálogo, las fichas y las fotos con precio. Aquí, sus
+    reglas y sus fallos, con un programa en lugar del navegador; con Chrome de verdad, pruebas/e2e/dibujante.cjs."""
+
+    NEGOCIO = {"nombre": "Negocio de Prueba", "asesor": "Ana Prueba", "telefono": "098 765 4321", "ubicacion": "Sector de Prueba"}
+    PDF = {"horario": "Todos los días", "ventajas": ["Garantía incluida"]}
+    # Hace de página: toma su turno y cuenta su avance por HTTP, como src/catalogo/ParaOrbita.tsx
+    PAGINA = """
+import json, sys, time, urllib.request
+url, modo = sys.argv[1].split('#turno='), sys.argv[2]
+def pedir(ruta, cuerpo, clave=''):
+    r = urllib.request.Request(url[0] + ruta, json.dumps(cuerpo).encode(), {'Content-Type': 'application/json', 'X-Clave': clave}, method='POST')
+    return json.loads(urllib.request.urlopen(r, timeout=10).read())
+if modo == 'se-cierra': sys.exit(7)
+if modo == 'no-abre': time.sleep(60)
+t = pedir('/catalogo/dibujante/turno', {'turno': url[1]})
+contar = lambda **x: pedir('/catalogo/dibujante/avance', {'turno': url[1], 'hechos': 1, 'total': 2, **x}, t['clave'])
+contar()
+if modo == 'se-queda': time.sleep(60)
+contar(hechos=2, fallos=['Alguna foto no cargó'] if modo == 'con-fallos' else [], fin=True)
+time.sleep(60)
+"""
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.antes = {k: getattr(s.dib, k) for k in ("CALMA_S", "REVISAR_S", "ESPERAS_S", "SIN_AVANCE_S", "ARRANQUE_S", "orden")}
+        self.memoria, self.grados = s.proc.memoria_disponible, s.proc.temperatura_bateria
+        s.proc.memoria_disponible, s.proc.temperatura_bateria = (lambda: 3000 * s.dib.MB), (lambda: 30.0)
+        s.dib.REVISAR_S = 3600  # la tarea de fondo mira una vez al encender y no vuelve a meterse en la prueba
+        app = s.crear_app(Path(self.tmp.name) / "datos", navegador=Path(sys.executable))
+        self.clave, self.alm, self.d = app[s.CLAVE_ACCESO], app[s.CLAVE_APP], app[s.CLAVE_DIBUJANTE]
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        for k, v in self.antes.items():
+            setattr(s.dib, k, v)
+        s.proc.memoria_disponible, s.proc.temperatura_bateria = self.memoria, self.grados
+        self.tmp.cleanup()
+
+    def h(self, clave=None):
+        return {"X-Clave": self.clave if clave is None else clave}
+
+    async def poner(self, placa="PRB0123", **cambios):
+        antes = self.alm.unidad(placa) or {"placa": placa, "precio": 5000, "agregado": "2026-12-24"}
+        self.assertEqual((await self.client.put(f"/catalogo/{placa}", json={**antes, **cambios}, headers=self.h())).status, 200)
+
+    def visto(self):
+        return self.alm.visto(s.version_app())
+
+    async def test_que_se_ve_y_que_no(self):
+        await self.poner(consulta={"consultado": "2026-12-23T15:00:00.000Z", "sri": {"encontrada": True, "rubros": [{"codigoRubro": 11, "valorRubro": 40}]}, "atm": {"encontrada": False}})
+        await self.poner("PRB0777", estado="vendido")
+        v = self.visto()
+        # No se ve: el momento en que se guardó, el código que el SRI inventa en cada consulta, y lo que cambia en un vendido
+        u = self.alm.unidad("PRB0123")
+        u["consulta"]["sri"]["rubros"][0]["codigoRubro"] = 99
+        await self.poner(consulta=u["consulta"], actualizado="2027-01-01T00:00:00.000Z")
+        await self.poner("PRB0777", precio=1, decirVendido=True)
+        self.assertEqual(self.visto(), v)
+        # La fecha de consulta sí sale («Consultado el…»), pero puede esperar: va aparte
+        u["consulta"]["consultado"] = "2026-12-24T15:00:00.000Z"
+        await self.poner(consulta=u["consulta"])
+        self.assertEqual((self.visto()[0], self.visto()[1] == v[1]), (v[0], False))
+        # Se ve: precio, estado, color, modelo, lo que debe, los datos del negocio y la app que dibuja
+        vistos = {v[0]}
+        u["consulta"]["sri"]["rubros"][0]["valorRubro"] = 55
+        for cambio in ({"precio": 4900}, {"color": "Azul"}, {"manual": {"modelo": "Aveo"}}, {"estado": "reservado"}, {"consulta": u["consulta"]}):
+            await self.poner(**cambio)
+            vistos.add(self.visto()[0])
+        await self.client.put("/catalogo/negocio", json={**self.NEGOCIO, **self.PDF}, headers=self.h())
+        vistos |= {self.visto()[0], self.alm.visto("otra versión de la app")[0]}
+        self.assertEqual(len(vistos), 8)
+
+    async def test_su_clave_es_de_vendedor_y_quitarla_lo_apaga(self):
+        clave = self.d.clave(self.alm)
+        self.assertNotEqual(clave, self.clave)
+        self.assertEqual((self.alm.vendedor_por_clave(clave)["nombre"], self.d.clave(self.alm)), ("PC catálogo", clave))  # la misma siempre
+        self.assertEqual((await self.client.get("/catalogo/datos/indicadores", headers=self.h(clave))).status, 403)
+        if os.name != "nt":
+            self.assertEqual(self.d.guardada.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(clave.encode(), (Path(self.tmp.name) / "datos" / "autopublicador.db").read_bytes())  # ni en la base ni en sus copias
+        lista = await (await self.client.get("/catalogo/vendedores", headers=self.h())).json()
+        self.assertTrue(lista[0]["delServidor"])
+        await self.client.delete(f"/catalogo/vendedores/{lista[0]['id']}", headers=self.h())
+        self.assertIsNone(self.d.clave(self.alm))
+        self.assertEqual(s.por_que_no_ahora(self.app, self.visto(), 9999, 9999)[0], "apagado")
+        # Solo el administrador lo vuelve a encender, y con otra clave
+        otro = (await (await self.client.post("/catalogo/vendedores", json={"nombre": "Juan Pérez"}, headers=self.h())).json())["clave"]
+        self.assertEqual((await self.client.post("/catalogo/dibujante/encender", headers=self.h(otro))).status, 403)
+        self.assertIsNone(self.d.clave(self.alm))
+        self.assertTrue((await (await self.client.post("/catalogo/dibujante/encender", headers=self.h())).json())["servidor"]["solo"])
+        nueva = self.d.clave(self.alm)
+        self.assertTrue(nueva and nueva != clave)
+        # Si se pierde el archivo, la que quedó sin dueño se revoca y se hace otra: nunca dos activas
+        self.d.guardada.unlink()
+        self.assertNotIn(self.d.clave(self.alm), (nueva, None))
+        self.assertEqual(sum(v["nombre"] == "PC catálogo" and not v["revocado"] for v in self.alm.vendedores()), 1)
+
+    async def test_el_turno_se_usa_una_vez_y_nunca_por_internet(self):
+        pedir = lambda codigo, **cab: self.client.post("/catalogo/dibujante/turno", json={"turno": codigo}, headers=cab)  # noqa: E731
+        self.assertEqual((await pedir("x")).status, 403)  # nadie abrió nada
+        t = self.d.turno = s.dib.Turno("v-clave")
+        self.assertEqual([(await pedir(x)).status for x in ("", "x", t.codigo[:-1])], [403, 403, 403])
+        self.assertEqual((await pedir(t.codigo, **{"Cf-Ray": "1"})).status, 403)
+        avance = {"turno": t.codigo, "hechos": 1, "total": 3}
+        self.assertEqual((await self.client.post("/catalogo/dibujante/avance", json=avance, headers=self.h())).status, 409)  # antes de tomarlo
+        r = await pedir(t.codigo)
+        self.assertEqual((r.status, (await r.json())["clave"], r.headers["Cache-Control"]), (200, "v-clave", "no-store"))
+        self.assertEqual((await pedir(t.codigo)).status, 403)
+        self.assertEqual((await self.client.post("/catalogo/dibujante/avance", json=avance)).status, 401)  # pide la clave
+        self.assertEqual((await self.client.post("/catalogo/dibujante/avance", json={**avance, "hechos": "no"}, headers=self.h())).status, 400)
+        self.assertEqual((await self.client.post("/catalogo/dibujante/avance", json=avance, headers=self.h())).status, 200)
+        self.assertEqual((t.hechos, t.total, t.terminado.is_set()), (1, 3, False))
+        self.d.turno = None
+
+    async def test_cuando_toca_y_cuando_espera(self):
+        await self.poner()
+        por_que = lambda quieto=9999, pendiente=9999: (s.por_que_no_ahora(self.app, self.visto(), quieto, pendiente) or ("ahora",))[0]  # noqa: E731
+        self.assertEqual((por_que(), self.d.estado, self.d.solo), ("sinDatos", "sinDatos", False))  # lo vio la tarea al encender: que lo haga la app
+        await self.client.put("/catalogo/negocio", json=self.NEGOCIO, headers=self.h())  # una app anterior no manda lo del PDF
+        self.assertEqual(por_que(), "sinDatos")
+        await self.client.put("/catalogo/negocio", json={**self.NEGOCIO, **self.PDF}, headers=self.h())
+        self.d.pasa("pendiente", "")
+        self.assertEqual((por_que(quieto=1, pendiente=1), por_que(quieto=1, pendiente=s.dib.CALMA_MAXIMA_S + 1), por_que()), ("pendiente", "ahora", "ahora"))
+        # Poca memoria, calor o fotos preparándose: espera; si no se puede en horas, lo dice y la app toma el relevo
+        s.proc.memoria_disponible = lambda: 900 * s.dib.MB
+        self.assertEqual((por_que(pendiente=600), por_que()), ("esperando", "fallido"))
+        s.proc.memoria_disponible = lambda: None  # donde no se sabe (la PC) no frena
+        s.proc.temperatura_bateria = lambda: 45.0
+        self.assertEqual(por_que(pendiente=600), "esperando")
+        s.proc.temperatura_bateria = lambda: 30.0
+        self.alm.trabajando = True
+        self.assertEqual((por_que(pendiente=600), por_que(pendiente=s.ESPERA_FOTOS_S + 1)), ("esperando", "ahora"))
+        self.alm.trabajando = False
+        # Y al revés, de uno en uno: mientras dibuja no se prepara otra foto
+        self.assertIsNone(s.rehaciendo(self.app))
+        self.d.turno = s.dib.Turno("v-clave")
+        self.assertIn("rehaciendo el catálogo", s.rehaciendo(self.app))
+        self.d.turno = None
+        # Tras un fallo espera cada vez más; al tercero deja de encargarse hasta que le salga bien
+        for n, estado in ((1, "reintentando"), (2, "reintentando"), (3, "fallido")):
+            self.d.fallo("dejó de avanzar")
+            self.assertEqual((por_que(), self.d.solo), (estado, n < 3))
+        self.d.proximo = 0
+        self.assertEqual((por_que(), self.d.solo), ("ahora", False))
+        self.d.bien()
+        # Hecho: al día. Si solo cambian fechas de consulta, espera a que la actualización diaria pase por todos
+        self.alm.guardar_dibujado(self.visto(), 40)
+        self.assertEqual(por_que(), "alDia")
+        await self.poner(consulta={"consultado": "2026-12-24T15:00:00.000Z", "sri": {"encontrada": False}, "atm": {"encontrada": False}})
+        self.alm.guardar_dibujado(self.visto(), 40)
+        await self.poner(consulta={"consultado": "2026-12-25T15:00:00.000Z", "sri": {"encontrada": False}, "atm": {"encontrada": False}})
+        self.assertEqual((por_que(quieto=600, pendiente=600), por_que(quieto=s.CALMA_FECHAS_S + 1)), ("alDia", "ahora"))
+
+    async def test_quitarle_el_acceso_a_mitad_de_un_dibujo_lo_cierra_ya(self):
+        await self.client.put("/catalogo/negocio", json={**self.NEGOCIO, **self.PDF}, headers=self.h())
+        import asyncio
+        vuelta = asyncio.ensure_future(self.una_vuelta("se-queda"))
+        while not (self.d.turno and self.d.turno.entregado):
+            await asyncio.sleep(0.05)
+        ident = json.loads(self.d.guardada.read_text(encoding="utf-8"))["id"]
+        await self.client.delete(f"/catalogo/vendedores/{ident}", headers=self.h())
+        self.assertEqual(await asyncio.wait_for(vuelta, 10), "se le quitó el acceso")
+        self.assertEqual(s.por_que_no_ahora(self.app, self.visto(), 9999, 9999)[0], "apagado")
+
+    async def una_vuelta(self, modo):
+        # El Python de verdad: el del entorno, en Windows, es un lanzador que deja a su hijo abierto cuando se lo cierra
+        s.dib.orden = lambda nav, perfil, url: [getattr(sys, "_base_executable", sys.executable), "-c", self.PAGINA, url, modo]
+        self.d.direccion = str(self.server.make_url("")).rstrip("/")
+        procesos = []
+        crear = s.dib.asyncio.create_subprocess_exec
+
+        async def anotar(*a, **k):
+            procesos.append(await crear(*a, **k))
+            return procesos[-1]
+        s.dib.asyncio.create_subprocess_exec = anotar
+        try:
+            await s.una_vuelta(self.app, self.visto())
+        finally:
+            s.dib.asyncio.create_subprocess_exec = crear
+        self.assertIsNotNone(procesos[0].returncode, "el navegador quedó abierto")
+        self.assertIsNone(self.d.turno)
+        return self.d.motivo
+
+    async def test_una_vuelta_que_termina_bien(self):
+        await self.client.put("/catalogo/negocio", json={**self.NEGOCIO, **self.PDF}, headers=self.h())
+        visto = self.visto()
+        self.d.fallo("algo de antes")
+        self.assertEqual((await self.una_vuelta("bien"), self.d.fallos), ("", 0))
+        self.assertEqual(self.alm.dibujado()["visto"], list(visto))
+        self.assertEqual(s.por_que_no_ahora(self.app, self.visto(), 0, 0)[0], "alDia")
+
+    async def test_cada_forma_de_fallar_se_dice_y_cierra_el_navegador(self):
+        await self.client.put("/catalogo/negocio", json={**self.NEGOCIO, **self.PDF}, headers=self.h())
+        self.assertIn("se cerró solo (código 7)", await self.una_vuelta("se-cierra"))
+        self.assertEqual(await self.una_vuelta("con-fallos"), "Alguna foto no cargó")
+        s.dib.SIN_AVANCE_S = 6  # de sobra para que el programa arranque y cuente la primera pieza
+        self.assertIn("dejó de avanzar (1 de 2)", await self.una_vuelta("se-queda"))
+        s.dib.SIN_AVANCE_S, s.dib.ARRANQUE_S = 60, 1
+        self.assertIn("no llegó a abrirse", await self.una_vuelta("no-abre"))
+        s.dib.ARRANQUE_S, s.proc.memoria_disponible = 60, lambda: 100 * s.dib.MB
+        self.assertIn("sin memoria", await self.una_vuelta("se-queda"))
+        self.assertEqual((self.d.fallos, self.alm.dibujado()), (5, {}))
+        self.d.navegador = Path("no-existe")
+        s.dib.orden = lambda nav, perfil, url: [str(nav)]
+        await s.una_vuelta(self.app, self.visto())
+        self.assertEqual(self.d.fallos, 6)
+
+    async def test_no_se_da_por_hecho_lo_que_no_quedo(self):
+        """La página dice que terminó, pero lo que cuenta es lo que hay guardado: así un rechazo callado no se repite sin que nadie lo sepa."""
+        await self.client.put("/catalogo/negocio", json={**self.NEGOCIO, **self.PDF}, headers=self.h())
+        await self.poner()
+        self.assertEqual(await self.una_vuelta("bien"), "falta el catálogo general, 1 ficha")
+        self.assertEqual(self.alm.dibujado(), {})
+
+    async def test_datos_del_negocio_para_el_pdf(self):
+        r = await self.client.put("/catalogo/negocio", json={**self.NEGOCIO, **self.PDF}, headers=self.h())
+        self.assertEqual((r.status, (await r.json())["cambio"]), (200, True))
+        cat = await (await self.client.get("/catalogo", headers=self.h())).json()
+        self.assertEqual(cat["negocio"], self.NEGOCIO)  # Órbita recibe lo de siempre
+        # Una app anterior manda solo lo suyo: el horario y las ventajas se conservan
+        r = await self.client.put("/catalogo/negocio", json={**self.NEGOCIO, "asesor": "Otra Persona"}, headers=self.h())
+        self.assertEqual((await r.json())["cambio"], True)
+        self.assertEqual((self.alm.negocio()["horario"], self.alm.negocio()["ventajas"]), (self.PDF["horario"], self.PDF["ventajas"]))
+        # Escritas libres: una larga o vacía no deja sin actualizar el nombre ni el teléfono
+        r = await self.client.put("/catalogo/negocio", json={**self.NEGOCIO, "horario": None, "ventajas": ["x" * 400, ""]}, headers=self.h())
+        self.assertEqual((r.status, self.alm.negocio()["horario"], len(self.alm.negocio()["ventajas"])), (200, "", 2))
+        for malo in ({"horario": 7}, {"horario": "x" * 1001}, {"ventajas": "una"}, {"ventajas": ["x"] * 101}, {"ventajas": [1]}, {"ventajas": None}):
+            self.assertEqual((await self.client.put("/catalogo/negocio", json={**self.NEGOCIO, **malo}, headers=self.h())).status, 400, malo)
+
+    async def test_sin_navegador_no_se_ofrece(self):
+        self.assertIn("servidor", await (await self.client.get("/catalogo/pdfs", headers=self.h())).json())
+        self.app._state[s.CLAVE_DIBUJANTE] = None
+        for ruta in ("/catalogo/pdfs", "/catalogo/tarjetas"):
+            self.assertNotIn("servidor", await (await self.client.get(ruta, headers=self.h())).json())
+        self.assertEqual((await self.client.post("/catalogo/dibujante/encender", headers=self.h())).status, 409)
+        self.app._state[s.CLAVE_DIBUJANTE] = self.d
+
+    def test_que_navegador_usa(self):
+        antes = os.environ.pop("AP_NAVEGADOR", None)
+        try:
+            base = Path(self.tmp.name) if hasattr(self, "tmp") else Path(tempfile.gettempdir())
+            self.assertIsNone(s.dib.buscar_navegador(base))
+            (base / "navegador").mkdir(exist_ok=True)
+            (base / "navegador" / "headless_shell").write_bytes(b"x")
+            self.assertEqual(s.dib.buscar_navegador(base), base / "navegador" / "headless_shell")
+            for valor, esperado in (("", None), ("/no/existe", None), (sys.executable, Path(sys.executable))):
+                os.environ["AP_NAVEGADOR"] = valor
+                self.assertEqual(s.dib.buscar_navegador(base), esperado)
+        finally:
+            os.environ.pop("AP_NAVEGADOR", None)
+            if antes is not None:
+                os.environ["AP_NAVEGADOR"] = antes
