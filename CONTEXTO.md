@@ -444,7 +444,8 @@ que **solo** toca documentación se sube con `[skip ci]` en el mensaje: así no 
 
 **Presentación:** el `README.md` lleva pasos claros y **GIFs grabados de la app real** (`docs/media/`, Chrome a 390 px,
 perfil de prueba con `0987654321`, sin datos personales). Cuando cambie algo visible, se vuelven a grabar. El del PDF
-(`catalogo-pdf.gif`) lo graba `AutoPublicador-evidencia\gif-2026-12-11\grabar-catalogo-pdf.cjs` (fuera del repositorio): app
+(`catalogo-pdf.gif`) lo graba `AutoPublicador-evidencia\gif-2026-12-11\grabar-catalogo-pdf.cjs` y el del catálogo (`catalogo.gif`),
+`gif-2026-12-24\grabar-catalogo.cjs` con `unir.py` (los dos, fuera del repositorio): app
 compilada, servidor de prueba con su propia clave, placas que empiezan con D (ninguna provincia las usa) y las fotos ilustradas de `pruebas/e2e/fotos`. Lo mismo
 vale para los demás proyectos (índice general: `Documentos\ProyectoGeneral\PROYECTOS.md`, solo local).
 
