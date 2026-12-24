@@ -41,7 +41,8 @@ const hojas = (b) => (b.toString('latin1').match(/\/Type\s*\/Page(?![a-z])/g) ??
   const trasCambiar = async (hacer) => { const antes = (await piezas()).servidor.hecho; await hacer(); return hasta(async () => { const x = await alDia(); return x && x.servidor.hecho !== antes && x }) }
   const perfil = path.join(path.dirname(datos), 'navegador-perfil')
   /** Procesos de Chrome del servidor (los de su perfil), con su línea de comandos. */
-  const suyos = () => execFileSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*navegador-perfil*' -and $_.CommandLine -like '*${path.basename(path.dirname(datos))}*' } | ForEach-Object { "$($_.ProcessId)|$($_.CommandLine)" }`], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean)
+  const listar = () => execFileSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*navegador-perfil*' -and $_.CommandLine -like '*${path.basename(path.dirname(datos))}*' } | ForEach-Object { "$($_.ProcessId)|$($_.CommandLine)" }`], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean)
+  const suyos = () => { for (let i = 0; ; i++) try { return listar() } catch (e) { if (i === 3) throw e } } // Windows a veces no contesta con la PC ocupada
   const todasMenos = (a, x, menos) => Object.keys(a).filter((k) => k !== menos).every((k) => a[k] === x[k])
   try {
     if (process.platform !== 'win32') throw new Error('esta prueba mira los procesos con PowerShell: corre en la PC')

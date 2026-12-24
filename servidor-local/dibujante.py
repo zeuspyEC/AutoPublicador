@@ -70,6 +70,19 @@ def entorno(navegador: Path) -> dict[str, str]:
     return {**os.environ, "TZ": "America/Guayaquil", **({} if WINDOWS else {"LD_LIBRARY_PATH": ":".join(libs)})}
 
 
+def matar(pid: int, senal: str = "SIGKILL") -> bool:
+    """Cierra un navegador con todos los suyos (en Windows, sin /T a veces sobrevive su recolector de fallos). False: ya no estaba.
+    En Windows siempre True: taskkill también da error si un hijo se fue solo mientras los cerraba."""
+    if WINDOWS:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+        return True
+    try:
+        os.killpg(pid, getattr(signal, senal))
+        return True
+    except ProcessLookupError:
+        return False
+
+
 def probar(navegador: Path, segundos: float = 60) -> bool:
     """¿Abre páginas en este teléfono? Lo lanza igual que el servidor, con una página que tiene que pedir otra dirección. Lo usa
     «autopublicador dibujante» antes de ponerlo en su lugar (con --dump-dom no sirve: Android corta el proceso)."""
@@ -98,10 +111,8 @@ def probar(navegador: Path, segundos: float = 60) -> bool:
                 pass
             return llego.is_set()
         finally:
-            try:
-                p.kill() if WINDOWS else os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            if p.poll() is None or not WINDOWS:
+                matar(p.pid)
             p.wait()
             srv.shutdown()
 
@@ -215,11 +226,9 @@ class Dibujante:
 
     async def _cerrar(self, p: asyncio.subprocess.Process) -> None:
         for senal in ("SIGTERM", "SIGKILL"):
-            if p.returncode is not None and WINDOWS:
-                return
-            try:
-                p.kill() if WINDOWS else os.killpg(p.pid, getattr(signal, senal))  # con todos los suyos
-            except ProcessLookupError:
+            if WINDOWS and p.returncode is not None:
+                return  # ya terminó: su número puede ser de otro programa
+            if not await asyncio.to_thread(matar, p.pid, senal):
                 return
             try:
                 await asyncio.wait_for(p.wait(), 5)
