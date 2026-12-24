@@ -1,5 +1,6 @@
 """Pruebas del servidor propio (sin red: las fuentes oficiales se prueban con sus lectores; el resto con un cliente real
 de aiohttp contra la app en memoria).   .venv\\Scripts\\python -m unittest pruebas_servidor -v"""
+import asyncio
 import hashlib
 import os
 from urllib.parse import quote
@@ -3468,6 +3469,15 @@ time.sleep(60)
         app = s.crear_app(Path(self.tmp.name) / "datos", navegador=Path(sys.executable))
         self.clave, self.alm, self.d = app[s.CLAVE_ACCESO], app[s.CLAVE_APP], app[s.CLAVE_DIBUJANTE]
         return app
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        # Se espera a esa única mirada (todavía sin datos del negocio): en GitHub tardó más que la prueba y se metía a mitad
+        for _ in range(400):
+            if self.d.estado == "sinDatos":
+                break
+            await asyncio.sleep(0.05)
+        self.assertEqual(self.d.estado, "sinDatos")
 
     async def asyncTearDown(self):
         await super().asyncTearDown()
