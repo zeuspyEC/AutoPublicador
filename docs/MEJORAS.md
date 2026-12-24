@@ -132,6 +132,7 @@
 | SRV-11 | Nadie se entera si la dirección fija cae | Aviso externo | Wkr | — | B | Manual | ◇ F |
 | SRV-12 | El espacio se acaba sin aviso | Aviso con menos de 10 % libre | Pan | — | B | pruebas_admin | ◐ (falta proyección) |
 | SRV-13 | Con la base de la caché ocupada, sin permiso, sin espacio o imposible de abrir, se trataba como dañada y se intentaba borrar entera. Al empezar otra, las fotos guardadas quedaban sin control | Solo se borra si está dañada de verdad; si no, se trabaja en memoria y se reintenta cada minuto. Las fotos sin su fila se quitan | Srv | FOT-26 | B | 5 pruebas con bloqueo real entre dos conexiones; 4 fallan con el código anterior | ◐ en el S7 desde la 0.38; la base de la caché dañada u ocupada solo se probó en la PC |
+| SRV-14 | Si la app se cerraba justo al conectarse, el servidor la seguía contando como conectada hasta el siguiente aviso (la actualización sola espera a que no haya nadie, hasta 12 h) y dejaba un error en el registro | El tiempo real limpia siempre y calla lo que es normal | Srv | — | B | `test_tiempo_real_si_el_telefono_se_va_antes_de_leer` | ✔ 0.53.0 |
 
 ## SYN · Sin conexión y sincronización
 
@@ -196,6 +197,7 @@
 | CAT-14 | De un vendido, Órbita solo puede decir «reservado», también cuando el dueño prefiere que se diga que se vendió (pedido del dueño, 2026-12-23) | Casillero «Se les puede decir a los clientes que se vendió» debajo de «Estado» (`decirVendido`, contrato 12) | Cat, Srv | — | B | Srv + E2E roles, sin-conexion y migracion | ✔ 0.51.0 |
 | CAT-15 | Un modelo oficial con la «I» de inyección pegada al motor («1.4I») no se lee, y sale el cilindraje calculado del impuesto ambiental, que puede ser otro (un caso en el catálogo: 1.6) | Leerlo como el motor registrado | App (analizador) | — | B | `inventario.test` (lo escrito a mano manda) | ✖ descartada: el dueño confirmó que ese carro es 1.6; el nombre oficial era el equivocado |
 | CAT-16 | Un vehículo reservado se seguía ofreciendo: salía en la lista, el PDF, WhatsApp y las sugerencias (pedido del dueño, 2026-12-24) | Se trata como un vendido en todo lo que se muestra o se comparte (`seOfrece`); casillero «Mostrar reservados y vendidos»; vuelve solo si la reserva se cae | App, Cat | — | A | inventario, sincronia y E2E feria, ficha-catalogo, pdfs | ✔ 0.52.0 |
+| CAT-17 | Al abrir los títulos de un vehículo desde el catálogo se veían, mientras cargaba, los del anterior, listos para copiar (RC-42) | «Abriendo los títulos y descripciones de…» y nada para copiar hasta que llega el pedido | App | CAT-13 | B | E2E ficha-catalogo (11) | ✔ 0.53.0 |
 
 ## PDF · Rendimiento y calidad del PDF del catálogo (v0.26 a v0.30)
 
@@ -238,6 +240,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | OBS-08 | `revisar` no mira las fotos | Pendientes, la más antigua, errores, pausa y tareas vivas | Srv, Cmd | OBS-07 | B | Srv + réplica en el S7 | ◐ estado verdadero y tareas en `estado` y `revisar` (0.38); falta la edad de la más antigua |
 | OBS-09 | No se sabe cuánto tarda cada etapa ni se comparan versiones sin un programa aparte | Tiempo por etapa e informe único | Srv, Cmd | FOT-26 | M | 317 fotos: 0 diferencias | ◇ decide el dueño |
 | OBS-10 | Los errores que la app le muestra al vendedor («Failed to fetch», «jsPDF.scale»…) solo se veían en su pantalla (pedido del dueño, 2026-12-16) | Cada aviso de falla y cada error sin atrapar llega al servidor como evento `error` (sin la clave, sin repetirse en 30 s, con la cola sin conexión) y se escribe en el registro en vivo del panel | App (`servicios/uso.ts`), Srv (`datos.py`, `servidor.py`) | OBS-02 | B | `uso.test.ts` + `pruebas_datos` + Chrome real + S7 | ✔ 0.39 (falta ver un error real en el registro del S7) |
+| OBS-11 | El registro del S7 juntaba avisos «never awaited» (31): consultas al SRI creadas y sin usar | Se eligen antes de crearlas | Srv | — | B | `test_no_crea_consultas_que_no_va_a_hacer` | ✔ 0.53.0 |
 
 ## PRU · Pruebas y calidad
 

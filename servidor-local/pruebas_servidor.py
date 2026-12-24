@@ -2323,6 +2323,23 @@ class Proteccion(Api):
         self.assertEqual((await ws.receive_json())["estado"], 401)
         s.FALLOS_CLAVE.clear()
 
+    async def test_tiempo_real_si_el_telefono_se_va_antes_de_leer(self):
+        """La app se cierra justo cuando el servidor le contesta: ni un error en el registro ni un «conectado» que ya no está (con uno, la
+        actualización sola espera hasta 12 h a que nadie use la app)."""
+        from unittest import mock
+        s.FALLOS_CLAVE.clear()
+
+        async def ya_se_fue(*_a, **_k):
+            raise ConnectionResetError("Cannot write to closing transport")  # aiohttp lanza una hija de esta
+        for clave in ("otra", self.clave):
+            with mock.patch.object(s.web.WebSocketResponse, "send_json", ya_se_fue), self.assertNoLogs("aiohttp.server", "ERROR"):
+                ws = await self.client.ws_connect("/ws")
+                await ws.send_json({"tipo": "clave", "clave": clave})
+                await ws.receive(timeout=5)
+                await ws.close()
+            self.assertEqual((await (await self.client.get("/salud")).json())["conectados"], 0)
+        s.FALLOS_CLAVE.clear()
+
     async def test_puerta_fija(self):
         """Con AP_PUERTA_SECRETO: por el túnel solo entra la puerta (con su marca); la IP real cuenta para el freno."""
         import os

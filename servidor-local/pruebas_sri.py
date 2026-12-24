@@ -1,8 +1,10 @@
 """Consultas al SRI con respuestas simuladas: lo que no se pudo consultar nunca se informa como «no hay» ni se guarda en
 caché, y un bloqueo (403/429) o una caída no se informan como «la placa no existe»."""
 import asyncio
+import gc
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 
 from aiohttp import ClientError
@@ -46,6 +48,18 @@ class Sri(unittest.TestCase):
         r = self.consultar({"BaseVehiculo": BASE, "ConsultaRubros": (204, None), "consultaPagos": (200, []), "CuotasImpAmbiental": (204, None)})
         self.assertNotIn("incompleto", r)
         self.assertEqual((r["rubros"], r["planExcepcional"]), ([], []))
+
+    def test_no_crea_consultas_que_no_va_a_hacer(self):
+        """De los pagos se piden 3 detalles y de los rubros 8; los demás quedaban creados sin usarse y el registro del S7 se llenaba
+        de avisos «was never awaited» (31 hasta el 2026-12-24)."""
+        pagos = [{"codigoRecaudacion": n, "fechaDePago": f"2010-01-{n:02d}"} for n in range(1, 7)]
+        with warnings.catch_warnings(record=True) as avisos:
+            warnings.simplefilter("always")
+            r = self.consultar({"BaseVehiculo": BASE, "obtenerDetallesPago": (200, []), "ListaComponentes": (200, []), "CuotasImpAmbiental": (200, []),
+                                "ConsultaRubros": (200, [{"codigoRubro": n} for n in range(1, 12)]), "consultaPagos": (200, pagos)})
+            gc.collect()
+        self.assertEqual([str(a.message) for a in avisos if "never awaited" in str(a.message)], [])
+        self.assertEqual((len(r["detallesPago"]), len(r["componentes"]), r["detallesPago"][0]["fechaDePago"]), (3, 8, "2010-01-06"))
 
     def test_bloqueo_no_es_placa_inexistente(self):
         for estado in (403, 429, 500):

@@ -42,9 +42,11 @@ import { LogoMarca } from './componentes/LogoMarca'
 
 type Vista = 'crear' | 'general' | 'historial' | 'ajustes' | 'respuestas'
 const VISTAS: Vista[] = ['crear', 'general', 'historial', 'ajustes', 'respuestas']
-/** La pestaña abierta se recuerda al recargar (o al volver a la app); `?vista=general` la abre desde otro lado (el catálogo). */
+/** La pestaña abierta se recuerda al recargar (o al volver a la app); `?vista=general` la abre desde otro lado (el catálogo), y
+ *  `?placa=` siempre es para crear su publicación. */
 const vistaGuardada = (): Vista => {
-  const pedida = new URLSearchParams(location.search).get('vista') as Vista
+  const direccion = new URLSearchParams(location.search), pedida = direccion.get('vista') as Vista
+  if (direccion.get('placa')) return 'crear'
   const x = VISTAS.includes(pedida) ? pedida : (leerTexto('ap.vista') as Vista)
   return VISTAS.includes(x) ? x : 'crear'
 }
@@ -134,6 +136,9 @@ export default function App() {
   // `?placa=` (botón «Títulos y descripciones» del catálogo): se abre con el catálogo ya cargado; si demora (sin señal), con la
   // copia de este teléfono
   const [placaPedida, setPlacaPedida] = useState(() => normalizarPlaca(new URLSearchParams(location.search).get('placa') ?? ''))
+  // Mientras llega el pedido no se enseña lo que estaba abierto antes: son los títulos y el precio de OTRO vehículo, listos para
+  // copiar (RC-42). Si al final no está en el catálogo, vuelve lo anterior
+  const verResultados = generado && !placaPedida
   const [cargaCatalogo, setCargaCatalogo] = useState<'cargando' | 'demora' | 'lista'>('cargando')
   useEffect(() => { const t = setTimeout(() => setCargaCatalogo((x) => (x === 'cargando' ? 'demora' : x)), 4000); return () => clearTimeout(t) }, [])
   useEffect(() => {
@@ -631,7 +636,7 @@ export default function App() {
         )}
 
         {vista === 'respuestas' && (
-          <Respuestas lista={generado ? comentarios : []} vehiculo={[v.marca, v.modelo, v.anio].filter(Boolean).join(' ')} irACrear={() => setVista('crear')} />
+          <Respuestas lista={verResultados ? comentarios : []} vehiculo={[v.marca, v.modelo, v.anio].filter(Boolean).join(' ')} irACrear={() => setVista('crear')} />
         )}
 
         {vista === 'historial' && (
@@ -643,6 +648,7 @@ export default function App() {
 
         {vista === 'crear' && (
           <>
+            {placaPedida && <section className="tarjeta paso" role="status"><p className="ayuda">Abriendo los títulos y descripciones de {placaPedida}…</p></section>}
             <section className="tarjeta paso">
               <h2><span className="numero">1</span> Describe el vehículo</h2>
               <p className="ayuda">Lo importante para identificarlo: marca, modelo, año, motor, transmisión, precio y lo que lo hace atractivo.</p>
@@ -661,7 +667,7 @@ export default function App() {
               )}
             </section>
 
-            {generado && (
+            {verResultados && (
               <>
                 <section className="tarjeta paso" ref={resultadosRef}>
                   <h2><span className="numero">2</span> Datos del vehículo</h2>

@@ -18,6 +18,7 @@ Uso:  .venv\\Scripts\\python servidor.py      (o iniciar.bat)     Variables: AP_
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import io
@@ -203,10 +204,11 @@ class Fuentes:
         async def componentes(r: dict) -> dict:
             return {"codigoRubro": r["codigoRubro"], "componentes": await opcional(f"{SRI}/ConsultaComponente/obtenerListaComponentesPorCodigoConsultaRubro?codigoConsultaRubro={r['codigoRubro']}", 12000)}
 
+        # Se elige antes de crear las consultas: una creada y sin usar deja un aviso en el registro
         comps, detalles, ambientales = await asyncio.gather(
-            asyncio.gather(*[componentes(r) for r in rubros if r.get("codigoRubro")][:8]),
-            asyncio.gather(*[detalle(p) for p in recientes if p.get("codigoRecaudacion")][:3]),
-            asyncio.gather(*[detalle(p) for p in ambiental]),
+            asyncio.gather(*map(componentes, [r for r in rubros if r.get("codigoRubro")][:8])),
+            asyncio.gather(*map(detalle, [p for p in recientes if p.get("codigoRecaudacion")][:3])),
+            asyncio.gather(*map(detalle, ambiental)),
         )
         iacv = [{"anio": x.get("anio"), "componente": x.get("descripcionComponente"), "valor": x.get("valor")}
                 for d in ambientales for x in d["detalle"] if re.search("AMBIENTAL|CONTAMINACI", str(x.get("descripcionRubro") or ""), re.I)]
@@ -3109,18 +3111,21 @@ async def tiempo_real(request: web.Request):
         dada = str(datos.get("clave") or "") if isinstance(datos, dict) and datos.get("tipo") == "clave" else ""
         mal = revisar_clave(request, dada)
         if mal:
-            await ws.send_json({"tipo": "error", "estado": mal[0], "error": mal[1]})
+            with contextlib.suppress(ConnectionError, RuntimeError):  # la app pudo cerrarse antes de leerlo
+                await ws.send_json({"tipo": "error", "estado": mal[0], "error": mal[1]})
             await ws.close(code=4000 + mal[0])
             return ws
     clientes = request.app[CLAVE_CLIENTES]
     clientes.add(ws)
     if request.get(CLAVE_ROL) == "vendedor":
         request.app[CLAVE_WS_VENDEDOR][ws] = request[CLAVE_USUARIO]["id"]
-    await ws.send_json({"tipo": "hola", "revision": request.app[CLAVE_APP].revision(), "conectados": len(clientes), "procesamiento": procesamiento(request.app)})
     try:
+        await ws.send_json({"tipo": "hola", "revision": request.app[CLAVE_APP].revision(), "conectados": len(clientes), "procesamiento": procesamiento(request.app)})
         async for msg in ws:
             if msg.type == WSMsgType.TEXT and msg.data == "ping":
                 await ws.send_str("pong")
+    except (ConnectionError, RuntimeError):
+        pass  # se fue mientras se le contestaba
     finally:
         clientes.discard(ws)
         request.app[CLAVE_WS_VENDEDOR].pop(ws, None)
