@@ -1,6 +1,6 @@
 // Pendientes: qué le falta a cada vehículo (del catálogo o del historial) para estar completo. Un solo cálculo para la
 // campana de AutoPublicador y para el catálogo; cada dato se puede completar ahí mismo y se sincroniza con todo.
-import { fichaDe, precioDeTexto, type Unidad } from '../catalogo/inventario'
+import { fichaDe, precioDeTexto, seOfrece, type Unidad } from '../catalogo/inventario'
 import type { Publicacion } from '../servicios/almacen'
 import { normalizarPlaca } from '../servicios/placa'
 import { motorDeCilindraje } from './sincronia'
@@ -43,7 +43,7 @@ function armar(clave: string, placa: string, nombre: string, faltan: CampoPendie
 /**
  * Vehículos en venta con datos por completar. Si la placa está en el catálogo, manda la unidad (ficha con fuentes
  * oficiales y fotos); las publicaciones sin placa o con placa fuera del catálogo se revisan con sus propios datos.
- * Los vendidos no cuentan. Primero los que tienen más datos importantes por completar.
+ * Los reservados y los vendidos no cuentan. Primero los que tienen más datos importantes por completar.
  */
 export function pendientes(pubs: Publicacion[], unidades: Unidad[], fotos?: Record<string, number>): Pendiente[] {
   const lista: Pendiente[] = []
@@ -52,7 +52,7 @@ export function pendientes(pubs: Publicacion[], unidades: Unidad[], fotos?: Reco
   const placasCatalogo = new Set<string>()
   for (const u of unidades) {
     placasCatalogo.add(u.placa)
-    if (u.estado === 'vendido') continue
+    if (!seOfrece(u)) continue
     const f = fichaDe(u)
     const tiene = new Set(f.datos.map(([k]) => k))
     const faltan = (Object.entries(ETIQUETA_FICHA) as [CampoPendiente, string][]).filter(([c, k]) => !tiene.has(k) && !(f.moto && c === 'transmision')).map(([c]) => c)
@@ -64,7 +64,7 @@ export function pendientes(pubs: Publicacion[], unidades: Unidad[], fotos?: Reco
   const vistas = new Set<string>()
   for (const p of pubs) {
     const placa = normalizarPlaca(p.placa ?? '')
-    if (p.estado === 'vendido' || (placa && (placasCatalogo.has(placa) || vistas.has(placa)))) continue
+    if (!seOfrece(p) || (placa && (placasCatalogo.has(placa) || vistas.has(placa)))) continue
     if (placa) vistas.add(placa)
     const v = p.vehiculo
     const faltan: CampoPendiente[] = []

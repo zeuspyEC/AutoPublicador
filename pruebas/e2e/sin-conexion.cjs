@@ -200,7 +200,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
     await A.evaluate(() => dispatchEvent(new Event('online')))
     exigir(await vendido('TST0202', (u) => u.decirVendido === true), 'y llega cuando el servidor ya la entiende')
     // Dos teléfonos a la vez: A la quita sin señal y B cambia el color → quedan los dos cambios; A la marca sin señal y B lo devuelve a la venta → sin marca
-    await B.evaluate(() => [...document.querySelectorAll('.opciones-filtro label')].find((x) => /Mostrar vendidos/.test(x.textContent)).querySelector('input').click())
+    await B.evaluate(() => [...document.querySelectorAll('.opciones-filtro label')].find((x) => /Mostrar reservados y vendidos/.test(x.textContent)).querySelector('input').click())
     await abierto(B, 'TST0202')
     await A.setOfflineMode(true)
     await A.click(CASILLERO)

@@ -96,6 +96,12 @@ export const UNIDAD_VACIA: Omit<Unidad, 'placa' | 'precio' | 'agregado'> = {
  *  que no trae el dato (guardado antes, o de un servidor anterior) vale no. El servidor aplica la misma regla (con_decir_vendido). */
 export const seDiceVendido = (u: Pick<Unidad, 'estado'> & Partial<Pick<Unidad, 'decirVendido'>>) => u.estado === 'vendido' && u.decirVendido === true
 
+/** ¿Se ofrece? Solo lo disponible. Un reservado ya no se le vende a nadie más: se trata como un vendido en todo lo que se
+ *  muestra, se comparte o se sugiere (lista, PDF, WhatsApp, por publicar, por completar). Conserva todos sus datos y en los
+ *  indicadores sigue reservado: si la reserva se cae y pasa a Disponible, vuelve solo a todo (pedido del dueño, 2026-12-24).
+ *  Vale también para las publicaciones del historial, que sin estado son disponibles. */
+export const seOfrece = (x: { estado?: EstadoUnidad }) => (x.estado ?? 'disponible') === 'disponible'
+
 export const esObjeto = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)
 
 /** Vehículo leído del teléfono o del servidor, con forma segura: un registro guardado por una versión anterior (o
@@ -387,15 +393,15 @@ export function razonesDe(u: Unidad, c = cuentasDe(u)): string[] {
 }
 
 export type TipoVehiculo = 'todos' | 'carros' | 'motos'
-export interface Filtro { texto: string; desde: string; hasta: string; anioDesde: string; sinDeudas: boolean; verVendidos: boolean; tipo?: TipoVehiculo }
-export const FILTRO_VACIO: Filtro = { texto: '', desde: '', hasta: '', anioDesde: '', sinDeudas: false, verVendidos: false, tipo: 'todos' }
+export interface Filtro { texto: string; desde: string; hasta: string; anioDesde: string; sinDeudas: boolean; verNoDisponibles: boolean; tipo?: TipoVehiculo }
+export const FILTRO_VACIO: Filtro = { texto: '', desde: '', hasta: '', anioDesde: '', sinDeudas: false, verNoDisponibles: false, tipo: 'todos' }
 /** Lo que se ve al abrir el catálogo y al quitar filtros: la sección de carros (pedido del dueño, 2026-12-16). Sin filtro = FILTRO_VACIO. */
 export const FILTRO_INICIAL: Filtro = { ...FILTRO_VACIO, tipo: 'carros' }
 
 export function filtrar(lista: Unidad[], f: Filtro): Unidad[] {
   const palabras = plano(f.texto).split(/\s+/).filter(Boolean)
   return lista.filter((u) => {
-    if (!f.verVendidos && u.estado === 'vendido') return false
+    if (!f.verNoDisponibles && !seOfrece(u)) return false
     if (f.tipo === 'motos' && !esMoto(u)) return false
     if (f.tipo === 'carros' && esMoto(u)) return false
     if (f.desde && u.precio < precioDeTexto(f.desde)) return false
@@ -455,11 +461,11 @@ export function candidatosHistorial(pubs: Publicacion[], ya: Unidad[]): { id: st
   for (const p of pubs) {
     const placa = normalizarPlaca(p.placa ?? '')
     const precio = +(p.vehiculo.precio || 0)
-    if (!placaValida(placa) || !(precio > 0) || hay.has(placa) || p.estado === 'vendido') continue
+    if (!placaValida(placa) || !(precio > 0) || hay.has(placa) || !seOfrece(p)) continue
     hay.add(placa)
     const v = p.vehiculo
     nuevas.push({ id: p.id, titulo: [v.marca, v.modelo, v.anio].filter(Boolean).join(' ') || p.titulo, fecha: p.fecha, unidad: {
-      ...UNIDAD_VACIA, placa, precio, agregado: new Date().toISOString(), estado: p.estado ?? 'disponible', negociable: v.negociable,
+      ...UNIDAD_VACIA, placa, precio, agregado: new Date().toISOString(), negociable: v.negociable,
       version: v.version, kilometraje: v.kilometraje, color: v.color, transmision: v.transmision, combustible: v.combustible,
     } })
   }
@@ -479,9 +485,10 @@ export function paginasIndice(n: number): number[][] {
 
 // ── Para Órbita: el catálogo general y las fichas en PDF (ParaOrbita.tsx) ──
 
-/** placa:precio:estado, como la calcula el servidor (servidor.py, firma_pdf): si algo cambia, el PDF deja de valer. */
+/** placa:precio:estado de los vehículos que SALEN en ese PDF, como la calcula el servidor (servidor.py, firma_pdf): el general vence
+ *  solo si cambia algo que sale en él (un carro disponible, su precio o uno nuevo); una moto, un vendido o un reservado, no. */
 export const firmaDe = (unidades: Pick<Unidad, 'placa' | 'precio' | 'estado'>[]) =>
   unidades.map((u) => `${u.placa}:${Math.round(Number(u.precio) || 0)}:${u.estado || 'disponible'}`).sort().join(',')
 
-/** Los del catálogo general: el filtro con que abre el catálogo (carros), por precio y sin vendidos. */
-export const delGeneral = (unidades: Unidad[]) => ordenar(filtrar(unidades, FILTRO_INICIAL), 'precio').filter((u) => u.estado !== 'vendido')
+/** Los del catálogo general: lo que se ve al abrir el catálogo (carros disponibles), por precio. */
+export const delGeneral = (unidades: Unidad[]) => ordenar(filtrar(unidades, FILTRO_INICIAL), 'precio')

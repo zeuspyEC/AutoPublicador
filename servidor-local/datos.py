@@ -121,6 +121,19 @@ def titulo(s: Any) -> str:
     return s.title() if s.isupper() or s.islower() else s
 
 
+def es_moto(u: dict) -> bool:
+    """= esMoto() de src/catalogo/inventario.ts: manda el tipo que escribió el vendedor; si no hay, la clase del SRI o de la AMT, o la
+    placa. Los dos lados se comprueban con los mismos casos (pruebas/casos-general.json)."""
+    escrito = str((u.get("manual") or {}).get("carroceria") or "")
+    if escrito.strip():
+        return bool(TIPO_MOTO.search(escrito))
+    sri, amt = (u.get("consulta") or {}).get("sri") or {}, u.get("amt") or {}
+    base = (sri.get("base") or {}) if sri.get("encontrada", True) else {}
+    veh = (amt.get("vehiculo") or {}) if amt.get("encontrada") else {}
+    oficial = base.get("nombreClase") or base.get("descripcionClase") or base.get("clase") or f"{veh.get('subtipo') or ''} {veh.get('tipo') or ''}"
+    return bool(TIPO_MOTO.search(str(oficial)) or PLACA_MOTO.match(str(u.get("placa") or "")))
+
+
 def ficha(u: dict) -> dict:
     """Marca, modelo, año y tipo con la misma prioridad que la app: lo escrito por el vendedor manda, después el SRI y la ATM."""
     m = u.get("manual") or {}
@@ -129,12 +142,9 @@ def ficha(u: dict) -> dict:
     base = (sri.get("base") or {}) if sri.get("encontrada", True) else {}
     atm = atm if atm.get("encontrada", True) else {}
     anio = re.search(r"\d{4}", str(m.get("anio") or base.get("anioAuto") or atm.get("anio") or ""))
-    escrito = str(m.get("carroceria") or "")
-    oficial = str(base.get("descripcionClase") or base.get("clase") or "")
-    moto = bool(TIPO_MOTO.search(escrito)) if escrito.strip() else bool(TIPO_MOTO.search(oficial) or PLACA_MOTO.match(str(u.get("placa") or "")))
     return {"marca": titulo(m.get("marca") or base.get("descripcionMarca") or atm.get("marca")),
             "modelo": titulo(m.get("modelo") or base.get("descripcionModelo") or atm.get("modelo")),
-            "anio": int(anio.group(0)) if anio else None, "tipo": "Moto" if moto else "Carro"}
+            "anio": int(anio.group(0)) if anio else None, "tipo": "Moto" if es_moto(u) else "Carro"}
 
 
 # ───────────────────────────── Bitácora ─────────────────────────────

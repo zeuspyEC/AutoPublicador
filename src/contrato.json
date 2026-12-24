@@ -1,7 +1,7 @@
 {
   "_que_es": "Contrato ÚNICO entre la app (src), el servidor del teléfono (servidor-local/servidor.py), la puerta de Cloudflare (servidor/src) y las pruebas (pruebas/e2e). La app y las pruebas lo leen de aquí; servidor.py y la puerta tienen sus propias copias y la prueba src/contrato.test.ts falla si alguna se desfasa. Si cambias algo, cámbialo AQUÍ primero.",
   "_version_que_es": "Sube en 1 cada vez que la app necesite algo NUEVO del servidor del teléfono (ruta, cabecera, comportamiento). El servidor la informa en /salud; si es menor que la de la app, la app avisa que hay que actualizar el servidor en vez de fallar.",
-  "version": 12,
+  "version": 13,
   "baseDeDatosTelefono": {
     "nombre": "ap-catalogo",
     "version": 3,
@@ -137,6 +137,23 @@
       { "unidad": { "estado": "disponible", "decirVendido": true }, "vale": false },
       { "unidad": { "decirVendido": true }, "vale": false }
     ],
+    "general": {
+      "_que_es": "Qué sale en el catálogo general en PDF y con qué firma. Si la app y el servidor no coincidieran, el servidor rechazaría todos los PDF y Órbita se quedaría sin catálogo.",
+      "casos": [
+        { "unidad": { "placa": "PBX1234", "precio": 4990 }, "sale": true },
+        { "unidad": { "placa": "ABC1234", "precio": 2100.5, "estado": "disponible" }, "sale": true },
+        { "unidad": { "placa": "PEI1234", "precio": 0, "estado": "disponible" }, "sale": true },
+        { "unidad": { "placa": "PCD1234", "precio": 1500, "estado": "vendido" }, "sale": false },
+        { "unidad": { "placa": "PCE1234", "precio": 3500, "estado": "reservado" }, "sale": false },
+        { "unidad": { "placa": "IA123B", "precio": 900 }, "sale": false },
+        { "unidad": { "placa": "PEF1234", "precio": 3000, "manual": { "carroceria": "Motocicleta" } }, "sale": false },
+        { "unidad": { "placa": "PEG1234", "precio": 1800, "consulta": { "sri": { "encontrada": true, "base": { "nombreClase": "MOTOCICLETA" } }, "atm": { "encontrada": false } } }, "sale": false },
+        { "unidad": { "placa": "PEH1234", "precio": 1700, "amt": { "encontrada": true, "vehiculo": { "tipo": "MOTOCICLETA", "subtipo": "PISTERA 4 TIEMPOS" }, "revisiones": [] } }, "sale": false },
+        { "unidad": { "placa": "PEJ1234", "precio": 6200, "amt": { "encontrada": true, "vehiculo": { "tipo": "LIVIANO", "subtipo": "AUTOMOVIL" }, "revisiones": [] } }, "sale": true },
+        { "unidad": { "placa": "IB123C", "precio": 2500, "manual": { "carroceria": "Sedán" } }, "sale": true }
+      ],
+      "firma": "ABC1234:2101:disponible,IB123C:2500:disponible,PBX1234:4990:disponible,PEI1234:0:disponible,PEJ1234:6200:disponible"
+    },
     "distanciaHuellas": [
       [
         "ffff000000000000",

@@ -2676,6 +2676,10 @@ class SinConexion(Integridad):
             self.assertEqual(s.placa_canonica(p), v, p)
         for c in P["decirVendido"]:
             self.assertIs(s.con_decir_vendido(c["unidad"])["decirVendido"], c["vale"], c)
+        for c in P["general"]["casos"]:
+            self.assertIs(s.sale_en_general(c["unidad"]), c["sale"], c)
+            self.alm.db.execute("INSERT INTO unidades VALUES (?, ?, ?)", (c["unidad"]["placa"], _json.dumps(c["unidad"]), "2026-12-24"))
+        self.assertEqual(self.alm.firma_pdf(), P["general"]["firma"])
         for a, b, d in P["distanciaHuellas"]:
             self.assertEqual(s.distancia_huellas(a, b), d, (a, b))
         self.assertEqual(s.marca_puerta(P["marcaPuerta"]["secreto"]), P["marcaPuerta"]["marca"])
@@ -3114,12 +3118,19 @@ class CatalogoEnPdf(AioHTTPTestCase):
         g = await general()
         self.assertEqual((g["vigente"], "cambios" in g), (True, False))
         self.assertEqual(await general("/catalogo/pdfs"), g)
-        # Uno que ya estaba vendido cambia de precio: no salía en el PDF, no es un cambio que importe
+        # Lo que no sale en el PDF no lo vence (RC-40): un vendido que cambia de precio o se puede decir que se vendió, una moto
+        # nueva, su precio, y un carro que entra ya reservado
         await self.estado("PCY1234", precio=4800)
-        self.assertEqual((await general())["cambios"], [])
-        firma = self.app[s.CLAVE_APP].firma_pdf()
-        await self.estado("PCY1234", decirVendido=True)  # ni decir que se vendió: el PDF no lo lleva
-        self.assertEqual((self.app[s.CLAVE_APP].firma_pdf(), (await general())["cambios"]), (firma, []))
+        await self.estado("PCY1234", decirVendido=True)
+        for placa, precio, estado in (("IA123B", 900, "disponible"), ("IA123B", 950, "disponible"), ("PCZ1234", 6000, "reservado")):
+            await self.client.put(f"/catalogo/{placa}", json={"placa": placa, "precio": precio, "estado": estado, "agregado": "2026-12-24"}, headers=hc)
+        self.assertEqual(await general("/catalogo/pdfs"), g)
+        # Se reserva un carro que sí sale: vence, y quien lo pide sabe cuál fue. Se cae la reserva: vuelve a valer sin rehacerlo
+        await self.estado("ABC1234", estado="reservado")
+        self.assertIsNone(await general("/catalogo/pdfs"))
+        self.assertEqual((await general())["cambios"], ["ABC1234"])
+        await self.estado("ABC1234", estado="disponible")
+        self.assertEqual(await general("/catalogo/pdfs"), g)
         # Se vende uno y sube otro: quien no lo pide no lo ve; quien lo pide sabe cuáles cambiaron, y lo puede bajar
         await self.estado("ABC1234", estado="vendido")
         self.assertEqual((await general())["cambios"], ["ABC1234"])
@@ -3136,6 +3147,38 @@ class CatalogoEnPdf(AioHTTPTestCase):
         await self.client.put("/catalogo/pdf", data=self.PDF + b"% nuevo\n", headers=self.h(self.app[s.CLAVE_APP].firma_pdf()))
         self.assertTrue((await general("/catalogo/pdfs"))["vigente"])
         self.assertEqual((await self.client.get(viejo["url"])).status, 404)
+
+    async def test_actualizar_el_servidor_no_deja_sin_el_general_que_ya_estaba(self):
+        """Hasta la 1.18.0 la firma traía todo el inventario: el PDF guardado con ella (y el de una app sin actualizar) vale mientras no
+        cambie lo que sale en él. Uno que muestra un reservado, no."""
+        hc = {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io"}
+        alm = self.app[s.CLAVE_APP]
+        for placa, precio, estado in (("ABC1234", 2100, "disponible"), ("PCY1234", 5000, "vendido"), ("IA123B", 900, "disponible")):
+            await self.client.put(f"/catalogo/{placa}", json={"placa": placa, "precio": precio, "estado": estado, "agregado": "2026-12-21"}, headers=hc)
+        vieja = "ABC1234:2100:disponible,IA123B:900:disponible,PCY1234:5000:vendido"
+        self.assertEqual((await self.client.put("/catalogo/pdf", data=self.PDF, headers=self.h(vieja))).status, 201)  # app sin actualizar
+        guardada = lambda: alm.db.execute("SELECT firma FROM pdfs WHERE clave='general'").fetchone()[0]  # noqa: E731
+        self.assertEqual(guardada(), "ABC1234:2100:disponible")
+        alm.db.execute("UPDATE pdfs SET firma=? WHERE clave='general'", (vieja,))  # como lo dejó el servidor anterior
+        self.assertIsNone(alm.pdfs()["general"])
+        alm._mantenimiento()  # lo que hace al encender
+        self.assertEqual((guardada(), alm.pdfs()["general"]["vigente"]), ("ABC1234:2100:disponible", True))
+        # Con un reservado (antes sí salía en el PDF): sigue vencido y dice cuál es
+        await self.client.put("/catalogo/PCZ1234", json={"placa": "PCZ1234", "precio": 6000, "estado": "reservado", "agregado": "2026-12-24"}, headers=hc)
+        alm.db.execute("UPDATE pdfs SET firma=? WHERE clave='general'", (vieja + ",PCZ1234:6000:reservado",))
+        alm._mantenimiento()
+        g = alm.pdfs(con_anterior=True)["general"]
+        self.assertEqual((g["vigente"], g["cambios"]), (False, ["PCZ1234"]))
+        self.assertEqual((await self.client.put("/catalogo/pdf", data=self.PDF, headers=self.h(vieja + ",PCZ1234:6000:reservado"))).status, 409)
+
+    async def test_un_reservado_conserva_su_ficha(self):
+        """A Órbita le sigue llegando el reservado con todo: sus datos, sus fotos y su ficha."""
+        hc = {"X-Clave": self.clave, "Origin": "https://zeuspyec.github.io"}
+        await self.client.put("/catalogo/ABC1234", json={"placa": "ABC1234", "precio": 2100, "estado": "reservado", "color": "Azul", "agregado": "2026-12-24"}, headers=hc)
+        self.assertEqual((await self.client.put("/fotos/ABC1234/ficha", data=self.PDF, headers=self.h("ABC1234:2100:reservado"))).status, 201)
+        self.assertIn("ABC1234", (await (await self.client.get("/catalogo/pdfs", headers=hc)).json())["fichas"])
+        u = (await (await self.client.get("/catalogo", headers=hc)).json())["unidades"][0]
+        self.assertEqual((u["estado"], u["color"], u["precio"]), ("reservado", "Azul", 2100))
 
     async def test_si_la_subida_se_corta_no_queda_un_pdf_a_medias(self):
         import asyncio

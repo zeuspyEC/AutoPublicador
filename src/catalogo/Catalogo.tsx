@@ -17,7 +17,7 @@ import { registrarConsulta } from '../servicios/registroPlacas'
 import { dinero, fechaLarga, precio, precioVenta } from '../dominio/formato'
 import {
   alertasDe, camposDe, candidatosHistorial, completarConHistorial, esMoto, cuentasDe, faltantesDe, filtrar, FILTRO_INICIAL, FILTRO_VACIO, fuentesDe, LIMITES, leerLista, listaFuentes,
-  nombreCorto, normalizarUnidad, odometroDe, oficialesDe, versionDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, seDiceVendido, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
+  nombreCorto, normalizarUnidad, odometroDe, oficialesDe, versionDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, seDiceVendido, seOfrece, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
   type Orden, type Unidad,
 } from './inventario'
 import { camposCambiados, precioAnteriorTras } from '../dominio/sincronia'
@@ -168,7 +168,7 @@ export function Catalogo() {
 
   const completas = useMemo(() => lista.map((u) => completarConHistorial(u, historial)), [lista, historial])
   const visibles = useMemo(() => ordenar(filtrar(completas, filtro), orden), [completas, filtro, orden])
-  const elegidos = useMemo(() => visibles.filter((u) => seleccion.includes(u.placa) && u.estado !== 'vendido'), [visibles, seleccion])
+  const elegidos = useMemo(() => visibles.filter((u) => seleccion.includes(u.placa) && seOfrece(u)), [visibles, seleccion])
   // Roles (v0.43): un vendedor no ve lo que es solo del administrador (el servidor igual se lo negaría)
   const identidad = useIdentidad(repo.tipo === 'servidor', conexion)
   const esAdmin = identidad?.rol === 'admin'
@@ -511,11 +511,12 @@ function Inventario({ detenidas, total, todas, visibles, fotos, repo, porSubir, 
 }) {
   const [abierta, setAbierta] = useState('')
   const f = (c: Partial<Filtro>) => setFiltro({ ...filtro, ...c })
-  // Los vendidos no se muestran, pero la ficha abierta no desaparece al marcarla Vendido: ahí mismo se elige si se les puede
-  // decir a los clientes. Al cerrarla sale de la lista como siempre
-  const recienVendida = todas.find((u) => u.placa === abierta && u.estado === 'vendido' && !visibles.includes(u) && filtrar([u], { ...filtro, verVendidos: true }).length > 0)
-  const enLista = recienVendida ? ordenar(todas.filter((u) => u === recienVendida || visibles.includes(u)), orden) : visibles
-  const marcados = visibles.filter((u) => seleccion.includes(u.placa)).length
+  // Los reservados y vendidos no se muestran, pero la ficha abierta no desaparece al marcarla: ahí mismo se corrige un toque
+  // equivocado o se elige si se les puede decir a los clientes que se vendió. Al cerrarla sale de la lista
+  const recienApartada = todas.find((u) => u.placa === abierta && !seOfrece(u) && !visibles.includes(u) && filtrar([u], { ...filtro, verNoDisponibles: true }).length > 0)
+  const enLista = recienApartada ? ordenar(todas.filter((u) => u === recienApartada || visibles.includes(u)), orden) : visibles
+  const ofrecidos = visibles.filter(seOfrece) // los que pueden ir en el PDF
+  const marcados = ofrecidos.filter((u) => seleccion.includes(u.placa)).length
   const filtrando = JSON.stringify(filtro) !== JSON.stringify(FILTRO_INICIAL)
   // Avisos: qué le falta a cada vehículo (se completa aquí mismo y llega a AutoPublicador al instante)
   const avisos = useMemo(() => pendientes([], todas.filter((u) => u.consulta || u.error), Object.fromEntries(Object.entries(fotos).map(([k, v]) => [k, v.length]))), [todas, fotos])
@@ -564,16 +565,16 @@ function Inventario({ detenidas, total, todas, visibles, fotos, repo, porSubir, 
       </div>
       <div className="opciones-filtro">
         <label className="opcion-cat"><input type="checkbox" checked={filtro.sinDeudas} onChange={(e) => f({ sinDeudas: e.target.checked })} /> Solo sin valores pendientes</label>
-        <label className="opcion-cat"><input type="checkbox" checked={filtro.verVendidos} onChange={(e) => f({ verVendidos: e.target.checked })} /> Mostrar vendidos</label>
+        <label className="opcion-cat"><input type="checkbox" checked={filtro.verNoDisponibles} onChange={(e) => f({ verNoDisponibles: e.target.checked })} /> Mostrar reservados y vendidos</label>
       </div>
       <div className="barra-seleccion">
-        <span><strong>{marcados}</strong> de {visibles.length} en el PDF</span>
-        <button type="button" className="boton secundario" onClick={() => setSeleccion((s) => [...new Set([...s, ...visibles.filter((u) => u.estado !== 'vendido').map((u) => u.placa)])])}>Todos</button>
+        <span><strong>{marcados}</strong> de {ofrecidos.length} en el PDF</span>
+        <button type="button" className="boton secundario" onClick={() => setSeleccion((s) => [...new Set([...s, ...ofrecidos.map((u) => u.placa)])])}>Todos</button>
         <button type="button" className="boton secundario" onClick={() => setSeleccion((s) => s.filter((p) => !visibles.some((u) => u.placa === p)))}>Ninguno</button>
       </div>
       <ul className="inventario">
         {enLista.map((u) => (
-          <ItemInventario key={u.placa} u={u} fotos={fotos[u.placa] ?? []} porSubir={porSubir.includes(u.placa)} servidorAnterior={servidorAnterior} elegido={seleccion.includes(u.placa)} abierta={abierta === u.placa}
+          <ItemInventario key={u.placa} u={u} fotos={fotos[u.placa] ?? []} porSubir={porSubir.includes(u.placa)} servidorAnterior={servidorAnterior} elegido={seOfrece(u) && seleccion.includes(u.placa)} abierta={abierta === u.placa}
             alElegir={(v) => setSeleccion((s) => (v ? [...s, u.placa] : s.filter((x) => x !== u.placa)))}
             alAbrir={() => setAbierta(abierta === u.placa ? '' : u.placa)} cambiar={(c, i) => cambiar(u.placa, c, i)} quitar={() => quitar(u.placa)}
             repo={repo} alFotos={(l) => setFotos((x) => ({ ...x, [u.placa]: l }))} setAviso={setAviso} detenidas={detenidas} />
@@ -601,9 +602,9 @@ function ItemInventario({ u, fotos, porSubir, servidorAnterior, elegido, abierta
     setReintentando(false)
   }
   return (
-    <li className={`item-inventario${u.estado === 'vendido' ? ' vendido' : ''}${abierta ? ' abierta' : ''}`}>
+    <li className={`item-inventario${seOfrece(u) ? '' : ' no-disponible'}${abierta ? ' abierta' : ''}`}>
       <div className="item-fila">
-        <input type="checkbox" checked={elegido} disabled={u.estado === 'vendido'} onChange={(e) => alElegir(e.target.checked)} aria-label={`Incluir ${u.placa} en el catálogo`} />
+        <input type="checkbox" checked={elegido} disabled={!seOfrece(u)} onChange={(e) => alElegir(e.target.checked)} aria-label={`Incluir ${u.placa} en el catálogo`} />
         <button type="button" className="item-resumen" onClick={alAbrir} aria-expanded={abierta}>
           <span className={`item-miniatura${fotos[0] ? '' : ' vacia'}`}>{fotos[0] ? <FotoServidor src={fotos[0].url} alt="" lado={MINIATURA} perezosa encuadre={fotos[0].encuadre} ancho={fotos[0].ancho} alto={fotos[0].alto} /> : <Ico i={Camera} />}</span>
           <span className="item-texto">
@@ -614,7 +615,7 @@ function ItemInventario({ u, fotos, porSubir, servidorAnterior, elegido, abierta
               {fotos.length > 0 && <span className="item-chip">{fotos.length} {fotos.length === 1 ? 'foto' : 'fotos'}</span>}
               {preparando && <span className="item-chip preparando" title={detenidas?.texto ?? 'El servidor está mejorando sus fotos'}>{!detenidas && <span className="giro" aria-hidden="true" />}{detenidas?.titulo ?? 'Mejorando fotos'} {preparando}</span>}
               {porSubir && <span className="item-por-subir" title="Cambios guardados en este teléfono que aún no llegan al servidor"><Ico i={CloudUpload} /> Por subir</span>}
-              {u.estado !== 'disponible' && <span className={`item-estado ${u.estado}`}>{u.estado === 'vendido' ? 'Vendido' : 'Reservado'}</span>}
+              {!seOfrece(u) && <span className={`item-estado ${u.estado}`}>{u.estado === 'vendido' ? 'Vendido' : 'Reservado'}</span>}
               {alertas.length > 0 && <span className="item-alerta" title={alertas.join('\n')}><Ico i={TriangleAlert} /> {alertas.length}</span>}
               {(u.consulta || u.error) && faltan.length > 0 && <span className="item-falta" title={`Falta: ${faltan.join(', ')}`}>Faltan {faltan.length} {faltan.length === 1 ? 'dato' : 'datos'}</span>}
             </span>

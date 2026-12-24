@@ -10,6 +10,7 @@ const VEHICULOS = [
   { placa: 'TST0401', precio: 3900, estado: 'disponible', negociable: true, color: 'Plomo', agregado: '2026-12-20T10:00:00.000Z', consulta: oficial('TST0401', 'PEUGEOT', 'BREAK 306 XR 1.6', 2002) },
   { placa: 'TST0402', precio: 0, estado: 'disponible', negociable: true, agregado: '2026-12-20T11:00:00.000Z', consulta: oficial('TST0402', 'TOYOTA', 'COROLLA 1.8', 2012) }, // sin precio todavía
   { placa: 'TST0403', precio: 5000, estado: 'vendido', negociable: true, agregado: '2026-12-20T12:00:00.000Z', consulta: oficial('TST0403', 'KIA', 'RIO 1.4', 2015) },
+  { placa: 'TST0404', precio: 6000, estado: 'reservado', negociable: true, agregado: '2026-12-20T13:00:00.000Z', consulta: oficial('TST0404', 'MAZDA', 'DEMIO 1.3', 2008) },
 ]
 
 ;(async () => {
@@ -46,11 +47,11 @@ const VEHICULOS = [
     const enPantalla = await hasta(() => p.evaluate(() => { const y = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('Publicación lista'))?.getBoundingClientRect().top; return y > -50 && y < innerHeight }))
     exigir(!!enPantalla, 'se abre directo en «Publicación lista», sin tener que bajar')
 
-    // 2. Desde el Historial: los que no tienen publicación, con copiar directo; el vendido no
+    // 2. Desde el Historial: los que no tienen publicación, con copiar directo; el vendido y el reservado no
     await pulsar('Historial', '.barra nav')
     const seccion = () => p.evaluate(() => document.querySelector('[aria-labelledby="t-del-catalogo"]')?.innerText ?? '')
     const s = (await hasta(seccion)) ?? ''
-    exigir(/\(2\)/.test(s) && /TST0401/.test(s) && /TST0402/.test(s) && !/TST0403/.test(s) && /Copiar título/.test(s) && /Copiar descripción/.test(s), 'el Historial los lista con «Copiar título» y «Copiar descripción», sin el vendido')
+    exigir(/\(2\)/.test(s) && /TST0401/.test(s) && /TST0402/.test(s) && !/TST0403|TST0404/.test(s) && /Copiar título/.test(s) && /Copiar descripción/.test(s), 'el Historial los lista con «Copiar título» y «Copiar descripción», sin el vendido ni el reservado')
     exigir(/Precio pendiente/.test(s) && !/\$0\b/.test(s), 'el que no tiene precio dice «Precio pendiente», nunca $0')
     await p.evaluate(() => [...document.querySelectorAll('[aria-labelledby="t-del-catalogo"] li')].find((x) => x.textContent.includes('TST0402')).querySelector('.fila .boton.secundario:last-child').click())
     const t2 = await hasta(async () => { const t = await lista(); return t && /corolla/i.test(t) && t })

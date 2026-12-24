@@ -9,8 +9,12 @@ describe('catálogo en PDF para Órbita', () => {
     expect(firmaDe([u('PBX1234', 4990), u('ABC1234', 2100.4, 'reservado')])).toBe('ABC1234:2100:reservado,PBX1234:4990:disponible')
     expect(firmaDe([])).toBe('')
   })
-  it('el general es el del filtro inicial del catálogo: solo carros, sin vendidos, por precio', () => {
-    const lista = [u('PBX1234', 4990), u('ABC1234', 2100), u('IA123B', 900), u('PCD1234', 1500, 'vendido'), u('PEF1234', 3000, undefined, 'MOTOCICLETA')]
+  it('el general es lo que se ve al abrir el catálogo: solo carros disponibles, por precio', () => {
+    const lista = [u('PBX1234', 4990), u('ABC1234', 2100), u('IA123B', 900), u('PCD1234', 1500, 'vendido'), u('PCE1234', 3500, 'reservado'), u('PEF1234', 3000, undefined, 'MOTOCICLETA')]
     expect(delGeneral(lista).map((x) => x.placa)).toEqual(['ABC1234', 'PBX1234'])
+    // Lo que no sale en él no cambia su firma: no lo vence (una moto nueva dejaba a Órbita sin catálogo, 2026-12-24)
+    const firma = firmaDe(delGeneral(lista))
+    expect(firmaDe(delGeneral([...lista.map((x) => (['PBX1234', 'ABC1234'].includes(x.placa) ? x : { ...x, precio: x.precio + 100 })), u('IB123C', 700)]))).toBe(firma)
+    expect(firmaDe(delGeneral(lista.map((x) => (x.placa === 'ABC1234' ? { ...x, estado: 'reservado' as const } : x))))).toBe('PBX1234:4990:disponible')
   })
 })

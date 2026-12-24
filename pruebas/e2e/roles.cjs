@@ -95,14 +95,14 @@ const PLACA = 'TST0101'
     exigir(await enServidor((u) => u?.estado === 'reservado' && u.decirVendido === false) && !(await q.$(CASILLERO)), 'si deja de estar vendido, el casillero desaparece y la marca se quita')
     await estado('vendido')
     exigir(await enServidor((u) => u?.estado === 'vendido' && u.decirVendido === false) && (await q.$eval(CASILLERO, (x) => x.checked)) === false, 'al venderlo otra vez, nace sin marcar')
-    // Con la ficha cerrada sale de la lista como todo vendido; con «Mostrar vendidos» se abre y se marca
+    // Con la ficha cerrada sale de la lista como todo vendido; con «Mostrar reservados y vendidos» se abre y se marca
     await q.click(CASILLERO)
     await abrirFicha(q)
     const oculto = await esperar(q, (pl) => ![...document.querySelectorAll('.item-resumen')].some((x) => x.textContent.includes(pl)), PLACA)
-    await q.evaluate(() => [...document.querySelectorAll('.opciones-filtro label')].find((x) => /Mostrar vendidos/.test(x.textContent)).querySelector('input').click())
+    await q.evaluate(() => [...document.querySelectorAll('.opciones-filtro label')].find((x) => /Mostrar reservados y vendidos/.test(x.textContent)).querySelector('input').click())
     await esperar(q, (pl) => [...document.querySelectorAll('.item-resumen')].some((x) => x.textContent.includes(pl)), PLACA)
     await abrirFicha(q)
-    exigir(oculto && await esperar(q, (c) => document.querySelector(c)?.checked, CASILLERO), 'cerrada la ficha, el vendido sale de la lista; con «Mostrar vendidos» se vuelve a abrir y sigue marcado')
+    exigir(oculto && await esperar(q, (c) => document.querySelector(c)?.checked, CASILLERO), 'cerrada la ficha, el vendido sale de la lista; con «Mostrar reservados y vendidos» se vuelve a abrir y sigue marcado')
 
     // ---------- administrador: pago al dueño y bitácora ----------
     await p.bringToFront()

@@ -98,7 +98,7 @@ async function pasar(p) {
     const enTelefono = () => solo.evaluate(() => { const u = JSON.parse(localStorage.getItem('ap.catalogo'))[0]; return `${u.estado} ${u.decirVendido}` })
     const abrirVendido = async () => {
       await solo.reload({ waitUntil: 'networkidle0' })
-      await solo.evaluate(() => [...document.querySelectorAll('.opciones-filtro label')].find((x) => /Mostrar vendidos/.test(x.textContent)).querySelector('input').click())
+      await solo.evaluate(() => [...document.querySelectorAll('.opciones-filtro label')].find((x) => /Mostrar reservados y vendidos/.test(x.textContent)).querySelector('input').click())
       await (await solo.waitForSelector('.item-resumen')).click()
       return solo.$eval(CASILLERO, (x) => x.checked)
     }

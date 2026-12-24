@@ -29,7 +29,7 @@ const abrirZip = (archivo) => {
   const raiz = app.url.replace(/\/?$/, '/')
   const { b, p, errores } = await navegador(raiz + 'catalogo/')
   p.on('dialog', (d) => d.accept())
-  const { exigir, fallar, terminar } = comprobar('feria', 17)
+  const { exigir, fallar, terminar } = comprobar('feria', 21)
   await b.defaultBrowserContext().overridePermissions(new URL(app.url).origin, ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write'])
   const esperar = (f, arg, ms = 20000) => p.waitForFunction(f, { timeout: ms, polling: 200 }, arg).then(() => true, () => false)
   const pulsar = (sel, inicio) => p.evaluate((s, t) => [...document.querySelectorAll(s)].find((x) => x.textContent.trim().startsWith(t)).click(), sel, inicio)
@@ -49,10 +49,36 @@ const abrirZip = (archivo) => {
     await pulsar('.tipo-vehiculo button', 'Todos')
     exigir(await esperar(() => document.querySelector('.feria .ayuda')?.textContent.startsWith('3 disponibles.') && document.querySelector('.feria a')?.getAttribute('href') === '../?vista=general'),
       'el catálogo enlaza a la publicación general (3 disponibles, sin el reservado ni el vendido)')
+    // ---------- un reservado se trata como un vendido (v0.52, pedido del dueño): no se ve, no se marca y no se comparte ----------
+    const barra = () => p.$eval('.barra-seleccion span', (x) => x.textContent)
+    const enLista = () => p.$$eval('.item-inventario', (l) => l.map((x) => { const c = x.querySelector('input[type=checkbox]'); return `${x.querySelector('.chapa').textContent}${c.checked ? '+' : ''}${c.disabled ? '!' : ''}` }).sort().join(' '))
+    const paraWhatsApp = () => p.$eval('a[href^="https://wa.me/?text="]', (x) => decodeURIComponent(x.href))
+    const verTodos = () => p.evaluate(() => [...document.querySelectorAll('.opciones-filtro label')].find((x) => x.textContent.trim() === 'Mostrar reservados y vendidos').querySelector('input').click())
+    const hojas = () => p.$$eval('.vista-hojas .hoja', (l) => l.map((x) => x.textContent).join(' '))
+    exigir(await enLista() === 'TS003A+ TST0001+ TST0002+' && await barra() === '3 de 3 en el PDF' && !/Sail|Forsa/.test(await paraWhatsApp() + await hojas()),
+      `el reservado y el vendido, aunque estaban elegidos, no salen en la lista, ni en el PDF, ni en el texto para WhatsApp (${await enLista()})`)
+    await verTodos()
+    await pulsar('.barra-seleccion button', 'Todos')
+    exigir(await enLista() === 'TS003A+ TST0001+ TST0002+ TST0004! TST0005!' && await barra() === '3 de 3 en el PDF' && !/Sail|Forsa/.test(await paraWhatsApp() + await hojas()),
+      `con «Mostrar reservados y vendidos» se encuentran, pero no se pueden marcar para compartir (${await enLista()})`)
+    // Se cae la reserva: vuelve solo a todo, con sus datos y su lugar en la selección. Se reserva otra vez con la ficha abierta: no se cierra
+    const tocarFicha = (placa) => p.evaluate((pl) => [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes(pl)).click(), placa)
+    const ponerEstado = async (v) => (await p.evaluateHandle(() => [...document.querySelectorAll('.item-inventario.abierta .campos-unidad label')].find((l) => l.querySelector('span')?.textContent === 'Estado').querySelector('select'))).asElement().select(v)
+    await tocarFicha('TST0004')
+    await ponerEstado('disponible')
+    await verTodos()
+    exigir(await esperar(() => document.querySelector('.barra-seleccion span').textContent === '4 de 4 en el PDF') && /Chevrolet Sail 2018 — \*\$9\.000\*/.test(await paraWhatsApp()) && /Sail/.test(await hojas()),
+      'si la reserva se cae y pasa a Disponible, vuelve solo a la lista, al PDF y al texto, con su precio')
+    await ponerEstado('reservado')
+    const abiertoTrasReservar = await esperar(() => document.querySelector('.barra-seleccion span').textContent === '3 de 3 en el PDF') && !!(await p.$('.item-inventario.abierta .item-estado.reservado')) && !/Sail/.test(await paraWhatsApp())
+    await tocarFicha('TST0004')
+    exigir(abiertoTrasReservar && await enLista() === 'TS003A+ TST0001+ TST0002+', `al reservarlo su ficha sigue abierta, ya fuera del PDF; al cerrarla sale de la lista (${await enLista()})`)
     const sinFotoAntes = await p.$eval('.sin-foto-pdf', (x) => x.textContent).catch(() => '')
 
-    // Una foto a cada disponible
+    // Una foto a cada disponible; con una por poner, el aviso dice cuál falta
+    let sinUna = ''
     for (const placa of ['TST0001', 'TST0002', 'TS003A']) {
+      if (placa === 'TS003A') sinUna = await p.$eval('.sin-foto-pdf', (x) => x.textContent).catch(() => '')
       await p.evaluate((pl) => [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes(pl)).click(), placa)
       const input = await p.waitForSelector('.item-inventario.abierta .gestor-fotos input[type=file]')
       await input.uploadFile(...(await fotosDistintas(p, 1)))
@@ -60,9 +86,9 @@ const abrirZip = (archivo) => {
       await p.evaluate((pl) => [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes(pl)).click(), placa)
     }
     const sinFotoDespues = await p.$eval('.sin-foto-pdf', (x) => x.textContent).catch(() => '')
-    console.log(`    antes: ${sinFotoAntes}\n    después: ${sinFotoDespues}`)
-    // El vendido no va al PDF: antes son 4 sin foto (con el reservado); después solo el reservado
-    exigir(sinFotoAntes.startsWith('4 vehículos no tienen foto') && sinFotoDespues.startsWith('1 vehículo no tiene foto y sale sin ella en el PDF: Chevrolet Sail') && !/Kia|Hilux|Yamaha|Forsa/.test(sinFotoDespues),
+    console.log(`    antes: ${sinFotoAntes}\n    con una por poner: ${sinUna}\n    después: ${sinFotoDespues}`)
+    // Ni el reservado ni el vendido van al PDF: no se avisa de sus fotos
+    exigir(sinFotoAntes.startsWith('3 vehículos no tienen foto') && sinUna.startsWith('1 vehículo no tiene foto y sale sin ella en el PDF: Yamaha') && !/Kia|Hilux|Sail|Forsa/.test(sinUna) && sinFotoDespues === '',
       'antes del PDF avisa cuáles no tienen foto, por nombre (CAT-02)')
 
     // ---------- pestaña General de AutoPublicador (por el enlace del catálogo) ----------

@@ -10,7 +10,7 @@ import { leerModoNegrita, type EstadoVenta, type PlacaConsultada, type Publicaci
 import { Copiar } from './Copiar'
 import { VariasPlacas } from './VariasPlacas'
 import { publicacionDeUnidad, unidadesCatalogo } from '../servicios/sincronizar'
-import { nombreCorto, type Unidad } from '../catalogo/inventario'
+import { nombreCorto, seOfrece, type Unidad } from '../catalogo/inventario'
 import { normalizarPlaca } from '../servicios/placa'
 import { guardaConsultas, ponerGuardaConsultas } from '../servicios/registroPlacas'
 
@@ -51,10 +51,11 @@ export function Historial({ lista, placas, unidades, abrirUnidad, abrir, duplica
     const palabras = plano(consultaPlacas).replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(Boolean)
     return palabras.length ? placas.filter((p) => palabras.every((w) => plano(`${p.placa} ${p.resumen}`).includes(w))) : placas
   }, [placas, consultaPlacas])
-  // Los que entraron solos (carpeta compartida) o desde el catálogo no tienen publicación guardada: aquí se copian o se abren
+  // Los que entraron solos (carpeta compartida) o desde el catálogo no tienen publicación guardada: aquí se copian o se abren.
+  // Solo los que se ofrecen: un reservado o vendido no se sugiere para publicar
   const sinPublicar = useMemo(() => {
     const con = new Set(lista.map((p) => normalizarPlaca(p.placa ?? '')))
-    return unidades.filter((u) => u.estado !== 'vendido' && !con.has(u.placa)).map((u) => ({ u, nombre: nombreCorto(u), p: publicacionDeUnidad(u, [], perfil, ajustes) }))
+    return unidades.filter((u) => seOfrece(u) && !con.has(u.placa)).map((u) => ({ u, nombre: nombreCorto(u), p: publicacionDeUnidad(u, [], perfil, ajustes) }))
       .sort((a, b) => b.u.agregado.localeCompare(a.u.agregado))
   }, [unidades, lista, perfil, ajustes])
 
@@ -72,7 +73,6 @@ export function Historial({ lista, placas, unidades, abrirUnidad, abrir, duplica
                   <strong><span className="chapa">{u.placa}</span> {nombre}</strong>
                   <div className="meta-historial">
                     <span className="insignia">{u.precio > 0 ? `$${miles(u.precio)}` : 'Precio pendiente'}</span>
-                    {u.estado === 'reservado' && <span className="estado reservado">Reservado</span>}
                   </div>
                 </div>
                 <div className="fila">

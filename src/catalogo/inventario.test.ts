@@ -6,7 +6,7 @@ import type { Publicacion } from '../servicios/almacen'
 import { VEHICULO_VACIO, vehiculoEsMoto } from '../dominio/tipos'
 import { pendientes } from '../dominio/pendientes'
 import type { AmtConsulta, RespuestaConsulta } from '../placas/informe'
-import { alertasDe, camposDe, candidatosHistorial, esMoto, faltantesDe, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_INICIAL, FILTRO_VACIO, leerLista, ordenar, paginasIndice, precioDeTexto, problemaPrecio, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, type Unidad } from './inventario'
+import { alertasDe, camposDe, candidatosHistorial, diferenciasDe, esMoto, faltantesDe, formatoCilindraje, normalizarUnidad, completarConHistorial, cuentasDe, fuentesDe, listaFuentes, recortarAmt, fichaDe, filtrar, FILTRO_INICIAL, FILTRO_VACIO, itemFeria, leerLista, ordenar, paginasIndice, precioDeTexto, problemaPrecio, razonesDe, recortar, textoWhatsApp, UNIDAD_VACIA, valorFicha, type Unidad } from './inventario'
 
 // Misma forma que /consulta/PLACA (valores inventados)
 const consulta = (cambios: Partial<RespuestaConsulta['sri']> = {}): RespuestaConsulta => ({
@@ -93,6 +93,11 @@ describe('catálogo: motos y carros', () => {
 })
 
 describe('catálogo: ficha, cuentas y razones', () => {
+  it('el motor escrito a mano es el que de verdad tiene: manda sobre el nombre oficial y sobre el impuesto, sin avisos en contra', () => {
+    const c3 = unidad({ consulta: consulta({ base: { descripcionMarca: 'CITROEN', descripcionModelo: 'C3 SX 1.4I', anioAuto: 2009 }, rubros: [] }), manual: { cilindraje: '1.6' } })
+    expect([valorFicha(c3, 'cilindraje'), itemFeria(c3).motor]).toEqual(['1.6 L', '1.6 L'])
+    expect(diferenciasDe(c3).filter((d) => /cilindr/i.test(d.nombre))).toEqual([])
+  })
   it('ficha técnica con datos del SRI, códigos del modelo en mayúsculas y lo que escribió el vendedor', () => {
     const f = fichaDe(unidad({ kilometraje: '185000', color: 'Rojo' }))
     expect([f.marca, f.modelo, f.anio]).toEqual(['Chevrolet', 'Corsa', '2002'])
@@ -135,13 +140,16 @@ describe('catálogo: elegir y enviar', () => {
     unidad({ placa: 'BBB2222', precio: 3990 }),
     unidad({ placa: 'CCC3333', precio: 4490, estado: 'vendido' }),
   ]
-  it('filtra por rango de precio, texto, año y sin deudas; los vendidos no salen salvo que se pidan', () => {
+  it('filtra por rango de precio, texto, año y sin deudas; los reservados y vendidos no salen salvo que se pidan', () => {
     expect(filtrar(lista, FILTRO_VACIO).map((u) => u.placa)).toEqual(['AAA1111', 'BBB2222'])
     expect(filtrar(lista, { ...FILTRO_VACIO, desde: '3.000', hasta: '5.000' }).map((u) => u.placa)).toEqual(['BBB2222'])
     expect(filtrar(lista, { ...FILTRO_VACIO, texto: 'galant' }).map((u) => u.placa)).toEqual(['AAA1111'])
     expect(filtrar(lista, { ...FILTRO_VACIO, anioDesde: '2000' }).map((u) => u.placa)).toEqual(['BBB2222'])
     expect(filtrar(lista, { ...FILTRO_VACIO, sinDeudas: true }).map((u) => u.placa)).toEqual(['AAA1111'])
-    expect(filtrar(lista, { ...FILTRO_VACIO, verVendidos: true })).toHaveLength(3)
+    expect(filtrar(lista, { ...FILTRO_VACIO, verNoDisponibles: true })).toHaveLength(3)
+    const reservado = unidad({ placa: 'DDD4444', precio: 3500, estado: 'reservado' })
+    expect([filtrar([reservado], FILTRO_VACIO), filtrar([reservado], { ...FILTRO_VACIO, verNoDisponibles: true })].map((l) => l.length)).toEqual([0, 1])
+    expect(filtrar([{ ...reservado, estado: 'disponible' }], FILTRO_VACIO)).toHaveLength(1) // se cayó la reserva: vuelve solo
     expect(ordenar(lista, 'precio-desc').map((u) => u.precio)).toEqual([4490, 3990, 2550])
   })
   it('texto para WhatsApp con precios, deudas y contacto', () => {
@@ -151,11 +159,11 @@ describe('catálogo: elegir y enviar', () => {
     expect(t).toContain('2. Chevrolet Corsa 2002 — *$3.990* + $121,63 de valores pendientes en el SRI')
     expect(t).toContain('📞 098 765 4321')
   })
-  it('trae del historial solo las publicaciones con placa y precio, sin repetir ni vendidas', () => {
+  it('trae del historial solo las publicaciones con placa y precio, sin repetir, ni vendidas ni reservadas', () => {
     const pub = (placa: string, precio: string, estado?: Publicacion['estado']): Publicacion => ({
       id: placa, fecha: '', texto: '', origenes: {}, titulo: '', descripcion: '', placa, estado, vehiculo: { ...VEHICULO_VACIO, precio, kilometraje: '90000', color: 'Gris' },
     })
-    const nuevas = candidatosHistorial([pub('ABC1234', '5000'), pub('XYZ9876', '4200'), pub('XYZ9876', '4100'), pub('DEF5555', ''), pub('GHI7777', '3000', 'vendido')], [unidad()]).map((c) => c.unidad)
+    const nuevas = candidatosHistorial([pub('ABC1234', '5000'), pub('XYZ9876', '4200'), pub('XYZ9876', '4100'), pub('DEF5555', ''), pub('GHI7777', '3000', 'vendido'), pub('JKL8888', '3000', 'reservado')], [unidad()]).map((c) => c.unidad)
     expect(nuevas.map((u) => [u.placa, u.precio, u.kilometraje, u.color])).toEqual([['XYZ9876', 4200, '90000', 'Gris']])
   })
   it('índice: hasta 10 en la portada y 22 por hoja después', () => {

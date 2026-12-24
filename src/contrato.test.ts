@@ -102,7 +102,7 @@ describe('paridad app ↔ puerta ↔ servidor (casos de src/contrato.json)', asy
   const { marcaPuerta } = await import('../servidor/src/puerta.js')
   const { placaCanonica, placaValida } = await import('./servicios/placa')
   const { distanciaHuellas } = await import('./catalogo/huellas')
-  const { normalizarUnidad } = await import('./catalogo/inventario')
+  const { delGeneral, firmaDe, normalizarUnidad } = await import('./catalogo/inventario')
   it('placa válida: app y puerta', () => {
     for (const [p, ok] of Object.entries(P.placaValida)) expect([placaValida(p), puerta.placaValida(p)], p).toEqual([ok, ok])
   })
@@ -112,6 +112,12 @@ describe('paridad app ↔ puerta ↔ servidor (casos de src/contrato.json)', asy
   })
   it('«se les puede decir a los clientes que se vendió»: app y servidor', () => {
     for (const { unidad, vale } of P.decirVendido) expect(normalizarUnidad({ placa: 'TST0001', precio: 1, ...unidad } as Parameters<typeof normalizarUnidad>[0]).decirVendido, JSON.stringify(unidad)).toBe(vale)
+  })
+  it('qué sale en el catálogo general en PDF y su firma: app y servidor', () => {
+    const lista = P.general.casos.map((c) => normalizarUnidad({ agregado: '', ...c.unidad } as unknown as Parameters<typeof normalizarUnidad>[0]))
+    const salen = delGeneral(lista)
+    for (const { unidad, sale } of P.general.casos) expect(salen.some((u) => u.placa === unidad.placa), JSON.stringify(unidad)).toBe(sale)
+    expect(firmaDe(salen)).toBe(P.general.firma)
   })
   it('distancia entre huellas de fotos', () => {
     for (const [a, b, d] of P.distanciaHuellas) expect(distanciaHuellas(String(a), String(b))).toBe(d)

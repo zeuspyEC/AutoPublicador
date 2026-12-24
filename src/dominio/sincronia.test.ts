@@ -300,11 +300,11 @@ describe('ficha del catálogo con correcciones del vendedor', () => {
 })
 
 describe('avisos de datos por completar', () => {
-  const pub = (id: string, v: Partial<Vehiculo>, placa?: string, estado?: 'vendido') => ({ id, fecha: '', texto: '', vehiculo: { ...VEHICULO_VACIO, ...v }, origenes: {}, titulo: '', descripcion: '', placa, estado })
-  it('lista lo que falta, primero lo importante; el catálogo manda sobre la publicación de la misma placa; los vendidos no cuentan', () => {
+  const pub = (id: string, v: Partial<Vehiculo>, placa?: string, estado?: 'vendido' | 'reservado') => ({ id, fecha: '', texto: '', vehiculo: { ...VEHICULO_VACIO, ...v }, origenes: {}, titulo: '', descripcion: '', placa, estado })
+  it('lista lo que falta, primero lo importante; el catálogo manda sobre la publicación de la misma placa; los reservados y vendidos no cuentan', () => {
     const l = pendientes(
-      [pub('a', { marca: 'Kia', modelo: 'Rio', anio: '2016', precio: '9000', kilometraje: '80000', transmision: 'Manual' }), pub('b', { marca: 'Kia' }, 'PBA1234'), pub('c', {}, undefined, 'vendido')],
-      [unidad({ manual: { marca: 'Chevrolet', modelo: 'Aveo', anio: '2012' }, error: 'x' })],
+      [pub('a', { marca: 'Kia', modelo: 'Rio', anio: '2016', precio: '9000', kilometraje: '80000', transmision: 'Manual' }), pub('b', { marca: 'Kia' }, 'PBA1234'), pub('c', {}, undefined, 'vendido'), pub('d', {}, undefined, 'reservado')],
+      [unidad({ manual: { marca: 'Chevrolet', modelo: 'Aveo', anio: '2012' }, error: 'x' }), unidad({ placa: 'PBA5678', precio: 0, estado: 'reservado' }), unidad({ placa: 'PBA6789', precio: 0, estado: 'vendido' })],
       { PBA1234: 0 },
     )
     expect(l.map((p) => p.clave)).toEqual(['PBA1234', 'a'])

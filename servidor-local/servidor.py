@@ -58,10 +58,10 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.18.0"
+VERSION = "1.19.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 12  # 12: «decirVendido» en cada vehículo (¿Órbita les puede decir a los clientes que se vendió?) · 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 13  # 13: el general en PDF vence solo por lo que sale en él (X-Firma: los carros disponibles) · 12: «decirVendido» en cada vehículo (¿Órbita les puede decir a los clientes que se vendió?) · 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -396,6 +396,12 @@ def con_decir_vendido(u: dict) -> dict:
     return {**u, "decirVendido": u.get("estado") == "vendido" and u.get("decirVendido") is True}
 
 
+def sale_en_general(u: dict) -> bool:
+    """¿Sale en el catálogo general en PDF? Solo los carros disponibles, lo que se ve al abrir el catálogo (= delGeneral() de
+    src/catalogo/inventario.ts). Un reservado ya no se le vende a nadie más (pedido del dueño, 2026-12-24)."""
+    return (u.get("estado") or "disponible") == "disponible" and not datos.es_moto(u)
+
+
 # Avisos del momento, no datos del vehículo: el servidor los pone y los quita. La copia vieja de un teléfono no los devuelve
 # (RC-31; la misma lista está en src/catalogo/migracion.ts)
 AVISOS_TEMPORALES = ("error", "deudaAnterior")
@@ -503,6 +509,9 @@ class Almacen:
         for placa, quitado in self.db.execute("SELECT placa, quitado FROM papelera WHERE quitado < ?", (limite,)).fetchall():
             shutil.rmtree(self.carpeta_papelera(placa, quitado), ignore_errors=True)
             self.db.execute("DELETE FROM papelera WHERE placa=? AND quitado=?", (placa, quitado))
+        # El PDF general guardado antes de la 1.19.0 no vence por actualizar el servidor: su firma traía todo el inventario
+        for (firma,) in self.db.execute("SELECT firma FROM pdfs WHERE clave='general' AND (firma LIKE '%:vendido%' OR firma LIKE '%:reservado%')").fetchall():
+            self.db.execute("UPDATE pdfs SET firma=? WHERE clave='general'", (self.firma_del_general(firma),))
 
     def placa_vista(self, placa: str, vehiculo: str, origen: str | None = None) -> dict:
         """Anota que alguien del equipo consultó la placa: la primera vez la crea, después suma una vez y actualiza la
@@ -985,12 +994,21 @@ class Almacen:
                     and foto and fotos and fotos[0]["id"] == foto)
 
     # Catálogo en PDF (v0.47, pedido del dueño 2026-12-21 para Órbita): la app dibuja con las hojas del catálogo el general
-    # (su filtro inicial: carros, sin vendidos y sin la hoja de fotos) y la ficha de cada vehículo, y los sube. Solo valen
-    # mientras el inventario sea el mismo con que se dibujaron: la «firma» es placa:precio:estado de cada vehículo (de
-    # todos para el general, del suyo para una ficha). Si algo cambia, dejan de anunciarse y la app sube los nuevos.
+    # (carros disponibles, sin la hoja de fotos) y la ficha de cada vehículo, y los sube. Solo valen mientras lo que SALE en
+    # ellos sea lo mismo con que se dibujaron: la «firma» es placa:precio:estado de cada vehículo que sale (= firmaDe() de
+    # src/catalogo/inventario.ts). Al general lo vence un carro disponible que cambia, entra o se va; una moto, un vendido o
+    # un reservado, no: antes una moto nueva dejaba a Órbita sin catálogo (RC-40, pedido del dueño 2026-12-24).
     def firma_pdf(self, placa: str | None = None) -> str:
-        unidades = self.unidades() if placa is None else [u for u in [self.unidad(placa)] if u]
-        return ",".join(sorted(f"{u['placa']}:{round(float(u.get('precio') or 0))}:{u.get('estado') or 'disponible'}" for u in unidades))
+        unidades = [u for u in self.unidades() if sale_en_general(u)] if placa is None else [u for u in [self.unidad(placa)] if u]
+        # floor(x + 0,5) y no round(): Python redondea 2100,5 a 2100 y la app a 2101, y las firmas nunca coincidirían
+        return ",".join(sorted(f"{u['placa']}:{math.floor(float(u.get('precio') or 0) + 0.5)}:{u.get('estado') or 'disponible'}" for u in unidades))
+
+    def firma_del_general(self, firma: str) -> str:
+        """Lo que de verdad salía en un general con la firma de antes de la 1.19.0 (de un PDF ya guardado o de una app sin
+        actualizar), que traía todo el inventario: sus vendidos y motos no salían. Un reservado sí salía: se queda, y lo vence."""
+        unidades = {u["placa"]: u for u in self.unidades()}
+        placa = lambda x: x.split(":")[0]  # noqa: E731
+        return ",".join(sorted(x for x in firma.split(",") if x and not x.endswith(":vendido") and not datos.es_moto(unidades.get(placa(x)) or {"placa": placa(x)})))
 
     def ruta_pdf(self, clave: str, archivo: str) -> Path:
         if not ((clave == "general" or placa_valida(clave)) and re.fullmatch(r"[0-9a-f]{12}", archivo or "")):
@@ -1004,14 +1022,12 @@ class Almacen:
         return bool(u and (u.get("estado") or "disponible") != "vendido" and firma == self.firma_pdf(clave))
 
     def cambios_desde_firma(self, firma: str) -> list[str]:
-        """Las placas que cambiaron de precio o de estado, entraron o se quitaron desde que se armó un PDF general. Uno que
-        no estaba a la venta ni antes ni ahora no cuenta: no salía en ese PDF ni saldría en el nuevo."""
+        """Las placas por las que venció un PDF general: cambiaron de precio, se reservaron, se vendieron, se quitaron o entraron
+        desde que se armó. Lo que no salía en ese PDF ni saldría en el nuevo no cuenta: no está en ninguna de las dos firmas."""
         def leer(texto: str) -> dict[str, str]:
             return {p: resto for p, _, resto in (x.partition(":") for x in texto.split(",") if x)}
         antes, ahora = leer(firma), leer(self.firma_pdf())
-        en_venta = lambda x: x is not None and not x.endswith(":vendido")  # noqa: E731
-        return sorted(p for p in antes.keys() | ahora.keys()
-                      if antes.get(p) != ahora.get(p) and (en_venta(antes.get(p)) or en_venta(ahora.get(p))))
+        return sorted(p for p in antes.keys() | ahora.keys() if antes.get(p) != ahora.get(p))
 
     def pdfs(self, con_huella: bool = False, con_anterior: bool = False) -> dict:
         """Los vigentes que existen de verdad: {general: {url, hecho, vigente} | None, fichas: {placa: {url, hecho}}}.
@@ -1996,6 +2012,8 @@ async def recibir_pdf(request: web.Request, clave: str, maximo: int) -> web.Resp
     huella, firma = (request.headers.get("X-Huella") or "").strip(), (request.headers.get("X-Firma") or "").strip()
     if not re.fullmatch(r"[0-9a-z:]{4,40}", huella):
         return json_r({"error": "Falta la huella del PDF (X-Huella)."}, 400)
+    if clave == "general":
+        firma = alm.firma_del_general(firma)  # una app sin actualizar manda todo el inventario
     if not alm.pdf_vigente(clave, firma):  # dibujado con precios o estados que ya cambiaron
         return json_r({"error": "El PDF ya no corresponde al catálogo (cambió un precio o un estado).", "vieja": True}, 409)
     nuevo = alm.guardar_pdf(clave, datos_pdf, huella, firma)
@@ -2004,7 +2022,7 @@ async def recibir_pdf(request: web.Request, clave: str, maximo: int) -> web.Resp
 
 @con_clave
 async def subir_pdf_general(request: web.Request):
-    """El catálogo general en PDF (X-Huella: con qué se dibujó; X-Firma: placa:precio:estado de todo el inventario)."""
+    """El catálogo general en PDF (X-Huella: con qué se dibujó; X-Firma: placa:precio:estado de los que salen en él)."""
     return await recibir_pdf(request, "general", MAX_PDF_GENERAL)
 
 

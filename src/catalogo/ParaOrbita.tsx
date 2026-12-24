@@ -1,6 +1,6 @@
 // Catálogo en PDF para Órbita (v0.47, pedido del dueño 2026-12-21). Esta página se abre sola, oculta, desde la app
-// (`catalogo/?orbita=1` en un marco invisible): dibuja con las MISMAS hojas del catálogo el PDF general (su filtro inicial,
-// solo carros, sin vendidos y sin la hoja de fotos) y la ficha de cada vehículo, y sube al servidor del negocio los que le
+// (`catalogo/?orbita=1` en un marco invisible): dibuja con las MISMAS hojas del catálogo el PDF general (lo que se ve al
+// abrirlo: carros disponibles, sin la hoja de fotos) y la ficha de cada vehículo, y sube al servidor del negocio los que le
 // falten o hayan cambiado. Órbita los manda por WhatsApp tal cual: nunca dibuja un PDF propio.
 // Solo se dibuja lo que cambió (la huella junta los datos, las fotos, el contacto, las ventajas, la fecha y la versión), de
 // uno en uno y en ratos libres. Lo que no llega se reintenta en la siguiente vuelta.
@@ -37,9 +37,9 @@ function trabajos(crudas: Unidad[], fotos: Record<string, Foto[]>, comun: Comun,
   if (general.length) {
     const f = usadas(general)
     const h = huella('general', general, f)
-    if (suyos.general?.huella !== h) lista.push({ clave: 'general', ruta: '/catalogo/pdf', firma: firmaDe(crudas), huella: h, unidades: general, fotos: f, numero: 0, falta: !suyos.general })
+    if (suyos.general?.huella !== h) lista.push({ clave: 'general', ruta: '/catalogo/pdf', firma: firmaDe(general), huella: h, unidades: general, fotos: f, numero: 0, falta: !suyos.general })
   }
-  // La ficha de cada uno que se puede vender (carros y motos): Órbita la manda cuando preguntan por ese vehículo
+  // La ficha de cada carro o moto que no se vendió, también la de un reservado: Órbita la usa cuando preguntan por ese vehículo
   const vendibles = ordenar(completas.filter((u) => u.estado !== 'vendido'), 'precio')
   for (const u of vendibles) {
     const f = usadas([u])
