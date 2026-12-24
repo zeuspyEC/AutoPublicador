@@ -6,7 +6,7 @@ const { spawn } = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { comprobar } = require('./comun.cjs')
+const { comprobar, borrarCarpeta } = require('./comun.cjs')
 
 const RAIZ = path.resolve(__dirname, '../..')
 const ORIGEN = 'http://127.0.0.1:8798'
@@ -87,7 +87,7 @@ async function listo(url, n = 120) { for (let i = 0; i < n; i++) { try { if ((aw
       spawn('powershell', ['-NoProfile', '-Command', 'Get-NetTCPConnection -LocalPort 8787 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }'], { stdio: 'ignore' })
     } else trabajador.kill()
     await esperar(1500)
-    try { fs.rmSync(datos, { recursive: true, force: true }) } catch { /* Windows suelta la base después */ }
+    borrarCarpeta(datos)
   }
   terminar()
 })()

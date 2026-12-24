@@ -60,10 +60,16 @@ async function servidorLocal(puerto = 8797, entorno = {}, prefijo = 'ap-e2e-') {
   const apagar = async () => { srv.kill('SIGKILL'); while (salio === null) await new Promise((r) => setTimeout(r, 50)) }
   const cortar = async () => { await apagar(); await arrancar() }
   const cerrar = async () => {
-    srv.kill(); await new Promise((r) => setTimeout(r, 800))
-    try { fs.rmSync(carpeta, { recursive: true, force: true }) } catch { /* Windows suelta la base después */ }
+    srv.kill()
+    borrarCarpeta(carpeta)
   }
   return { base, clave, datos, apagar, arrancar, cortar, cerrar }
+}
+
+/** Borra una carpeta temporal. Windows suelta la base un momento después de cerrar el servidor: se insiste unos 6 s. Antes se intentaba una
+ *  sola vez y, con la PC ocupada, quedaban: 1.030 carpetas y 1 GB en Temp entre el 11 y el 24-dic-2026. */
+function borrarCarpeta(carpeta) {
+  try { fs.rmSync(carpeta, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch (e) { console.log(`aviso: quedó sin borrar ${carpeta} (${e.code})`) }
 }
 
 // Servidor del negocio al que navegador() deja conectada la app (lo levanta abrirApp; con --url no hay).
@@ -119,6 +125,7 @@ let semillaFotos = 1
  */
 async function fotosDistintas(p, n) {
   const carpeta = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-fotos-'))
+  process.on('exit', () => borrarCarpeta(carpeta)) // la prueba las usa hasta el final
   const desde = semillaFotos
   semillaFotos += n
   const datos = await p.evaluate((n, desde) => Array.from({ length: n }, (_, i) => {
@@ -165,4 +172,4 @@ const medirContraste = () => {
   return medidos ? malos : ['no había ningún texto que medir']
 }
 
-module.exports = { ...require('../criterio.cjs'), abrirApp, servidorLocal, navegador, clic, guardar, medirContraste, fotosDistintas, placa, conPlacasReales, SALIDA, CHROME }
+module.exports = { ...require('../criterio.cjs'), abrirApp, servidorLocal, borrarCarpeta, navegador, clic, guardar, medirContraste, fotosDistintas, placa, conPlacasReales, SALIDA, CHROME }

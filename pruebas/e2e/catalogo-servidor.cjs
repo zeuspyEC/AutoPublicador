@@ -6,7 +6,7 @@ const { spawn } = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { abrirApp, navegador, placa, SALIDA, comprobar } = require('./comun.cjs')
+const { abrirApp, navegador, placa, SALIDA, comprobar, borrarCarpeta } = require('./comun.cjs')
 const AUTO = placa('MCW0516') // en vivo: la real de referencias/privado/placas.json
 
 const CARPETA = path.resolve(__dirname, '../../servidor-local')
@@ -113,8 +113,7 @@ const URL_SERVIDOR = `http://localhost:${PUERTO}`
     await b.close()
     app.cerrar()
     servidor.kill()
-    await new Promise((r) => setTimeout(r, 500))
-    fs.rmSync(datos, { recursive: true, force: true })
+    borrarCarpeta(datos)
   }
   terminar()
 })()

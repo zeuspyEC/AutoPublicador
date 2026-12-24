@@ -7,7 +7,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { spawn } = require('child_process')
-const { navegador, placa, comprobar } = require('./comun.cjs')
+const { navegador, placa, comprobar, borrarCarpeta } = require('./comun.cjs')
 
 const PUERTO = 8795
 const BASE = `http://127.0.0.1:${PUERTO}`
@@ -81,8 +81,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
   } finally {
     await b?.close()
     srv.kill()
-    await esperar(500)
-    try { fs.rmSync(datos, { recursive: true, force: true }) } catch { /* Windows puede tardar en soltar la base */ }
+    borrarCarpeta(datos)
   }
   terminar()
 })()

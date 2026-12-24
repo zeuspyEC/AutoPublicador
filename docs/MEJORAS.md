@@ -1,6 +1,6 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-252 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado (203 hechas, 11 a medias, 10 pendientes, 24 en plan y 4 descartadas). Contexto y fases en
+253 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado (204 hechas, 11 a medias, 10 pendientes, 24 en plan y 4 descartadas). Contexto y fases en
 [AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Revisado entero: 2026-12-24 (v0.53.1).
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura) · ✖ descartada o quitada (con el motivo).
@@ -266,6 +266,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | PRU-16 | Las acciones de GitHub usan Node 20, en retiro | Pasar a las versiones con Node vigente | CI | — | B | Flujo de GitHub | ○ |
 | PRU-17 | En Windows, las pruebas de la caché de fotos fallaron 2 veces por un archivo en uso (2026-12-16 y 17; WinError 5 y 32); el 2026-12-20, una vez `LlavesSsh` al renombrar `authorized_keys` (WinError 5), y repetida sola pasó 3 de 3 | Saber qué proceso lo tiene abierto. Al buscarlo no se repitió: 3 de 3 corridas completas y 1142 vueltas de la prueba (10 278 reemplazos) sin fallo; causa no demostrada. No se cambió ni la prueba ni el código | Pruebas | — | B | Repetición con registro de quién tiene el archivo | ○ |
 | PRU-18 | `fotos-subiendo` falló 1 de 4 vueltas el 2026-12-20 con la PC sin memoria (1,2 GB libres): lee la pantalla en cuanto el servidor tiene las 2 fotos buenas, y el aviso de la foto ilegible apareció un instante después (sí apareció, en español). El código de fotos no cambió en v0.43 | Decidir con el dueño si la prueba espera el aviso unos segundos (no baja la exigencia: el aviso tiene que salir igual) | E2E | — | B | `fotos-subiendo` | ✔ 2026-12-20 (el dueño eligió que la prueba espere hasta 5 s; el aviso tiene que salir igual) |
+| PRU-19 | Las pruebas de punta a punta dejaban su carpeta temporal en Windows: 1.030 carpetas y 1 GB entre el 11 y el 24-dic-2026, con el disco al 99 % | Un solo borrado, `borrarCarpeta()`, que insiste mientras Windows suelta la base y avisa si no pudo; las fotos generadas se borran al terminar | Pruebas | — | B | Cuatro pruebas de punta a punta seguidas: 0 carpetas | ✔ 0.53.1 |
 
 ## DOC · Documentación
 
