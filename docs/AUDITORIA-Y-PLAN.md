@@ -574,7 +574,7 @@ GitHub y la coherencia de versiones. La app, la sincronización y el PDF se cubr
 
 | Pieza | Producción (2026-12-10) | Rama `v0.38-validacion` (publicada el 2026-12-11) |
 |---|---|---|
-| App | 0.37.0 (`a7707db`) | 0.38.0 |
+| App | 0.37.0 (`6394eab`) | 0.38.0 |
 | Servidor | 1.9.0, conectado | 1.10.0 |
 | Contrato | 6 | 6, el mismo: en la instalación aparte del S7 se actualizó de 0.37 a 0.38 y se volvió atrás sin perder datos |
 | Flujo de GitHub | Válido, pero se salta las pruebas de fotos (RC-09) | No era válido (RC-12); corregido |
@@ -719,7 +719,7 @@ más tarde de lo pedido). Por eso se agregó `aceptado`, que cubre lo de antes s
 
 ### 14.5 Publicación (2026-12-11)
 
-Commit `5082273`. La compilación de GitHub sin publicar y la de Pages coinciden byte a byte con la aprobada (`cierre\monitor\compilacion-aprobada\sha256.txt`).
+Commit `6bd3662`. La compilación de GitHub sin publicar y la de Pages coinciden byte a byte con la aprobada (`cierre\monitor\compilacion-aprobada\sha256.txt`).
 En producción, con un vehículo de prueba: agregar, foto, edición entre dos teléfonos, PDF y quitar, todo bien, y los vehículos reales sin cambios.
 Detalle y tiempos en la bitácora de `CONTEXTO.md` (§11).
 
@@ -732,7 +732,7 @@ Asignatura Desarrollo de Software Seguro (SDCL + DevSecOps). Entorno autorizado:
 | Bandit (SAST, servidor) | 0 altas, 5 medias: 1 falso positivo (SQL solo con marcadores `?`), 2 en pruebas (XML propio) y 2 aceptadas (escucha en todas las interfaces, filtrada por `*_SOLO_TAILSCALE`) | 0 altas. Detectó un U+202E literal que la prueba nueva había metido (Trojan Source): corregido |
 | pip-audit (dependencias del servidor) | Sin vulnerabilidades conocidas | Igual |
 | npm audit (app publicada) | 0 | 0. Las 9 altas son de desarrollo y vienen todas de `puppeteer-core` 23.11.1 (arreglo: 26, cambio mayor): pendiente, con la batería completa antes y después |
-| Pentest propio (SQLi, XSS, validación, acceso/CSRF/CORS, rutas, cabeceras, información) | 71 casos: 58 seguros, 13 vulnerables | 71 de 71 seguros (repetido sobre `a0eda19`, 0.39.1) |
+| Pentest propio (SQLi, XSS, validación, acceso/CSRF/CORS, rutas, cabeceras, información) | 71 casos: 58 seguros, 13 vulnerables | 71 de 71 seguros (repetido sobre `e6904e2`, 0.39.1) |
 | OWASP ZAP 2.17.1 (trabajo `dast`, a pedido) | 17 tipos de alerta, 0 altas | 15, 0 altas. Medido en la 0.39.0; no repetido en la 0.39.1, que no cambia páginas, cabeceras ni rutas |
 
 **Lo que resistió sin cambios:** inyección SQL en ruta, consulta, cuerpo y clave (todo parametrizado); XSS almacenado y reflejado (React escapa, la API responde JSON y las fotos llevan `nosniff` + `sandbox`); subir HTML o SVG como foto; acceso sin clave desde otro sitio (401 en las 7 rutas: la clave va en una cabecera, así que un formulario de otro sitio no puede usarla — CSRF); CORS solo para el origen de la app; clave en la dirección (401); fuerza bruta (429 a los 10 intentos); recorrido de rutas (`../`, `%2e%2e`, `.git`, base de datos).

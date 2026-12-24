@@ -66,7 +66,7 @@ jobs:
           fi
 
   # DAST con OWASP ZAP (auditoría de software seguro): el servidor del negocio sirviendo la app compilada, con datos de prueba
-  # en el propio runner (nunca el teléfono). «antes» = la 0.38.0 publicada (fde7457), «despues» = este commit: el mismo
+  # en el propio runner (nunca el teléfono). «antes» = la 0.38.0 publicada (621968a), «despues» = este commit: el mismo
   # escaneo, alerta por alerta. Solo al pedirlo («Run workflow»): informa, no publica ni bloquea. Reportes en los artefactos.
   dast:
     if: github.event_name == 'workflow_dispatch'
@@ -84,7 +84,7 @@ jobs:
           fetch-depth: 0
       - name: La versión publicada, para el escaneo «antes»
         if: matrix.version == 'antes'
-        run: git checkout --quiet fde7457ddac8643eddb9381db4b856007b0a24f5
+        run: git checkout --quiet 621968af0e55dcbc7cda208e5f095c2bbd34f652
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.14'
