@@ -28,7 +28,7 @@ npx vitest run src/dominio/formato.test.ts      # un solo archivo; añadir -t "n
 npm run test:integracion            # contra Wikipedia real
 node pruebas/e2e/placas-historial.cjs           # una prueba de punta a punta (Chrome real a 390 px)
 npm run verificar                   # lo que corre el gancho pre-push (.githooks/pre-push): criterio, tipos, app, servidor, comandos del teléfono
-npm run verificar -- --completa     # además compila y corre las de punta a punta y el monitor (~25 min), EN PRIMER PLANO
+npm run verificar -- --completa     # además compila y corre las de punta a punta y el monitor (~40 min), EN PRIMER PLANO
 npm run verificar -- --completa --continuar  # si el sistema la cortó por memoria: repite solo lo que falta, con el mismo código
 ```
 

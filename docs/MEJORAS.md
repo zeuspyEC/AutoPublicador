@@ -1,9 +1,9 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-218 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado. Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Actualizado: 2026-12-11 (v0.38.0 publicada).
+252 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado (203 hechas, 11 a medias, 10 pendientes, 24 en plan y 4 descartadas). Contexto y fases en
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Revisado entero: 2026-12-24 (v0.53.1).
 
-**Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura).
+**Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura) · ✖ descartada o quitada (con el motivo).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
 **Componentes:** App = la página (React) · Cat = catálogo · Srv = `servidor.py` · Pan = panel `admin.py` · Cmd = comando `autopublicador` · Res = `respaldos.py` · Wkr = Worker (puerta) · Doc = documentación.
 
@@ -113,7 +113,7 @@
 | SEG-14 | El servidor aceptaba placas fuera de formato, textos sin límite, precios absurdos y valores inventados | Validación con lista blanca y límites del contrato, igual en la app | Srv, App | — | B | Srv (`Proteccion`) + pentest | ✔ 0.39 |
 | SEG-15 | La app servida por el S7 sin CSP ni protección contra marcos; `Server` con versiones | Cabeceras de seguridad en todas las respuestas | Srv | — | B | Srv (`CspDeLaApp`) + E2E | ✔ 0.39 |
 | SEG-16 | Nada impedía publicar con una vulnerabilidad conocida o una clave en el repositorio | Trabajo `seguridad` en GitHub (Bandit, pip-audit, npm audit, búsqueda de claves) | CI | — | B | Flujo de GitHub | ✔ 0.39 (corridas 49972084871 y 49981539585) |
-| SEG-17 | `puppeteer-core` 24 (solo pruebas) con 9 avisos altos | Pasar a la 26 | Pruebas | — | M | Batería completa | ○ |
+| SEG-17 | `puppeteer-core` 23.11.1 (solo pruebas, no llega a la app publicada) con 9 avisos altos | Pasar a la 26 | Pruebas | — | M | Batería completa | ○ |
 
 ## SRV · Servidor, operación y portabilidad
 
@@ -128,7 +128,7 @@
 | SRV-07 | No se sabía qué versión corría | Versión del servidor y del panel (1.2.0) | Srv, Pan | — | B | Manual | ✔ 0.22 |
 | SRV-08 | La migración no se probó en otro equipo real | Ensayo completo en un segundo equipo | Cmd | SRV-03 | M | Manual | ◇ F |
 | SRV-09 | Un servidor más grande exige reinstalar a mano | Mismo comando en Linux (servicio) | Cmd | SRV-03 | M | E2E | ◇ F |
-| SRV-10 | El arranque automático no se activó en el último encendido | Termux:Boot abierto una vez y sin restricción de batería | Teléfono | Acción del dueño | B | `revisar` | ○ |
+| SRV-10 | El arranque automático no se activó en el último encendido | Termux:Boot abierto una vez y sin restricción de batería | Teléfono | Acción del dueño | B | `revisar` | ✔ comprobado en el S7 el 2026-12-24: «Termux:Boot arrancó todo en el último encendido» |
 | SRV-11 | Nadie se entera si la dirección fija cae | Aviso externo | Wkr | — | B | Manual | ◇ F |
 | SRV-12 | El espacio se acaba sin aviso | Aviso con menos de 10 % libre | Pan | — | B | pruebas_admin | ◐ (falta proyección) |
 | SRV-13 | Con la base de la caché ocupada, sin permiso, sin espacio o imposible de abrir, se trataba como dañada y se intentaba borrar entera. Al empezar otra, las fotos guardadas quedaban sin control | Solo se borra si está dañada de verdad; si no, se trabaja en memoria y se reintenta cada minuto. Las fotos sin su fila se quitan | Srv | FOT-26 | B | 5 pruebas con bloqueo real entre dos conexiones; 4 fallan con el código anterior | ◐ en el S7 desde la 0.38; la base de la caché dañada u ocupada solo se probó en la PC |
@@ -186,7 +186,7 @@
 | CAT-01 | El mismo vehículo dos veces en el PDF | Revisión y unión antes de exportar | Cat | MIG-07 | B | E2E | ✔ 0.22 (falta la unión por el dueño) |
 | CAT-02 | Vehículos sin fotos en el PDF | Aviso antes de exportar | Cat | — | B | E2E | ✔ 0.41.0: sobre el PDF, «N vehículos no tienen foto y salen sin ella en el PDF: Kia Rio 2016, …» (hasta 5 nombres); E2E `feria` |
 | CAT-03 | La portada es siempre la primera foto | Portada elegida por cada vendedor | Cat | FOT-07 | M | E2E | ◇ C |
-| CAT-04 | El PDF lleva siempre el mismo contacto | Contacto del vendedor desde su perfil local | Cat | — | B | E2E | ◐ (perfil local; falta por vendedor en el compartido) |
+| CAT-04 | El PDF lleva siempre el mismo contacto | Contacto del vendedor desde su perfil local | Cat | — | B | E2E | ✔ cada vendedor sale con el suyo (perfil local); el catálogo que rehace el servidor lleva el del negocio (0.53) |
 | CAT-05 | Elegir qué va al PDF es lento | Filtros rápidos (disponibles, con fotos) | Cat | — | B | E2E | ◇ D |
 | CAT-06 | El PDF no muestra la rebaja | Precio anterior tachado (ahora que el servidor lo guarda) | Cat | MIG-08 | B | E2E | ✔ 0.23 |
 | CAT-07 | Un vehículo con datos de consulta incompletos (p. ej., guardado por una versión anterior) dejaba en blanco todo el catálogo | Se normaliza al leerlo del teléfono, del servidor y del tiempo real: la fuente que falte cuenta como «no encontrada» | App (inventario.ts, repositorio.ts) | — | B | inventario.test + captura real | ✔ 0.22 |
@@ -238,7 +238,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | OBS-04 | El historial no se ve en la app | Vista de historial | App | OBS-01 | B | E2E | ◇ E |
 | OBS-05 | Los registros no se pueden llevar | Exportar registros desde el panel | Pan | — | B | pruebas_admin | ◇ E |
 | OBS-06 | Fallas sin aviso | Notificaciones en el teléfono-servidor | Cmd | — | B | Teléfono | ✔ 0.20 |
-| OBS-07 | La tarea de las fotos puede terminar sin avisar (0.38, sin publicar) | Un vigilante único para las 4 tareas: causa, aviso, reintento con espera y una sola ejecución (`tareas.py`) | Srv | FOT-27 | B | Fallo provocado en las 4 tareas | ◐ en el S7 desde la 0.38 (las 4 tareas activas); falta ver allí una caída real |
+| OBS-07 | La tarea de las fotos puede terminar sin avisar | Un vigilante único para las 5 tareas: causa, aviso, reintento con espera y una sola ejecución (`tareas.py`) | Srv | FOT-27 | B | Fallo provocado en las tareas | ◐ en el S7 desde la 0.38 (hoy 5: fotos, encuadre, placas, carpeta y catálogo); falta ver allí una caída real |
 | OBS-08 | `revisar` no mira las fotos | Pendientes, la más antigua, errores, pausa y tareas vivas | Srv, Cmd | OBS-07 | B | Srv + réplica en el S7 | ◐ estado verdadero y tareas en `estado` y `revisar` (0.38); falta la edad de la más antigua |
 | OBS-09 | No se sabe cuánto tarda cada etapa ni se comparan versiones sin un programa aparte | Tiempo por etapa e informe único | Srv, Cmd | FOT-26 | M | 317 fotos: 0 diferencias | ◇ decide el dueño |
 | OBS-10 | Los errores que la app le muestra al vendedor («Failed to fetch», «jsPDF.scale»…) solo se veían en su pantalla (pedido del dueño, 2026-12-16) | Cada aviso de falla y cada error sin atrapar llega al servidor como evento `error` (sin la clave, sin repetirse en 30 s, con la cola sin conexión) y se escribe en el registro en vivo del panel | App (`servicios/uso.ts`), Srv (`datos.py`, `servidor.py`) | OBS-02 | B | `uso.test.ts` + `pruebas_datos` + Chrome real + S7 | ✔ 0.39 (falta ver un error real en el registro del S7) |
@@ -259,7 +259,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | PRU-09 | Umbral de huella medido con 125 fotos | Volver a medir con más fotos | App | — | B | Medición | ◇ C |
 | PRU-10 | GitHub publica sin probar las fotos: 17 pruebas saltadas en la v0.37 y 40 en la v0.38 | Mismas versiones que el teléfono y fallo si se salta alguna ([§9](AUDITORIA-Y-PLAN.md)) | Pruebas | — | B | Rama aparte: 0 saltadas | ✔ 0.38 (GitHub, 2026-12-11: 191 del servidor, 0 omitidas) |
 | PRU-11 | No se comprueba lo ya publicado | GitHub baja `version.txt` y `app.zip` y los compara con el commit | Pruebas | — | B | Publicación real | ◇ |
-| PRU-12 | Tres pruebas de punta a punta fallaban desde diciembre sin que nadie lo viera (el gancho de `git push` corre solo las rápidas) | Esperaban un texto que el menú «Placas consultadas» cumplía al instante, un campo que pasó a estar tras «Para un cliente» y una dirección de foto que cambia. Además, un defecto real: contraste 4,38 en las marcas verdes | Pruebas, App | — | B | `npm run verificar -- --completa` | ◐ 0.38 |
+| PRU-12 | Tres pruebas de punta a punta fallaban desde diciembre sin que nadie lo viera (el gancho de `git push` corre solo las rápidas) | Esperaban un texto que el menú «Placas consultadas» cumplía al instante, un campo que pasó a estar tras «Para un cliente» y una dirección de foto que cambia. Además, un defecto real: contraste 4,38 en las marcas verdes | Pruebas, App | — | B | `npm run verificar -- --completa` | ✔ 0.38; desde la 0.45 la batería completa es obligatoria antes de publicar |
 | PRU-13 | Una prueba podía aprobar sin comprobar nada, y quien actuaba decidía si salió bien | Criterio único de tres resultados y monitor independiente de agregar y quitar ([§14](AUDITORIA-Y-PLAN.md)) | Pruebas | — | B | 18 y 32 situaciones provocadas | ✔ 0.38 |
 | PRU-14 | El monitor solo cubre agregar y quitar vehículos | Llevarlo a edición, fotos y sincronización entre teléfonos | Pruebas | PRU-13 | B | Fallos provocados | ◇ E |
 | PRU-15 | «Pruebas contra Wikipedia real» falla en GitHub (5 de 8) y pasa en la PC (8 de 8); el registro no guarda la respuesta HTTP | Anotar código y cuerpo de la respuesta, y con eso decidir | Pruebas | — | B | Flujo de GitHub | ○ |

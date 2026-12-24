@@ -20,18 +20,13 @@ Esta parte es el **documento maestro de continuidad**: se actualiza al terminar 
 |---|---|---|
 | 1 | Qué es y cómo está hecho | App React/TypeScript (GitHub Pages) + servidor Python/SQLite en un Galaxy S7 con Termux + puerta en Cloudflare. Detalle en §1 y §3 |
 | 2 | Versiones | En la tabla de abajo, «Qué hay y dónde corre» |
-| 3 | Qué originó la iniciativa de observabilidad | El 2026-12-11 a las 7:03 `catalogo-servidor` falló: dos vehículos agregados no salían en la lista. Al repetirla pasaba. Era un defecto real (RC-20), y también fallaba en la 0.37 publicada |
-| 4 | Por qué las pruebas podían dar un falso «bien» | Salían con 0 si nada fallaba, aunque no hubieran comprobado nada; cada una tenía su copia del criterio; miraban solo el final; y quien actuaba era quien decía si salió bien |
-| 5 | Defectos encontrados | De la app: RC-20 y RC-21 ([AUDITORIA §11](docs/AUDITORIA-Y-PLAN.md)). De las pruebas: [AUDITORIA §14](docs/AUDITORIA-Y-PLAN.md) |
-| 6 | Correcciones | App: solo `src/catalogo/repositorio.ts`. Pruebas: `pruebas/criterio.cjs` (criterio único), `pruebas/verificar.mjs`, las 23 de `pruebas/e2e` y `pruebas/auditoria` (monitor) |
-| 7 | Cómo funciona el monitor | Un proceso aparte mira la red, la pantalla y la base, y lo guarda; otro programa decide leyendo solo ese archivo: [pruebas/auditoria/LEEME.md](pruebas/auditoria/LEEME.md). Solo corre en la PC |
-| 8 | Pruebas y resultados | [AUDITORIA §14.3](docs/AUDITORIA-Y-PLAN.md) |
-| 9 | Qué es preliminar | Todo lo medido antes del monitor, también los 102/102 de las 7:49: usaban un código que todavía tenía RC-21. No se mezcla con lo definitivo |
-| 10 | Qué falta | [AUDITORIA §14.4](docs/AUDITORIA-Y-PLAN.md) y «Pendientes y propuestas», abajo |
-| 11 | Decisiones del dueño | No se publica sin 68/68 al agregar, 34/34 al quitar y la batería completa. INCONCLUSO nunca cuenta como aprobado. Todo lo demás, en §6 |
-| 12 | Autorizado | Publicar la 0.39 y actualizar el S7: **hecho** (0.39.0 el 2026-12-16, 0.39.1 el 2026-12-17; bitácora). Volver atrás: `ssh autopublicador "autopublicador revertir"`, en GitHub revertir `a0eda19` (queda la 0.39.0) y, si hiciera falta, el punto de restauración `2026-12-17_000654` |
-| 13 | Prohibido sin permiso expreso | Instalar modelos en el S7; borrar copias, evidencias, originales o datos; tocar otros teléfonos; subir placas, precios, claves o fotos al repositorio; bajar las exigencias de una prueba |
-| 14 | Siguiente paso exacto | La primera fila de la bitácora (§11) dice en qué quedó |
+| 3 | Por qué las pruebas son tan estrictas | El 2026-12-11 una prueba que «a veces fallaba» escondía un defecto real (RC-20), y las que aprobaban podían hacerlo sin comprobar nada. Desde entonces: un solo criterio ([`pruebas/criterio.cjs`](pruebas/criterio.cjs)), nada se salta en silencio, una prueba que nadie corre detiene la batería y un monitor aparte vuelve a juzgar: [AUDITORIA §14](docs/AUDITORIA-Y-PLAN.md) |
+| 4 | Qué exige el dueño para publicar | La batería completa aprobada con el código que se sube; INCONCLUSO nunca cuenta como aprobado. Y su visto bueno: subir a `main` publica la app y actualiza el teléfono |
+| 5 | Prohibido sin permiso expreso | Instalar en el S7 los modelos que borran personas; borrar copias, evidencias, originales o datos; tocar otros teléfonos u Órbita; subir placas, precios, claves o fotos al repositorio; bajar las exigencias de una prueba. Todo lo demás, en §6 |
+| 6 | Volver atrás | Teléfono: `ssh autopublicador "autopublicador revertir"`. Datos: `autopublicador puntos` y `restaurar ID`. App: revertir el commit en GitHub |
+| 7 | Quién más usa esto | **Órbita**, la app del dueño para atender WhatsApp, lee de este servidor el catálogo, los estados, las fotos, las fotos con precio y los PDF (`GET /catalogo`, `/catalogo/cambios`, `/catalogo/pdfs`). Es otro proyecto (`Documentos\Orbita`): aquí no se toca, y lo que ella lee no se cambia sin avisar |
+| 8 | Qué falta | «Pendientes y propuestas», abajo, y [docs/MEJORAS.md](docs/MEJORAS.md) |
+| 9 | Siguiente paso | La primera fila de la bitácora (§11) dice en qué quedó |
 
 **Evidencia** (fuera del repositorio): `Documentos\AutoPublicador-evidencia\cierre\monitor`: `oficial-102` (la medición que vale, con sus cierres y el recuento
 aparte), `provocados-final`, `efecto`, `rc21`, `bateria-final`, `compilacion-aprobada` (con sha256) y `github-artefacto`. La preliminar, en `cierre\objetivo-102`.
@@ -53,19 +48,14 @@ Tailscale del teléfono se cayó (pasó del 2026-12-04 al 05), el vigilante lo r
 misma Wi-Fi: `ssh autopublicador-casa` (SSH de rescate) y ahí `autopublicador revisar`. El panel nunca sale a internet.
 La app y el equipo usan la puerta pública; `curl …/_puerta/estado` dice si el teléfono está conectado.
 
-**Estado al 2026-12-05 (histórico; las versiones de hoy están en la tabla de arriba):** teléfono con la app 0.33.0 (las 302 fotos con el encuadre automático, criterio 3: 219 con vehículo, 83 completas —interiores, motores, detalles—, 0 errores; idéntico a la PC), «Todo en orden», Tailscale conectado, Pillow 13 instalado (fotos
-reducidas). Catálogo real: 25 vehículos y 302 fotos. PDF del catálogo completo (52 hojas) medido con la app publicada,
-el S7 real y las fotos reales: 52 hojas listas en 18 s, 0 fotos rotas y compartir en 0,47 s en la PC; con CPU 4× lenta
-~70 s. **Falta medirlo en el celular del dueño** (PDF-17 en `docs/MEJORAS.md`).
+**Estado al 2026-12-24** (solo cifras): el S7, «Todo en orden»: servidor, panel, túnel, Tailscale, copias, ensayo semanal y arranque automático. Catálogo:
+39 vehículos (28 disponibles, 1 reservado, 10 vendidos) y 463 fotos; 226 MB de datos y 660 MB de copias. El catálogo general en PDF tiene 29 hojas y pesa ~10 MB.
 
-**Lo último que se hizo (v0.26 → v0.30): el PDF del catálogo**, porque el dueño lo usa frente a los clientes: peso a
-la mitad, nombre del archivo con el cliente y sin tildes, catálogo general o para un cliente, solo el sector del patio,
-WhatsApp con el mensaje ya escrito, hojas que nunca se desbordan, hojas preparadas por adelantado, fotos reducidas,
-dibujo rápido que de verdad funciona en producción, y compartir al instante. A las motos ya no se les piden
-transmisión ni combustible. **v0.31: encuadre automático del vehículo** en miniaturas, vista previa y PDF (abajo, paso 2b),
-con ajuste manual por foto. Lo que se aprendió por el camino está en §6 («Cómo se trabaja») y en la bitácora.
+**Lo último que se hizo** (v0.44 → v0.53): las fotos entran solas desde una carpeta compartida leyendo la placa (RF43); el servidor le da a Órbita las fotos con precio,
+el catálogo, las fichas y los datos del negocio (RF44 a RF47); un reservado ya no se ofrece (RF48); y el propio S7 rehace solo el catálogo cuando algo cambia (RF49).
+Lo que se aprendió por el camino está en «Cómo se trabaja aquí», en §6 y en la bitácora.
 
-**Cómo funciona el PDF por dentro** (lo más delicado del proyecto ahora):
+**Cómo funciona el PDF por dentro** (lo más delicado del proyecto):
 
 1. `src/catalogo/Hojas.tsx` arma cada hoja A4 en React (794 × 1123 px). Las hojas se miden en la página real y se
    ajustan para no desbordarse: el título del cliente se achica, la nota de la portada se recorta, los motivos de la
@@ -101,36 +91,33 @@ con ajuste manual por foto. Lo que se aprendió por el camino está en §6 («C�
 6. `AvisoPreparado` (en `Catalogo.tsx`) prepara en segundo plano lo que falta y, con todas las hojas listas, arma
    también el PDF completo con jsPDF; «Compartir» lo entrega de una. Si armarlo tarda más de 4 s, Chrome ya no deja
    abrir el menú de compartir, y el botón pasa a «PDF listo: tocar para compartir».
+7. **Para Órbita**, `src/catalogo/ParaOrbita.tsx` arma con esas mismas hojas el catálogo general (carros disponibles, sin hoja de fotos) y una ficha por vehículo,
+   y los sube. Esa página la abre el **propio servidor** en un navegador sin ventana cuando cambia algo que se ve (`servidor-local/dibujante.py`, RF49); si él no
+   puede, la abre oculta la app. Cada PDF lleva una *firma* (placa:precio:estado de lo que sale en él): si cambia, deja de anunciarse al instante.
 
 **Pendientes y propuestas que el dueño aún no confirmó**
 
-- **Publicar lo del 2026-12-10** (bitácora) e **instalar los modelos de borrado en el S7** (380 MB + ~400 MB de versiones
-  optimizadas). Son dos decisiones aparte: instalar los modelos conviene dejarlo para después de FOT-31, FOT-25, FOT-29 y FOT-30. Orden y
-  criterios en [docs/AUDITORIA-Y-PLAN.md §12](docs/AUDITORIA-Y-PLAN.md). No publicar ni instalar sin su visto bueno.
-- **Marca de agua del teléfono** («Galaxy S23 Ultra»): experimento hecho, sin integrar. 29 de 317 fotos la tienen, siempre en
-  los mismos píxeles con la foto a 1600 px; se reconoce por su forma sin modelos (29 de 29, 0 falsas; 0,74 contra 0,12);
-  tras el encuadre solo queda en 12. LaMa la borra limpio en las 8 fotos miradas; copiar textura vecina falla sobre bordes
-  y dibujos. Otras marcas: hacen falta fotos de ejemplo.
-- **Carpeta compartida inteligente:** leer la placa en las fotos y el precio en el nombre, hecho en v0.44 (RF43). **Xiaomi 12 Pro del dueño enlazado el 2026-12-20** (Syncthing-Fork, carpeta «CARPETA_COMPARTIDA_S7»; en el S7 la carpeta de Syncthing tiene el ID que generó el Xiaomi, en «Solo recibir», por Tailscale). Primera prueba real: una carpeta sin placa ni precio en el nombre, 28 fotos → placa leída en las fotos, vehículo creado con la consulta oficial y «Precio pendiente»; entraron 15 fotos (el máximo por vehículo) y las otras 13 quedaron anotadas «lleno». Si se pide, agrupar por parecido sin carpetas.
-- **Auditoría completa de inicio a fin** con revisores independientes (pedida por el dueño el 2026-12-05): botones que no
-  hacen nada, fallas provocadas a propósito, sincronía y trazabilidad.
-- Medir el PDF en el celular del dueño con el catálogo real (PDF-17).
-- **Borrar personas en producción** (v0.36, FOT-20): `ssh autopublicador "autopublicador relleno"` instala SAM 2.1 + LaMa
-  (340 MB). Medido en el S7: pico 1,1 GB y 85-175 s por foto con personas (~26 de 317); sin instalar, esas fotos quedan
-  «Revisar». Decide el dueño.
-- **Vehículos de fondo** (v0.37): hoy se protege el protagonista y todo objeto que confirmen las dos miradas; un carro
-  borroso de fondo que solo una detecta puede quedar rehecho detrás de una persona borrada (fotos 03 y 12, bitácora
-  v0.37.0). Protegerlos también es más seguro pero borra ~la mitad de personas. Decide el dueño.
-- Fase E: historial de cambios visible en la app. Fase F: copia automática fuera del teléfono (el destino lo decide el
-  dueño; propuesta: copia nocturna al PC).
-- Túnel con nombre (dominio propio) para quitar el límite de pedidos del túnel gratuito (PDF-18).
-- Tapar la clave en `autopublicador estado`, alertas del servidor, una clave por vendedor, versiones publicadas de
-  ServidorMovil.
-- CRM, respuestas rápidas y precio sugerido (§10).
+- **Borrar personas en producción** (FOT-20): `autopublicador relleno` instala SAM 2.1 + LaMa + D-FINE (380 MB y otro tanto de copias optimizadas). Medido en el S7:
+  1,1-1,3 GB de memoria y 85-175 s por foto con personas. Conviene esperar a FOT-25, FOT-29, FOT-30 y FOT-31 ([AUDITORIA §10 y §12](docs/AUDITORIA-Y-PLAN.md)):
+  hoy ninguna versión cumple la regla de conservar la original si el borrado no queda limpio. Sin instalar, esas fotos quedan «Revisar».
+- **Marca de agua del teléfono** («Galaxy S23 Ultra»): experimento hecho, sin integrar. 29 de 317 fotos la tenían, siempre en los mismos píxeles; se reconoce por su
+  forma sin modelos (29 de 29, 0 falsas) y tras el encuadre solo queda en 12. LaMa la borra limpio en las 8 miradas. Otras marcas: hacen falta fotos de ejemplo.
+- **Copia automática fuera del teléfono** (RES-11, fase F): el destino lo decide el dueño (propuesta: copia nocturna a la PC). Hoy: copia visible en el mismo teléfono y
+  descarga desde el panel.
+- **Subir el PDF general por partes**, para que un corte de red no lo haga empezar de cero. Con el S7 dibujándolo él mismo (RF49) ya casi no hace falta: no sale del teléfono.
+- **Túnel con nombre** (dominio propio), para quitar el límite de ~200 pedidos a la vez del túnel gratuito (PDF-18).
+- **Historial de cambios visible en la app** (fase E) y **medir el PDF en el celular del dueño** (PDF-17).
+- **Excepción de seguridad de Pillow 13.0.0** (CVE-2026-137940): se quita cuando Termux publique la versión corregida; una prueba lo recuerda.
+- CRM, agenda de citas y precio sugerido (§10): la atención a clientes la lleva Órbita.
 
 **Cómo se trabaja aquí** (además de §9; lo aprendido a golpes):
 
-- Antes de subir: `npm run verificar` (6 pasos; el gancho pre-push lo corre solo).
+- Antes de subir: la batería completa (`npm run verificar -- --completa`) con el código final; el gancho pre-push repite sola la rápida (6 pasos).
+- **Antes de subir se comparan los archivos con las placas reales que conoce el servidor**, en memoria: el repositorio es público (el 2026-12-23 aparecieron 4 en pruebas y
+  documentos, y el 2026-12-24 hubo que reescribir el historial para quitarlas).
+- **Lo que va a correr en el S7 se prueba antes en el S7**, en un banco aparte: otra carpeta, otro puerto, su propia clave y una copia de los datos.
+- **Una prueba que falla «a veces» no se repite hasta que pase: se busca la causa.** Dos veces escondía un defecto de la app (RC-20 y RC-42).
+- **Después de actualizar el S7 se lee su registro**, aunque la versión haya quedado bien (RC-43).
 - **Lo que tiene que ver con el PDF, el rendimiento, las fotos o el trabajo sin conexión se prueba con la app
   COMPILADA (`vite preview` o la publicada) y con el catálogo REAL del servidor por la puerta pública** (procedimiento
   en `docs/AUDITORIA-Y-PLAN.md` §8). En la v0.28 se midió con datos inventados en `npm run dev` y todo parecía rápido:
@@ -156,8 +143,8 @@ y una buena descripción para cada carro toma tiempo y las publicaciones que mej
 
 Con el tiempo se sumaron la **Consulta de placas** (datos oficiales del SRI, la ATM y la AMT), el **Catálogo para
 clientes** (PDF con fotos, fichas y valores pendientes) y un **servidor propio en un teléfono** que comparte el
-catálogo y las fotos con todo el equipo. Fuera de alcance por ahora: respuestas a clientes, CRM y agenda de citas
-(ver §10, hoja de ruta).
+catálogo y las fotos con todo el equipo y rehace solo el catálogo en PDF. Atender a los clientes por WhatsApp, el CRM y las
+citas son de **Órbita**, otro proyecto del dueño que lee los datos de este servidor.
 
 ## 2. Requisitos
 
@@ -167,36 +154,36 @@ catálogo y las fotos con todo el equipo. Fuera de alcance por ahora: respuestas
 | RF1 | Al primer uso pedir **nombre** y **celular** del vendedor (y opcionalmente horario); usarlos en las plantillas. Varios vendedores pueden usar la app, cada uno en su dispositivo. | ✅ |
 | RF2 | Entrada de **texto libre** con la información básica del vehículo; un botón genera todo. | ✅ |
 | RF3 | **Extraer** del texto: marca, modelo, versión, año (también «del 98», «año 92»), motor, transmisión, combustible, kilometraje, precio y precio anterior, matrícula y cero multas, procedencia, puertas, tracción, color, equipamiento, estado, negociable, recibe cambio, a toda prueba. | ✅ |
-| RF4 | **Investigar** datos reales del modelo en fuentes públicas y **autocompletar** los campos vacíos cuando el dato es inequívoco; mostrar cada dato con su **fuente** y permitir aplicarlo con un toque. | ✅ Wikipedia · ✅ Google (opcional, con clave) |
+| RF4 | **Investigar** datos reales del modelo en Wikipedia (es y en) y **autocompletar** los campos vacíos cuando el dato es inequívoco; mostrar cada dato con su **fuente** y permitir aplicarlo con un toque. (Google se quitó en la v0.22, decisión del dueño.) | ✅ |
 | RF5 | Detectar inconsistencias (año fuera del período de producción, motor que no existió para el modelo) y avisar. | ✅ |
-| RF6 | Generar **varias variantes de título** y **de descripción** basadas en las publicaciones que funcionaron. | ✅ 8 títulos + 5 condicionales · 12 descripciones |
+| RF6 | Generar **varias variantes de título** y **de descripción** basadas en las publicaciones que funcionaron. | ✅ 60 a 75 títulos según los datos, en 21 tipos (RF30) · 12 descripciones |
 | RF7 | El **teléfono nunca aparece limpio** (Facebook lo cambia por asteriscos): se separa con guiones, puntos, diagonales, mixto o emojis. | ✅ |
 | RF8 | Ubicación general fija: **Sector El Inca (Norte de Quito)**, sin dirección exacta (para que el cliente escriba). Editable en Ajustes. | ✅ |
 | RF9 | Todo **editable**: campos del vehículo, textos generados, beneficios ofrecidos. | ✅ |
 | RF10 | **Copiar** con un toque (título, descripción, precio). | ✅ |
 | RF11 | **Historial** de publicaciones guardadas para reutilizarlas. | ✅ |
 | RF12 | **Consulta por placa** (SRI): marca, modelo (con versión, motor, puertas y transmisión del modelo registrado), año, cilindraje, color, país, clase, matrícula y valores pendientes. Sin datos del propietario. Si el navegador no puede consultar el SRI, respaldo: abrir la consulta y **pegar** el resultado (JSON o texto). | ✅ |
-| RF13 | **Pegar lo copiado de Google** (sin API): se extraen motor, transmisión, tracción, potencia, torque, consumo, velocidades y pasajeros. | ✅ |
+| RF13 | Pegar lo copiado de Google. | ✖ quitado en v0.22 (sin servicios de Google) |
 | RF14 | **Corrección de errores de tipeo** del modelo («Alegro» → «Allegro») y nombres comerciales de Ecuador → artículo internacional (Allegro → Mazda 323). | ✅ |
-| RF15 | **Diagnóstico de la clave de Google** en Ajustes (modelos permitidos, prueba con y sin búsqueda, motivo exacto de cada error). | ✅ |
+| RF15 | Diagnóstico de la clave de Google. | ✖ quitado en v0.22 (sin servicios de Google) |
 | RF17 | **Historial de placas consultadas** (placa, resumen, datos y avisos del SRI) para crear otra publicación sin volver a consultar.  Desde v0.20.3 también las consultadas **solo por consultar** en «Consulta de placas» y en el catálogo (casilla «Guardar también todas las placas que consulto» en Historial y en la consulta, activada por defecto; `servicios/registroPlacas.ts`). | ✅ |
 | RF18 | **Motos**: marcas frecuentes, cilindraje en cc, clase «Moto» y redacción adecuada. | ✅ |
-| RF19 | **La placa manda**: con placa, los datos de identidad del SRI (marca, modelo, año, motor, color, procedencia, matrícula, clase) reemplazan lo escrito en el texto; se muestran las diferencias y se puede volver al texto. Wikipedia y Google investigan el modelo que registra el SRI. | ✅ |
+| RF19 | **La placa manda**: con placa, los datos de identidad del SRI (marca, modelo, año, motor, color, procedencia, matrícula, clase) reemplazan lo escrito en el texto; se muestran las diferencias y se puede volver al texto. Wikipedia investiga el modelo que registra el SRI. | ✅ |
 | RF20 | **Servidor de placas propio** (`servidor/`, Cloudflare Worker) para consulta automática desde cualquier navegador; solo datos del vehículo. | ✅ publicado: https://autopublicador-placas.tuprimercarro.workers.dev (cuenta Cloudflare propia del usuario, proyecto independiente de AutoLab) |
 | RF21 | **Etiquetas para Marketplace** (`dominio/marketplace.ts`): hasta 20 etiquetas de búsqueda sacadas de los datos (marca, modelo, año, tipo deducido del modelo, ciudad de la ubicación, transmisión, casillas y etiquetas propias), las 7 primeras recomendadas; se copian una a una tocándolas o todas juntas, siguen cada cambio en vivo y el historial también las copia. Nunca mencionan financiamiento. | ✅ |
 | RF22 | **Apariencia** (`servicios/tema.ts`, Ajustes): tema Automático (el del teléfono), Claro u Oscuro y letra Normal o Grande; se aplica al instante, sin destello al abrir (`index.html` lo aplica antes de cargar) y la barra del navegador acompaña. Contraste WCAG AA medido en todas las pantallas y en los dos temas (`pruebas/e2e/apariencia.cjs`). | ✅ |
 | RF23 | **Historial de trabajo** (`dominio/historial.ts`): buscar (placa, marca, modelo, año, color), estado de venta Disponible / Reservado / Vendido con filtro y conteo, «guardada hace…» y recordatorio de volver a subir a los 7 días, duplicar, eliminar con «Deshacer». Buscador de placas. | ✅ |
 | RF24 | **Mis respuestas rápidas** (Ajustes): el vendedor escribe las suyas con campos `{vehiculo}`, `{precio}`, `{telefono}`, `{nombre}`, `{ubicacion}`, `{horario}` que se llenan con el vehículo en pantalla. | ✅ |
-| RF25 | **Copia de seguridad** (`dominio/respaldo.ts`): copiar o descargar todo y restaurarlo en otro teléfono, navegador o en la app instalada (APK); al restaurar se suman las publicaciones y placas que falten, sin borrar nada. La clave de Google no viaja en el respaldo. | ✅ |
+| RF25 | **Copia de seguridad** (`dominio/respaldo.ts`): copiar o descargar todo y restaurarlo en otro teléfono, navegador o en la app instalada (APK); al restaurar se suman las publicaciones y placas que falten, sin borrar nada. | ✅ |
 | RF27 | **Consulta de placas** (página propia `/placas/`): ficha del SRI, verificación cruzada SRI ↔ ATM Guayaquil (marca, modelo, año), valores pendientes con desglose, historial de pagos y traspasos, impuesto ambiental, revisiones técnicas de ATM desde 2016, accesos a ANT/AMT/CTE (no se dejan leer desde otro sitio), informe para copiar/WhatsApp/imprimir, enlace `?placa=`, recientes y tema. | ✅ |
 | RF28 | **Catálogo para clientes** (página propia `/catalogo/`): lista «PLACA -> PRECIO» (también trae del historial las publicaciones con placa y precio) → datos oficiales SRI + ATM → filtros por precio, marca/modelo, año y «sin deudas» → PDF A4 con la marca del negocio (portada con índice, una ficha por vehículo: ficha técnica, valores pendientes del SRI, resumen del precio con «deudas aparte/incluidas», razones solo con hechos, foto opcional guardada en el teléfono, marca de agua) **idéntico a la vista previa**, enlaces tocables a WhatsApp y al SRI, y lista de texto para WhatsApp. El número sale del perfil guardado en el teléfono; el nombre del vendedor nunca aparece. En la app instalada el PDF se comparte con el menú de Android (GeneradorAPK: puente `compartirArchivo`). | ✅ |
 | RF29 | **Servidor propio** (`servidor-local/servidor.py`, Python + aiohttp, sin servicios de pago): mismas rutas que Cloudflare (`/consulta`, `/amt`, `/placa`) con SRI directo (respaldo Cloudflare si la red lo filtra), ATM y **AMT Quito** (solo responde desde Ecuador); catálogo y **fotos** en SQLite + carpetas; **tiempo real** por WebSocket; clave de acceso; también sirve la app en la red Wi-Fi. La app lo usa si está configurado (`ap.servidor`); si no, todo sigue en el teléfono (`catalogo/repositorio.ts`: misma interfaz local/servidor). Migrar = cambiar la dirección. Guía: `servidor-local/LEEME.md`. Ideas: `RECOMENDACIONES.md`. | ✅ |
-| RF30 | **Títulos por tipo** (`GRUPOS_TITULO` en `plantillas.ts`): Nuevo precio, Vendo, Vendo o cambio, Oportunidad, Remate, Llévate, Buen precio, Se vende ya, De contado, Papeles y confianza, Equipado, Pregunta, Directo, Lo destacado y, desde la v0.40, Con ventajas, Llama la atención, Listo para rodar, Precio al frente, Año primero, Ideal para… y Estrena (≈70–75 en 21 tipos). Las ventajas (`ventajas()`) salen solo de los datos y de lo que el vendedor escribió en las notas. **⭐ Recomendados** (`recomendar()`): 6 de tipos distintos con su motivo; es la pestaña que se abre la primera vez. **Todos llevan el precio y el número** (el recorte quita lo opcional, nunca vehículo, precio ni teléfono); pestañas por tipo en la app. | ✅ |
+| RF30 | **Títulos por tipo** (`GRUPOS_TITULO` en `plantillas.ts`): Nuevo precio, Vendo, Vendo o cambio, Oportunidad, Remate, Llévate, Buen precio, Se vende ya, De contado, Papeles y confianza, Equipado, Pregunta, Directo, Lo destacado y, desde la v0.40, Con ventajas, Llama la atención, Listo para rodar, Precio al frente, Año primero, Ideal para… y Estrena (60 a 75 según los datos, en 21 tipos). Las ventajas (`ventajas()`) salen solo de los datos y de lo que el vendedor escribió en las notas. **⭐ Recomendados** (`recomendar()`): 6 de tipos distintos con su motivo; es la pestaña que se abre la primera vez. **Todos llevan el precio y el número** (el recorte quita lo opcional, nunca vehículo, precio ni teléfono); pestañas por tipo en la app. | ✅ |
 | RF32 | **PDF del catálogo impecable y al instante** (v0.26–v0.30): «Catálogo general» o «Para un cliente»; nombre del archivo con el cliente y la fecha, sin tildes; solo el sector del patio; WhatsApp de cada ficha con el vehículo y la placa ya escritos; ninguna hoja se desborda; hojas preparadas por adelantado y guardadas (IndexedDB); compartir en menos de 1 s con todo listo. Detalle técnico en §0. | ✅ |
-| RF34 | **Vehículo entero y centrado en cada foto** (v0.31): encuadre automático en el servidor (YOLOX-tiny, local, sin servicios externos) para miniaturas, vista previa y PDF, con ajuste manual por foto que manda sobre el automático. Detalle en §0, paso 2b. | ✅ |
-| RF35 | **Fotos que llegan solas** (v0.35, `servidor-local/entrada.py`): quien toma las fotos las deja en una carpeta compartida con el servidor (Syncthing, cifrado y desde cualquier lugar), una carpeta por vehículo con la placa en el nombre. El servidor las ve llegar (cada 15 s, solo las que terminaron de copiarse), crea el vehículo si no existe (sin precio: la app lo avisa; sus datos oficiales se consultan enseguida), quita la ubicación GPS, no duplica (misma foto con otro nombre, reinicios) y no resucita lo quitado. Lo que no pudo entrar se ve con el motivo en «Fotos automáticas». La carpeta nunca se modifica. | ✅ servidor y pruebas · ○ falta enlazar el equipo real del dueño (Syncthing) |
+| RF34 | **Vehículo entero y centrado en cada foto** (v0.31): encuadre automático en el servidor (YOLOX-tiny, local, sin servicios externos) para miniaturas, vista previa y PDF. Solo automático desde la v0.33 (decisión del dueño). Detalle en §0, paso 2b. | ✅ |
+| RF35 | **Fotos que llegan solas** (v0.35, `servidor-local/entrada.py`): quien toma las fotos las deja en una carpeta compartida con el servidor (Syncthing, cifrado y desde cualquier lugar), una carpeta por vehículo con la placa en el nombre. El servidor las ve llegar (cada 15 s, solo las que terminaron de copiarse), crea el vehículo si no existe (sin precio: la app lo avisa; sus datos oficiales se consultan enseguida), quita la ubicación GPS, no duplica (misma foto con otro nombre, reinicios) y no resucita lo quitado. Lo que no pudo entrar se ve con el motivo en «Fotos automáticas». La carpeta nunca se modifica. | ✅ en uso: el celular del dueño, enlazado desde el 2026-12-20 |
 | RF43 | **Carpeta sin placa en el nombre** (v0.44, `servidor-local/placas_foto.py` + `entrada.py`): la placa se **lee en las fotos** con dos modelos ONNX pequeños con licencia MIT (detector YOLOv9-tiny 384 de open-image-models, entrenado sobre YOLOv9, cuyo código original es GPL: sin efecto para uso interno; lector CCT-S de fast-plate-ocr; 13 MB, numpy + Pillow + ONNX Runtime) y se da por buena solo si la misma placa sale en **2 fotos o más**, le gana a cualquier otra y **todas** las fotos de la carpeta ya se leyeron; de cada foto cuenta solo la placa más grande (≥ 1,5 ‰ de la foto) con todos sus caracteres seguros (≥ 0,9; desde 0.50.1, una lectura segura se confirma con otra de 0,8 o más, RC-39). Si la carpeta queda esperando, el catálogo lo avisa a la vista con el motivo. Medido con las 428 fotos reales de los 35 vehículos (2026-12-20): 32 bien, 0 mal, 3 sin decidir (2 motos, 1 sin placa visible); 25 000 carpetas al azar de 2 a 12 fotos: 0 equivocadas. Decidida, las fotos que esperaban entran en el orden en que se tomaron. Con un espacio («Kia Rio 5800») el nombre no se toma como placa (RIO5800) sin que las fotos lo confirmen. **Precio en el nombre** («8500», «$8.500», «8500 usd»; nunca el año ni los números de la placa; ambiguo → nada): al crear el vehículo o si no tenía precio, nunca pisa uno puesto. Sin precio, la app muestra **«Precio pendiente»** (lista y PDF, nunca «$0») y el aviso de datos importantes se abre al entrar al catálogo. Sin los modelos, todo como antes. | ✅ servidor, app y pruebas · ○ enlazar el Xiaomi 12 Pro del dueño (Syncthing) |
-| RF44 | **Fotos con precio en el servidor** (v0.45, pedido de Órbita autorizado por el dueño): la app prepara la foto con precio de cada disponible (`src/catalogo/fotosConPrecio.ts`, el mismo dibujo, almacén y huella de antes): en «General» todas; **en segundo plano** (5 s después de abrir, en ratos libres del teléfono) solo las que le faltan al servidor (si ya las tiene, no dibuja nada), y la sube (`PUT /fotos/{placa}/tarjeta`, JPEG ≤ 3 MB con `X-Huella`, `X-Precio` y `X-Foto`). El servidor guarda **una por vehículo** (fuera de la carpeta de datos, como las reducidas) y solo la acepta, anuncia (`tarjetas` en `/catalogo` y `/catalogo/cambios`) y entrega (`GET /fotos/{placa}/tarjeta-{archivo}.jpg`, pública, con `?lado=`) si está **vigente**: el vehículo disponible, con ese precio y dibujada sobre su foto principal de ahora. Al cambiar precio, estado o foto principal (borrada o reordenada) la vieja deja de existir al instante (404) y la app abierta rehace y sube solo esa. Lo que no llega (sin señal, servidor reiniciándose) se reintenta solo al minuto, y cada 10 minutos se comprueba que el servidor siga teniéndolas todas. Necesita una app abierta en algún teléfono para dibujar la nueva; mientras tanto Órbita usa la foto normal. | ✅ |
+| RF44 | **Fotos con precio en el servidor** (v0.45, pedido de Órbita autorizado por el dueño): la app —desde la v0.53 abierta por el propio servidor, RF49— prepara la foto con precio de cada disponible (`src/catalogo/fotosConPrecio.ts`, el mismo dibujo, almacén y huella de antes): en «General» todas; **en segundo plano** (5 s después de abrir, en ratos libres del teléfono) solo las que le faltan al servidor (si ya las tiene, no dibuja nada), y la sube (`PUT /fotos/{placa}/tarjeta`, JPEG ≤ 3 MB con `X-Huella`, `X-Precio` y `X-Foto`). El servidor guarda **una por vehículo** (fuera de la carpeta de datos, como las reducidas) y solo la acepta, anuncia (`tarjetas` en `/catalogo` y `/catalogo/cambios`) y entrega (`GET /fotos/{placa}/tarjeta-{archivo}.jpg`, pública, con `?lado=`) si está **vigente**: el vehículo disponible, con ese precio y dibujada sobre su foto principal de ahora. Al cambiar precio, estado o foto principal (borrada o reordenada) la vieja deja de existir al instante (404) y la app abierta rehace y sube solo esa. Lo que no llega (sin señal, servidor reiniciándose) se reintenta solo al minuto, y cada 10 minutos se comprueba que el servidor siga teniéndolas todas. Necesita una app abierta en algún teléfono para dibujar la nueva; mientras tanto Órbita usa la foto normal. | ✅ |
 | RF47 | **«Se les puede decir a los clientes que se vendió»** (v0.51, pedido del dueño para Órbita): casillero debajo de «Estado», solo en un vehículo **Vendido**; nace sin marcar y se guarda al instante. De lo que no está disponible Órbita dice «reservado», y solo con `decirVendido: true` puede decir que se vendió. El dato sale en cada vehículo de `GET /catalogo` y `GET /catalogo/cambios`, siempre `true` o `false`; marcarlo sube «hasta» y queda en el historial y la bitácora. Vuelve a `false` si el vehículo deja de estar vendido: lo aplican la app (`seDiceVendido`) y el servidor (`con_decir_vendido`), y lo guardado antes vale `false`. Lo marcan los mismos que pueden poner Vendido. Una app anterior no lo pierde; con un servidor anterior al contrato 12 el cambio espera en el teléfono y lo dice junto al casillero. No toca el PDF, las fotos con precio, las publicaciones ni los indicadores. | ✅ |
 | RF48 | **Un reservado ya no se ofrece** (v0.52, pedido del dueño: «ya no lo puedo vender a nadie más»). Se trata como un vendido en todo lo que se muestra, se comparte o se sugiere: no sale en la lista del catálogo, el PDF, la lista para WhatsApp, «Del catálogo, por publicar», los avisos de datos por completar ni «Traer del historial», y no se puede marcar para compartir. Una sola regla en la app, `seOfrece()` (`inventario.ts`): solo lo disponible. El casillero «Mostrar reservados y vendidos» lo encuentra, y su ficha abierta no se cierra al marcarlo. **No pierde nada:** si la reserva se cae y pasa a Disponible, vuelve solo a todo, también a su lugar en la selección. En los indicadores sigue como reservado (no es una venta). A Órbita le llega todo igual: estado, datos, fotos y su ficha en PDF. | ✅ |
 | RF49 | **El servidor rehace solo el catálogo en PDF, las fichas y las fotos con precio** (v0.53, FOT-40, pedido del dueño: «eso debe hacerlo el servidor»). Al cambiar algo que se ve (precio, estado, foto principal, color, modelo, lo que debe, los datos del negocio), espera 45 s por si hay más cambios y abre en el propio S7, en un **navegador sin ventana**, la misma página que ya los armaba (`ParaOrbita.tsx`): ningún dibujo se repite. Solo rehace las piezas que cambiaron; cada mañana a las 5:00 pone la fecha del día, y al terminar la actualización diaria, las fechas de consulta. **Cuidados** (`servidor-local/dibujante.py`): uno a la vez y nunca mientras se preparan fotos, prioridad mínima, solo con 1 GB de memoria libre y sin calor, se corta si baja de 250 MB, si no avanza o a los 15 min, y se cierra siempre al terminar. **Sin la clave de administrador:** usa su clave de vendedor «PC catálogo» (la crea el servidor, permisos 600, fuera de la base y de las copias); quitarle el acceso en «Vendedores» lo apaga y se vuelve a encender en «Fotos automáticas». **Si falla:** queda lo anterior, se reintenta (1, 3, 10 y 30 min) y, al tercer fallo, se avisa con el motivo en AutoPublicador y en el catálogo, y la app abierta toma el relevo. Mientras el servidor se encarga, la app no dibuja ni sube nada. El navegador lo prepara `autopublicador dibujante`; sin él todo sigue como antes. | ✅ |
@@ -227,23 +214,21 @@ flowchart LR
   U[Vendedor<br/>celular o PC] -->|texto libre| A[Analizador<br/>dominio/analizador.ts]
   A -->|campos + origen «texto»| F[Formulario editable]
   A --> W[Wikipedia ES/EN<br/>servicios/investigador.ts]
-  A -->|si hay clave| G[Google vía Gemini<br/>con búsqueda de Google]
   W -->|hallazgos con fuente| F
-  G -->|hallazgos con fuente| F
   F --> P[Plantillas<br/>dominio/plantillas.ts]
   PERFIL[Perfil y ajustes<br/>localStorage] --> P
-  P -->|8 títulos · 6 descripciones| R[Resultados<br/>copiar / editar / guardar]
+  P -->|títulos por tipo · descripciones| R[Resultados<br/>copiar / editar / guardar]
   R --> H[Historial<br/>localStorage]
 ```
 
 | Capa | Archivos | Responsabilidad |
 |---|---|---|
 | Dominio (puro, probado) | `src/dominio/tipos.ts`, `catalogo.ts`, `analizador.ts`, `telefono.ts`, `plantillas.ts` | Entender el texto, formatear el teléfono, redactar las variantes |
-| Servicios | `src/servicios/wikitexto.ts` (lectura de fichas), `investigador.ts` (Wikipedia + Google), `almacen.ts` (localStorage, copiar) | Datos externos y persistencia |
+| Servicios | `src/servicios/wikitexto.ts` (lectura de fichas), `investigador.ts` (Wikipedia), `placa.ts` (SRI, impuesto ambiental), `sincronizar.ts` (un solo dato en todo el sistema), `servidorPropio.ts` (servidor del negocio), `almacen.ts` (localStorage, copiar) | Datos externos y persistencia |
 | Interfaz (React) | `src/App.tsx`, `src/componentes/*.tsx`, `src/index.css` | Flujo en 4 pasos, ajustes, historial |
 | Servidor | `servidor/src/index.js`, `servidor/wrangler.toml` | `/placa/X`: SRI para la app · `/consulta/X`: SRI + ATM Guayaquil para la página de placas (CORS solo para zeuspyec.github.io, sin datos personales, caché 6 h, `?nuevo=1` la salta) |
 | Consulta de placas | `placas/index.html`, `src/placas/*` | Segunda página del mismo sitio: informe completo de una placa |
-| Catálogo y PDF | `catalogo/index.html`, `src/catalogo/*`: `Catalogo.tsx` (pantalla), `Hojas.tsx` (hojas A4), `pdf.ts` (dibujo, huella, caché, armado), `FotoServidor.tsx`, `codificar.worker.ts`, `repositorio.ts` (misma interfaz local o servidor, cola sin conexión), `inventario.ts` (fichas, filtros, cuentas), `marca.ts` (contacto del negocio) | Tercera página: inventario compartido y PDF para clientes |
+| Catálogo y PDF | `catalogo/index.html`, `src/catalogo/*`: `Catalogo.tsx` (pantalla), `Hojas.tsx` (hojas A4), `pdf.ts` (dibujo, huella, caché, armado), `FotoServidor.tsx`, `codificar.worker.ts`, `repositorio.ts` (misma interfaz local o servidor, cola sin conexión), `inventario.ts` (fichas, filtros, cuentas), `marca.ts` (contacto del negocio), `fotosConPrecio.ts` y `tarjeta.ts` (fotos con precio), `ParaOrbita.tsx` (PDF para Órbita), `Equipo.tsx` (vendedores e ingresos), `Datos.tsx` (indicadores) | Tercera página: inventario compartido y PDF para clientes |
 | Servidor del negocio | `servidor-local/servidor.py` (API, SQLite, fotos, tiempo real), `admin.py` (panel), `respaldos.py` (puntos y copias), `datos.py` (bitácora e indicadores), `encuadre.py` (vehículo de cada foto), `dibujante.py` (abre la app sin ventana para que rehaga el catálogo en PDF, v0.53), `procesado.py` (fotos para Marketplace: cadena de pasos), `cache_fotos.py` (resultados guardados de cada etapa y biblioteca de fotos finales, v0.38), `entrada.py` (fotos desde la carpeta compartida), `tareas.py` (vigilante de las cuatro tareas de fondo, v0.38), `pruebas.py` (todas las pruebas, sin saltos en silencio), `comun.py` (lo que usan varios: sumas de archivos, memoria del equipo, IP permitidas, respuestas JSON) | Corre en el teléfono (Termux) o en una PC |
 | Teléfono-servidor | `servidor-local/android/autopublicador` (comando: instalar, vigilantes, actualizar, revisar, respaldos, túnel, Tailscale), `arranque.sh`, `instalar.sh` | Encendido 24/7 con arranque automático (guía: `servidor-local/android/LEEME.md`) |
 | Puerta pública | `servidor/src/puerta.js` (Worker) | Dirección fija https; reenvía solo las rutas de la app por el túnel del teléfono |
@@ -285,9 +270,8 @@ TECHO + PANTALLA») + emojis 🔥💥✅💯🚗.
 4. Cierre: 📍 ubicación general (Sector El Inca, Norte de Quito), ⏰ horario, 👨‍💼 nombre «Vendedor Autorizado
    💯», 📲 teléfono, «pide tu cita a nombre de…».
 
-**Plantillas implementadas** (`plantillas.ts`): títulos `gancho-cambio`, `full-equipo`, `oportunidad`,
-`explosion`, `directo`, `recibo-auto`, `traspaso`, `equipado`; descripciones `completa`, `contacto-primero`,
-`descuento`, `corta`, `ficha` (nueva, técnica) y `conversacional` (nueva, cercana).
+**Plantillas implementadas** (`plantillas.ts`): nacieron 8 títulos y 6 descripciones; hoy son 60 a 75 títulos según los datos, en 21 tipos (`GRUPOS_TITULO`, RF30), 12 descripciones y la
+feria (RF38). Los identificadores de los primeros siguen iguales (`gancho-cambio`, `full-equipo`, `oportunidad`, `directo`…): el historial los recuerda.
 
 **Estudio de Marketplace Ecuador (2026-12-20, ~40 publicaciones públicas de carros, camionetas y motos en Quito, Guayaquil,
 Cuenca y Azogues):** «VENDO FLAMANTE…» es lo más repetido; el modelo y el año van al inicio («ACCENT 2016 VENDO O CAMBIO PRECIO
@@ -304,19 +288,13 @@ sequenceDiagram
   actor V as Vendedor
   participant App
   participant Wiki as Wikipedia
-  participant Ggl as Google (Gemini)
   V->>App: Primer uso: nombre, celular, estilo del número, horario
   V->>App: Texto: «Peugeot 206 XT 1.6 2008 techo pantalla $4990…»
   App->>App: Analiza el texto → campos (origen «texto»)
-  par Investigación en paralelo
-    App->>Wiki: Ficha del modelo (ES e EN)
-    Wiki-->>App: Carrocería, tracción, transmisión, motores, período…
-  and
-    App->>Ggl: Ficha de esa versión y año (solo si hay clave)
-    Ggl-->>App: JSON + páginas consultadas
-  end
+  App->>Wiki: Ficha del modelo (ES e EN)
+  Wiki-->>App: Carrocería, tracción, transmisión, motores, período…
   App->>App: Autocompleta campos vacíos con dato único; avisa inconsistencias
-  App-->>V: 8 títulos + 6 descripciones (teléfono separado)
+  App-->>V: Títulos por tipo y descripciones (teléfono separado)
   V->>App: Corrige campos / aplica datos / edita texto
   V->>App: Copiar título, descripción y precio → pega en Marketplace
   V->>App: Guardar en historial
@@ -330,7 +308,7 @@ sequenceDiagram
 - **Nada inventado:** las plantillas solo escriben líneas con datos presentes. La investigación solo
   autocompleta un campo **vacío** cuando hay **una sola opción** (p. ej., tracción delantera); si hay varias
   (manual/automática), decide el vendedor con un toque. Cada dato lleva su fuente y un enlace.
-- **Origen de cada campo** visible: «de tu texto», «Wikipedia», «Google», «editado».
+- **Origen de cada campo** visible: «de tu texto», «SRI», «revisión técnica (AMT)», «Wikipedia», «editado», «catálogo».
 - **Ubicación:** solo la general (Sector El Inca, Norte de Quito).
 - **Catálogo:** marcas/modelos frecuentes en Ecuador; si solo se escribe el modelo se deduce la marca más común
   («Vitara» → Chevrolet). Modelos que son palabras comunes («uno», «premio», «río») solo se aceptan con la marca.
@@ -365,10 +343,8 @@ sequenceDiagram
 | Wikipedia (es) | Fabricante, período de producción por país, tipo, carrocerías, tracción, transmisiones, peso, largo, resumen | Gratis, sin clave. Cabecera `Api-User-Agent` (Wikipedia responde 429 sin identificación) |
 | Wikipedia (en) | Lista de motores (cilindradas) y combustible (gasolina/diésel) | Igual |
 | SRI por placa (`BaseVehiculo/obtenerPorNumeroPlacaOPorNumeroCampvOPorNumeroCpn` + `ConsultaRubros/obtenerPorCodigoVehiculo`, los mismos de ECPlacas) | Datos oficiales del vehículo y su matrícula | Gratis. Si el navegador no puede consultarlo (CORS o servicio caído), el vendedor abre el enlace de datos y pega el resultado |
-| Google vía Gemini (modelo elegido de la lista real de la clave; herramienta `google_search`) | Datos de la versión y año exactos en Ecuador con las páginas consultadas. Si el plan no permite la búsqueda (error 429, cuota 0 en proyectos gratuitos), usa el modelo **sin búsqueda** y lo marca «verificar» | Clave de Google AI Studio en Ajustes (solo en el navegador). Botón «Probar clave» |
-| Texto copiado de Google | Lo que el vendedor copia de la búsqueda (sin API ni clave) | Gratis |
 
-**Fuentes descartadas:** el servicio de la ANT en axiscloud responde «ALLOW_DOMAIN NO AUTORIZADO» a otros sitios; saltarse ese bloqueo sería suplantar a otro sitio, por eso no se usa. Leer los resultados de Google directamente desde la app no es posible (Google y el navegador lo bloquean); la alternativa es «pegar lo copiado». Datos del propietario: nunca se usan.
+**Fuentes descartadas:** el servicio de la ANT en axiscloud responde «ALLOW_DOMAIN NO AUTORIZADO» a otros sitios; saltarse ese bloqueo sería suplantar a otro sitio, por eso no se usa. Google y Gemini se quitaron en la v0.22 (decisión del dueño). Datos del propietario: nunca se usan.
 
 La lectura de fichas (`wikitexto.ts`) respeta el anidamiento de `{{…}}` y `[[…]]`, resuelve enlaces antes que
 plantillas, convierte `{{ubl|…}}`, `{{convert|…}}`/`{{convertir|…}}` y `&nbsp;` (casos reales que fallaban).
@@ -379,9 +355,9 @@ plantillas, convierte `{{ubl|…}}`, `{{convert|…}}`/`{{convertir|…}}` y `&n
   comprobaciones que declara (`comprobar('nombre', cantidad)`) y cada una dio `true`. Cero comprobaciones, menos o más de las previstas, un dato ausente,
   una omisión o una interrupción es INCONCLUSO, y eso detiene la batería igual que un fallo. Para «todos cumplen» se usa `todas(lista, f)`, que no acepta una
   lista vacía. Al agregar o quitar una comprobación hay que cambiar la cantidad. Una prueba nueva que no esté en `verificar.mjs` también detiene la batería.
-- `npm run verificar` — lo que corre antes de cada subida: el propio criterio, tipos, pruebas de la app (500 en la v0.38) y del servidor (191), servidor del
-  teléfono, panel, respaldos, comandos del teléfono y restaurar/importar con datos de prueba. Con `-- --completa`, además las 25 de punta a punta y el monitor
-  (~25 min). Lo que dijo cada paso queda en `pruebas/e2e/salida/bateria`.
+- `npm run verificar` — lo que corre antes de cada subida: el propio criterio, tipos, pruebas de la app (645 en la v0.53) y del servidor (257), servidor del
+  teléfono, panel, respaldos, comandos del teléfono y restaurar/importar/actualizar con datos de prueba (21). Con `-- --completa`, además compila y corre las 29 de punta a punta y el monitor: 37 pasos,
+  35 a 40 min según la memoria libre de la PC. Lo que dijo cada paso queda en `pruebas/e2e/salida/bateria`.
 - **La batería completa se corre en PRIMER PLANO y se retoma si se corta** (regla del dueño, 2026-12-20: «la anotas como algo que siempre nos pasa … para
   no tener nunca más esos inconvenientes de memoria»). En cada versión, de la 0.43 a la 0.45, el sistema detuvo la batería larga corrida en segundo plano
   porque la PC se quedaba con poca memoria (otras ventanas abiertas): no era una falla de las pruebas, pero obligaba a empezar de cero. Ahora cada paso
@@ -391,10 +367,10 @@ plantillas, convierte `{{ubl|…}}`, `{{convert|…}}`/`{{convertir|…}}` y `&n
 - **Monitor independiente** de agregar y quitar vehículos: [pruebas/auditoria/LEEME.md](pruebas/auditoria/LEEME.md).
 - `npm test` — pruebas unitarias (analizador con los casos de las publicaciones reales, teléfono, plantillas, fichas
   de Wikipedia, catálogo, PDF, pendientes, sincronización…).
-- `npm run test:integracion` — 3 pruebas contra Wikipedia real (Peugeot 206, año fuera de producción, Chevrolet
-  Vitara → Suzuki Vitara).
+- `npm run test:integracion` — 8 pruebas contra Wikipedia real (Peugeot 206, año fuera de producción, Chevrolet
+  Vitara → Suzuki Vitara…).
 - E2E en `pruebas/e2e/*.cjs` (Chrome real a 390 px): `placas`, `apariencia`, `tiempo-real`, `etiquetas`, `etiquetas-fb`, `sugerencias`, `deuda`, `lote` y `puerta` (estas dos, aparte: `verificar.mjs` dice por qué), `carpeta`,
-  `fotos-guardadas`, `fotos-subiendo`, `catalogo-lento`, `catalogo-recarga`… La lista que corre siempre está en `pruebas/verificar.mjs` (`npm run verificar -- --completa`).
+  `fotos-guardadas`, `fotos-subiendo`, `catalogo-lento`, `catalogo-recarga`, `forzado`, `feria`, `roles`, `tarjetas`, `pdfs`, `dibujante`, `ficha-catalogo`… La lista que corre siempre está en `pruebas/verificar.mjs` (`npm run verificar -- --completa`).
   **`catalogo-servidor`, `amt-app` y `placas` consultan la AMT de verdad, que solo atiende de lunes a viernes de 7:00 a 22:00:** fuera de ese horario responde 403
   y las tres fallan sin que haya un defecto. No se dan por buenas: se repiten dentro del horario.
   El desbordamiento se mide con `max(scrollWidth, innerWidth) <= 391`: en modo celular Chrome agranda `innerWidth` si algo se sale.
@@ -477,15 +453,13 @@ vale para los demás proyectos (índice general: `Documentos\ProyectoGeneral\PRO
 > Lista completa y priorizada de 100 funcionalidades con el servidor propio: [RECOMENDACIONES.md](RECOMENDACIONES.md).
 
 > **Desde v0.22:** auditoría, diagnóstico, plan por fases, escenarios y 25 criterios de aceptación en
-> [docs/AUDITORIA-Y-PLAN.md](docs/AUDITORIA-Y-PLAN.md); 196 mejoras con estado en [docs/MEJORAS.md](docs/MEJORAS.md).
+> [docs/AUDITORIA-Y-PLAN.md](docs/AUDITORIA-Y-PLAN.md); 252 mejoras con estado en [docs/MEJORAS.md](docs/MEJORAS.md).
 > Sin servicios de Google (decisión del dueño): todo lo compartido vive en el servidor propio.
 
 1. ✔ **Sin conexión (fase B, v0.23):** cola persistente de cambios, sincronización incremental y conflictos visibles (nunca gana el último).
 2. ✔ **Fotos por vendedor (fase C, v0.24):** repertorio compartido y selección propia de cada vendedor, con procedencia.
-3. **CRM:** clientes interesados por publicación, estados (nuevo, contactado, cita, vendido), **agenda de
-   citas** y recordatorios; entrada en texto libre que el sistema organiza solo («mañana 10am viene Juan a ver
-   el Vitara» → cita).
-4. **Respuestas rápidas** a mensajes de Marketplace con los datos de cada vehículo.
+3. **CRM y agenda de citas:** los lleva Órbita (otro proyecto), con los datos de este servidor.
+4. ✔ **Respuestas rápidas** con los datos de cada vehículo (RF16 y RF24); contestar solo por WhatsApp es de Órbita.
 5. **Precio sugerido** comparando publicaciones similares.
 6. ✔ **Identidad del PDF en todas las apps (fase D, v0.23):** azul marino y amarillo, con una sola paleta compartida.
 7. **Copia de respaldo fuera del teléfono (fase F)**, cifrada. Pendiente: el dueño decide el destino.

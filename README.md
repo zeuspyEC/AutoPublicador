@@ -17,14 +17,14 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
 1. La primera vez pide tu nombre y tu celular (el número sale con separadores para que Facebook no lo oculte).
 2. Escribe el vehículo como hablas: `Toyota Corolla 1.8 2015 automático 98000 km matrícula 2026 $13900 negociable`.
    Con la placa, los datos oficiales del SRI mandan sobre el texto.
-3. Toca **Generar publicación**: ≈45 títulos en 14 tipos (todos con precio y número), 12 descripciones, etiquetas
+3. Toca **Generar publicación**: entre 60 y 75 títulos según los datos, en 21 tipos (todos con precio y número), 12 descripciones, etiquetas
    para Marketplace y respuestas rápidas. Los títulos van en su propia caja (se recorren sin mover la página). Corrige
    lo que quieras: todo se actualiza en vivo. **Copiar** y pegar (con negritas que Facebook conserva, si quieres).
 4. **General** (pestaña): una sola publicación con **todos** los disponibles del catálogo, la **feria de carros** (por
    defecto) o la **feria de motos**: títulos de feria, la lista «modelo · motor · año ➜ precio» y la invitación a
    escribirte por el catálogo completo. **Fotos con precio**: la foto principal de cada uno con el marco de Tu Primer
    Carro, el precio y tu número: se preparan solas, quedan guardadas (solo se rehacen las que cambian) y se descargan
-   todas, cada una aparte.
+   todas en un solo `.zip`.
 
 **2. [Consulta de placas](https://zeuspyec.github.io/AutoPublicador/placas/)**
 1. Escribe la placa (`PBA1234`, motos `IA123B`).
@@ -50,6 +50,8 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
    *Grabado de la app real compilada con un servidor de prueba y datos inventados (placas que no existen, fotos ilustradas).*
 4. Con el servidor del negocio, **sin señal se sigue trabajando**: lo cambiado queda «por subir» y se envía solo al volver;
    si otro teléfono cambió lo mismo, eliges dato por dato. Lo quitado del catálogo queda 30 días en «Quitados».
+5. Un vehículo **reservado o vendido** deja de ofrecerse en todo (lista, PDF, WhatsApp, sugerencias) y vuelve solo si lo
+   pones en «Disponible». Se encuentran con «Mostrar reservados y vendidos».
 
 ## Servidor propio (opcional)
 
@@ -60,6 +62,10 @@ real** entre todos los teléfonos del equipo y las consultas incluyen la AMT de 
 compartido sin configurar nada. Desde v0.43 cada **vendedor** tiene su propio enlace, que el administrador crea y revoca en
 el catálogo («Vendedores»): agrega vehículos y fotos, cambia precios y marca reservado o vendido; lo demás (quitar, datos,
 cómo ingresó cada vehículo y los pagos a dueños) es solo del administrador.
+
+**Se mantiene solo.** Las fotos que llegan a una carpeta compartida entran al catálogo leyendo la placa, y cuando cambia un
+precio, un estado o una foto el propio teléfono rehace el **catálogo en PDF**, las **fichas** y las **fotos con precio**
+(unos 30 s por cambio), sin que nadie abra la app. De ahí los toma la app con la que el negocio atiende por WhatsApp.
 
 | Pasar lo de cada teléfono al servidor (sin duplicar) y revisar duplicados | Respaldos y recuperación (panel del servidor) |
 |---|---|
@@ -84,6 +90,7 @@ flowchart LR
     Srv["servidor-local/servidor.py<br/>catálogo SQLite · fotos · tiempo real"]
     Panel["Panel de administración<br/>solo por Tailscale"]
     Resp["Respaldos y puntos de restauración"]
+    Nav["dibujante.py<br/>abre la app sin ventana y rehace<br/>PDF, fichas y fotos con precio"]
   end
   Fuentes["Fuentes oficiales<br/>SRI · ATM · AMT Quito"]
   Pages -->|carga la app| App
@@ -93,6 +100,7 @@ flowchart LR
   Srv --> Fuentes
   Puerta --> Fuentes
   Srv --- Resp
+  Srv --- Nav
   Panel --- Srv
   Pages -.->|"version.txt: se actualiza solo"| Srv
 ```

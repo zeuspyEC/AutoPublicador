@@ -1,7 +1,9 @@
-# Datos, auditoría e indicadores — v0.25.0 (2026-12-03)
+# Datos, auditoría e indicadores (desde la v0.25.0, 2026-12-03)
 
-> Vigente en v0.38.0 (comprobado el 2026-12-11: `datos.py`, `uso.ts` y `Datos.tsx` no cambian desde el 2026-12-05): desde la v0.25 no cambió qué se guarda. El evento `pdf-generado` sigue anotando
-> vehículos, hojas, si lleva hoja de fotos, cómo se entregó (compartido, descargado, app) y los MB.
+> Vigente en v0.53.1 (comprobado el 2026-12-24 contra `datos.py`, `uso.ts` y `Datos.tsx`). Lo que se sumó desde la v0.25: los errores que ve la persona en la app (`error`, v0.39);
+> **quién** hizo cada cosa, «Administrador» o el nombre del vendedor (`usuario`, v0.43); los datos de ingreso y los vendedores creados o revocados (`ingreso`, `vendedor`, v0.43);
+> las fotos con precio (`tarjeta`, v0.45) y los datos del negocio (`negocio`, v0.46). Desde los roles, esta pantalla y las descargas son **solo del administrador**.
+> El evento `pdf-generado` anota vehículos, hojas, si lleva hoja de fotos, cómo se entregó (compartido, descargado, app) y los MB.
 
 Todo lo que pasa en el catálogo y en las tres apps queda en una **bitácora permanente** con fecha y hora. De ella salen los
 indicadores del negocio, que se pueden ver en el teléfono y descargar para auditar en Excel.
@@ -21,7 +23,7 @@ indicadores del negocio, que se pueden ver en el teléfono y descargar para audi
 4. **Descargar Excel completo** entrega un libro con 10 hojas. Si necesitas una sola tabla, elígela y descárgala en CSV (se abre
    en Excel con las tildes bien) o en JSON (para otras herramientas).
 
-Cada descarga también queda en la bitácora: quién la pidió (el teléfono, de forma anónima), cuándo, en qué formato y de qué
+Cada descarga también queda en la bitácora: quién la pidió y desde qué teléfono, cuándo, en qué formato y de qué
 período.
 
 ## El libro de Excel
@@ -60,7 +62,7 @@ período.
 
 ## Las 100 ideas y las 34 elegidas
 
-**✔** = hecha en esta versión, de inicio a fin, con prueba. Se eligieron las que **dan datos confiables desde hoy**: lo que
+**✔** = hecha de inicio a fin, con prueba (34 en la v0.25; las posteriores dicen su versión) · **◐** = en parte. Se eligieron las que **dan datos confiables desde hoy**: lo que
 no se registra ahora ya no se puede medir después. Las que dependen de datos que todavía no se guardan (visitas de clientes,
 costos) o de servicios externos quedan para después.
 
@@ -86,17 +88,17 @@ costos) o de servicios externos quedan para después.
 | 16 | Auditoría de la auditoría: cada exportación queda registrada | ✔ |
 | 17 | Motivo al quitar un vehículo (vendido fuera, error, duplicado) | |
 | 18 | Motivo de cada rebaja (negociación, tiempo, competencia) | |
-| 19 | Nombre del vendedor por teléfono (hoy es anónimo a propósito) | |
+| 19 | Quién hizo cada cosa: administrador o nombre del vendedor (v0.43, con los roles) | ✔ |
 | 20 | Canal por el que llegó el cliente | |
 | 21 | Precio final real de la venta (distinto del publicado) | |
-| 22 | Costo de compra y gastos de cada vehículo (margen) | |
+| 22 | Costo de compra y gastos de cada vehículo (margen) | ◐ cómo ingresó y los montos, privados del administrador (v0.43, CAT-09); falta el margen |
 | 23 | Visitas y preguntas de clientes por vehículo | |
 | 24 | Dónde se publicó cada vehículo (Marketplace, grupos) y cuándo | |
 | 25 | Cuántas veces se envió cada vehículo en un PDF | |
 | 26 | Firma encadenada de la bitácora (cada fila con la huella de la anterior: detecta cambios a mano) | |
 | 27 | Copia de la bitácora fuera del teléfono | |
 | 28 | Duración de cada sesión en las apps | |
-| 29 | Errores de las apps (qué falló y dónde) | |
+| 29 | Errores de las apps: qué falló y dónde (v0.39, OBS-10) | ✔ |
 | 30 | Tiempo que tarda en generarse cada PDF | |
 
 ### B. Indicadores
@@ -176,7 +178,7 @@ costos) o de servicios externos quedan para después.
 | 91 | Informe semanal por WhatsApp | |
 | 92 | Alerta cuando una fuente oficial falla seguido | |
 | 93 | Alerta de inventario bajo | |
-| 94 | Modo «dueño» con más detalle que el de los vendedores | |
+| 94 | Modo «dueño» con más detalle que el de los vendedores (v0.43: esta pantalla es solo del administrador) | ✔ |
 | 95 | Panel de datos en la PC (panel de administración) | |
 | 96 | Búsqueda en la bitácora por placa, fecha o tipo | |
 | 97 | Comparar dos vehículos parecidos | |
@@ -186,7 +188,7 @@ costos) o de servicios externos quedan para después.
 
 ## Cómo se comprobó
 
-- **Servidor (`pruebas_datos.py`, 17 pruebas):**
+- **Servidor (`pruebas_datos.py`, 18 pruebas):**
   - antes y después de cada cambio;
   - lo quitado guarda cómo estaba;
   - reconstrucción una sola vez;

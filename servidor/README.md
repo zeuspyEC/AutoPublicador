@@ -16,7 +16,7 @@ GET /salud          →  { ok: true }
 
 ## Publicado
 
-`https://autopublicador-placas.tuprimercarro.workers.dev` (fijado en `src/servicios/placa.ts` → `SERVIDOR_PLACAS`).
+`https://autopublicador-placas.tuprimercarro.workers.dev` (fijado en `src/servicios/servidorPropio.ts` → `SERVIDOR_PLACAS`).
 
 Además de base y rubros consulta el historial de pagos (`consultaPagos/obtenerPorPlacaCampvCpn`, solo fecha/tipo/monto) y el plan
 excepcional, y prueba las placas antiguas con 0 (`PJT512` → `PJT0512`).
@@ -32,7 +32,7 @@ npx wrangler deploy     # publica y muestra la dirección: https://autopublicado
 ```
 
 Luego, en la app: **Ajustes → Servidor de placas**, pega la dirección, **Guardar** y **Probar servidor**.
-(O se fija como predeterminada en `src/servicios/placa.ts` → `SERVIDOR_PLACAS` para todos los usuarios.)
+(O se fija como predeterminada en `src/servicios/servidorPropio.ts` → `SERVIDOR_PLACAS` para todos los usuarios.)
 
 ## Probar en local
 

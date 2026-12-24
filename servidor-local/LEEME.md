@@ -36,7 +36,7 @@ En la red Wi-Fi:  http://192.168.x.x:8790/AutoPublicador/
 Clave de acceso:  (la de datos/clave.txt)
 ```
 
-En la app: **Catálogo → «Guardado en este teléfono» → Dirección y clave → Probar y conectar**. Luego, si ya tenías
+En la app: **Catálogo → «Solo en este teléfono» → «Clave del negocio»** (y en «Otra dirección de servidor», la de arriba) **→ Conectar**. Luego, si ya tenías
 vehículos en el teléfono, **«Pasar N de este teléfono al servidor»** (no borra nada del teléfono).
 
 ### Desde el teléfono
@@ -95,7 +95,7 @@ necesitan (la app lo dice) y las demás siguen; nunca se usa un método peor en 
 **Cuándo espera solo** (`freno` en `procesado.py`, se mira antes de cada foto): menos de 300 MB de disco, batería a 43 °C (sigue
 bajo 40 °C) o poca memoria libre (1 GB con los modelos de borrado, 400 MB sin ellos). La app dice por qué está en pausa.
 
-**Tareas de fondo** (`tareas.py`): fotos, encuadre, placas y carpeta corren cada una bajo un vigilante. Si una falla, termina sola o
+**Tareas de fondo** (`tareas.py`): fotos, encuadre, placas, carpeta y catálogo corren cada una bajo un vigilante. Si una falla, termina sola o
 se queda sin dar señales 15 minutos, se anota la causa (memoria, espacio, modelo, base, bloqueo, corte, inesperado), se avisa a la app y se
 vuelve a encender con esperas de 30 s a 10 min; **nunca hay dos a la vez**: si su hilo sigue ocupado no se enciende otra. Si el hilo no se
 suelta, el servidor se reinicia solo (y al apagarlo, el proceso se cierra igual a los 45 s) con salida 75, máximo 3 veces en 24 h y solo si lo cuida el vigilante del teléfono. Una falta de memoria, de

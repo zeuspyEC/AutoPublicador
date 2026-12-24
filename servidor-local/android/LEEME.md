@@ -106,7 +106,7 @@ el acceso: panel → «Llaves SSH» → «Quitar» (queda en el historial de ope
 autopublicador estado            direcciones de la app y del panel, clave de la app, conexiones
 autopublicador iniciar           enciende todo · detener (solo la app) · reiniciar · apagar-todo
 autopublicador registro -f       registro de la app en vivo · admin-registro -f: el del panel
-autopublicador actualizar        nueva versión con respaldo previo y reversión automática · revertir
+autopublicador actualizar        nueva versión con respaldo previo y reversión automática (nunca dos a la vez) · revertir (vuelve a la anterior y no reinstala sola la que dejas)
 autopublicador respaldo          copia completa ahora · importar RESPALDO.tar.gz [--con-ajustes] para restaurarla
 autopublicador punto             punto de restauración ahora · puntos (lista y espacio) · puntos ID (sus vehículos)
 autopublicador restaurar ID      vuelve TODO a ese punto · restaurar ID --placa ABC0123: solo ese vehículo
@@ -214,8 +214,8 @@ Comprime `servidor-local\datos` de la PC, cópialo al teléfono y: `autopublicad
   puerta de rescate si Tailscale del teléfono se cae (`ssh autopublicador-casa` abre también el panel en `localhost:8799`).
 * La dirección `100.x.y.z` de Tailscale es **privada**: no existe en internet y solo la alcanzan tus equipos. En vez de
   la IP se puede usar el nombre `galaxy-s7-edge.<tailnet>.ts.net` (MagicDNS).
-* Clave de la app: archivo con permiso 600, fuera de los registros, solo en la dirección del WebSocket, y freno de 10
-  intentos fallidos cada 10 minutos por cliente (429). `/salud` por el túnel no cuenta detalles internos.
+* Clave del administrador: archivo con permiso 600, fuera de los registros y nunca en una dirección (el tiempo real la recibe en su
+  primer mensaje). De cada vendedor el servidor guarda solo la huella de su clave. Freno de 10 claves distintas erradas cada 10 minutos por cliente (429). `/salud` por el túnel no cuenta detalles internos.
 * Respaldos en la carpeta privada de Termux (otras apps no los leen ni pueden dejar uno preparado); `importar` borra
   enlaces simbólicos y rechaza ajustes con líneas que no sean `NOMBRE=valor`.
 * Acceso desde internet sin Tailscale: solo la APP por `autopublicador publico` (https de Cloudflare; tu IP queda oculta).
@@ -230,11 +230,11 @@ App (GitHub Pages) y equipo ──https──► dirección del negocio (Cloudfl
 teléfono-servidor ──túnel de SALIDA (cloudflared)──┘  se registra con un secreto; no abre puertos; su IP no se ve
 ```
 
-* **Enlace para el equipo:** `autopublicador estado` → «Desde cualquier lugar: https://zeuspyec.github.io/…/catalogo/#clave=…».
-  Quien lo abre queda conectado al catálogo compartido en tiempo real. Compártelo solo con quien debe editar.
+* **Tu enlace (administrador):** `autopublicador estado` → «Desde cualquier lugar: https://zeuspyec.github.io/…/catalogo/#clave=…». Es solo tuyo: puede todo.
+  A cada vendedor le creas el suyo en el catálogo → «Vendedores», y se lo quitas ahí mismo cuando quieras (v0.43).
 * Por el túnel solo se entra a través de la puerta: quien descubra la dirección del túnel recibe 403.
 * `autopublicador puerta` (estado) · `puerta configurar https://…` (pide el secreto) · `puerta quitar`.
-* `autopublicador clave-nueva`: cambia la clave de la app (los enlaces viejos dejan de entrar).
+* `autopublicador clave-nueva`: cambia la clave del administrador (tu enlace viejo deja de entrar; los vendedores siguen con los suyos).
 * **Migrar a otro servidor (más grande, otro lugar):** 1) aquí `autopublicador exportar` (paquete con datos, clave,
   ajustes, usuarios y la dirección del negocio; tiene secretos: cópialo por scp); 2) en el nuevo, instalar y
   `autopublicador importar PAQUETE --con-ajustes`; al encender se registra en la puerta y **todos lo siguen solos**;
@@ -249,7 +249,7 @@ teléfono-servidor ──túnel de SALIDA (cloudflared)──┘  se registra co
 * **Actualizaciones:** cuando se publica una versión nueva de la app (GitHub Pages, `version.txt`), el teléfono la toma
   solo en unos 10 minutos, **pero espera a que nadie tenga la app abierta**: actualizar reinicia el servidor (~30 s sin
   fotos ni catálogo). Si la espera pasa de 12 h, se actualiza de madrugada (1 a 5 h). Si la versión nueva falla, vuelve
-  sola a la anterior. A mano: `autopublicador actualizar`.
+  sola a la anterior. Si la versión nueva de la app necesita algo nuevo del servidor (contrato mayor), no espera. A mano: `autopublicador actualizar`.
 * **Encuadre de las fotos:** cada foto nueva se analiza sola en segundo plano (~0,5 s) para que el vehículo se vea centrado
   en el catálogo y el PDF; usa `python-numpy` y `python-onnxruntime` de Termux (los instala `autopublicador actualizar` o
   `autopublicador dependencias`). Es solo automático: no hay que tocar nada en la app.
