@@ -3827,8 +3827,13 @@ time.sleep(60)
         await self.client.put("/catalogo/negocio", json={**self.NEGOCIO, **self.PDF}, headers=self.h())
         self.assertIn("se cerró solo (código 7)", await self.una_vuelta("se-cierra"))
         self.assertEqual(await self.una_vuelta("con-fallos"), "Alguna foto no cargó")
-        s.dib.SIN_AVANCE_S = 6  # de sobra para que el programa arranque y cuente la primera pieza
-        self.assertIn("dejó de avanzar (1 de 2)", await self.una_vuelta("se-queda"))
+        # El reloj corto empieza con la primera pieza contada: arrancar el programa puede tardar con la PC ocupada (2026-12-25, más de 6 s)
+        s.dib.SIN_AVANCE_S = 60
+        vuelta = asyncio.ensure_future(self.una_vuelta("se-queda"))
+        while not vuelta.done() and not (self.d.turno and self.d.turno.hechos):
+            await asyncio.sleep(0.05)
+        s.dib.SIN_AVANCE_S = 1
+        self.assertIn("dejó de avanzar (1 de 2)", await vuelta)
         s.dib.SIN_AVANCE_S, s.dib.ARRANQUE_S = 60, 1
         self.assertIn("no llegó a abrirse", await self.una_vuelta("no-abre"))
         s.dib.ARRANQUE_S, s.proc.memoria_disponible = 60, lambda: 100 * s.dib.MB
