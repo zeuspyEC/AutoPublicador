@@ -60,15 +60,16 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.20.0"
+VERSION = "1.21.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 14  # 14: el servidor rehace solo el catálogo, las fichas y las fotos con precio («servidor» en /catalogo/pdfs y /catalogo/tarjetas, /catalogo/dibujante/…, horario y ventajas en PUT /catalogo/negocio) · 13: el general en PDF vence solo por lo que sale en él (X-Firma: los carros disponibles) · 12: «decirVendido» en cada vehículo (¿Órbita les puede decir a los clientes que se vendió?) · 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 15  # 15: fecha de venta («vendidoEl», «recienVendidos»), precio mínimo privado (/catalogo/minimos, «minimos» solo al administrador), detalles, visita, prueba de manejo y solo contado en cada vehículo, e historia de un vehículo (/catalogo/datos/historia) · 14: el servidor rehace solo el catálogo, las fichas y las fotos con precio («servidor» en /catalogo/pdfs y /catalogo/tarjetas, /catalogo/dibujante/…, horario y ventajas en PUT /catalogo/negocio) · 13: el general en PDF vence solo por lo que sale en él (X-Firma: los carros disponibles) · 12: «decirVendido» en cada vehículo (¿Órbita les puede decir a los clientes que se vendió?) · 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
 RESPALDO_SRI = os.environ.get("AP_RESPALDO_SRI", "https://autopublicador-placas.tuprimercarro.workers.dev").rstrip("/")
 CACHE_SEGUNDOS = 6 * 60 * 60
+VENTANA_VENDIDO_H = float(os.environ.get("AP_VENTANA_VENDIDO_H") or 48)  # cuántas horas cuenta un vehículo como «recién vendido»
 PAPELERA_DIAS = 30  # lo quitado del catálogo se puede devolver durante 30 días (vehículo y fotos)
 AGENTE = "AutoPublicador/1.0 (consulta de placa)"
 MAX_FOTOS = 15
@@ -367,7 +368,7 @@ def leer_detalle_amt(det: dict) -> dict | None:
 
 # Campos cuyo historial se guarda (precio, precio anterior, datos que completa el vendedor y correcciones)
 CAMPOS_HISTORIAL = ("precio", "precioAnterior", "deudaAnterior", "version", "kilometraje", "color", "transmision", "combustible", "destacados", "deudas",
-                    "negociable", "estado", "decirVendido", "manual")
+                    "negociable", "estado", "decirVendido", "manual", "detalles", "visita", "pruebaManejo", "soloContado")
 # Campos que la app llena con valores por defecto: si difieren no se tratan como conflicto (el servidor conserva el suyo)
 CAMPOS_POR_DEFECTO = ("deudas", "negociable", "estado", "decirVendido")
 UMBRAL_PARECIDA = 4  # bits de diferencia (de 64) entre huellas visuales: la misma foto con otro tamaño o compresión da 0–3
@@ -384,8 +385,32 @@ def vacio(v: Any) -> bool:
     return v is None or v == "" or v == [] or v == {}
 
 
-# Lo que el servidor pone solo: no cuenta para saber si un vehículo cambió de verdad
-IGNORAR_AL_COMPARAR = ("actualizado", "edicion")
+# Lo que el servidor pone solo: no cuenta para saber si un vehículo cambió de verdad («vendidoEl» solo cambia junto con «estado»)
+IGNORAR_AL_COMPARAR = ("actualizado", "edicion", "vendidoEl")
+
+# Lo que un cliente pregunta antes de venir (contrato 15). Lo lee Órbita; no sale en el PDF, las fichas ni las fotos. Sin anotar no
+# se guarda: que falte significa «no se sabe», nunca «no». Los mismos valores están en src/contrato.json (atencion)
+ATENCION = {"visita": ("patio", "cita", "no"), "pruebaManejo": ("si", "no"), "soloContado": ("si", "no")}
+TIPOS_DETALLE = ("pintura", "golpe", "llantas", "motor", "mantenimiento", "interior", "otro")
+MAX_DETALLES = 20
+CAMPOS_ATENCION = ("detalles", *ATENCION)
+
+
+def sin_anotar_fuera(u: dict) -> dict:
+    """Los datos de atención vacíos no se guardan: así «sin anotar» se escribe de una sola forma."""
+    return {k: v for k, v in u.items() if k not in CAMPOS_ATENCION or not vacio(v)}
+
+
+def con_fecha_de_venta(antes: dict | None, u: dict) -> dict:
+    """«vendidoEl»: cuándo pasó a vendido (UTC). La pone el servidor, nunca un teléfono: al venderse se sella, guardar otra vez no la
+    mueve y si vuelve a la venta se quita. Un vehículo que entra ya vendido no tiene fecha: no se sabe, y no se inventa."""
+    sello = (antes or {}).get("vendidoEl") or u.get("vendidoEl")
+    u = {k: v for k, v in u.items() if k != "vendidoEl"}
+    if u.get("estado") != "vendido":
+        return u
+    if antes is not None and antes.get("estado") != "vendido":
+        sello = ahora_iso()
+    return {**u, "vendidoEl": sello} if sello else u
 
 
 def mismo_contenido(a: dict, b: dict) -> bool:
@@ -401,7 +426,7 @@ def con_decir_vendido(u: dict) -> dict:
 
 # Lo que cambia sin que se note en el PDF, las fichas ni las fotos con precio: los momentos en que se guardó y los códigos que el SRI
 # inventa en cada consulta. La misma lista está en src/contrato.json (noSeVeEnElPdf) y la usa la app para no rehacer en vano.
-NO_SE_VE = ("actualizado", "edicion", "decirVendido", "codigoRubro", "codigoConsultaComponente")
+NO_SE_VE = ("actualizado", "edicion", "decirVendido", "vendidoEl", "detalles", "visita", "pruebaManejo", "soloContado", "codigoRubro", "codigoConsultaComponente")
 
 
 def lo_que_se_ve(v: Any) -> Any:
@@ -434,7 +459,7 @@ def completar_unidad(actual: dict | None, nueva: dict) -> tuple[dict, list[str],
         return dict(nueva), [k for k in nueva if not vacio(nueva.get(k)) and k not in ("placa", "actualizado")], []
     unida, completados, conflictos = dict(actual), [], []
     for k, v in nueva.items():
-        if k in ("placa", "actualizado", *AVISOS_TEMPORALES) or vacio(v):
+        if k in ("placa", "actualizado", "vendidoEl", *AVISOS_TEMPORALES) or vacio(v):
             continue
         a = actual.get(k)
         if k == "agregado":
@@ -499,6 +524,9 @@ class Almacen:
                                                    creado TEXT NOT NULL, revocado TEXT);
             -- Cómo ingresó cada vehículo (CAT-09): privado del administrador; nunca va en el catálogo, el PDF ni el anuncio
             CREATE TABLE IF NOT EXISTS ingresos (placa TEXT PRIMARY KEY, datos TEXT NOT NULL, actualizado TEXT NOT NULL);
+            -- Precio mínimo (contrato 15): hasta dónde se puede bajar. Aparte del vehículo, que viaja a todos los teléfonos: así no hay
+            -- forma de que llegue a un vendedor, al PDF ni a una foto
+            CREATE TABLE IF NOT EXISTS minimos (placa TEXT PRIMARY KEY, precio NUMERIC NOT NULL, actualizado TEXT NOT NULL);
             -- Foto con precio de cada vehículo (v0.45): la dibuja la app en «General» y la sube; Órbita la manda por WhatsApp
             CREATE TABLE IF NOT EXISTS tarjetas (placa TEXT PRIMARY KEY, huella TEXT NOT NULL, archivo TEXT NOT NULL,
                                                  precio INTEGER NOT NULL, hecha TEXT NOT NULL, foto TEXT);
@@ -510,6 +538,7 @@ class Almacen:
         self._migrar_esquema()
         datos.crear(self.db)  # bitácora permanente (la primera vez se reconstruye con lo que había)
         ent.crear(self.db)  # registro de lo recibido de la carpeta compartida
+        self._sellar_vendidos()
         self.firma_procesado: str | None = None  # firma de la cadena de procesamiento en uso (None: no corre)
         self._visto: tuple = (None, ("", ""))  # la última huella de lo que se ve, para no calcularla si nada cambió
         self.pausa_procesado: str | None = None  # por qué la cadena está esperando (calor, espacio), o None
@@ -532,6 +561,47 @@ class Almacen:
         # El PDF general guardado antes de la 1.19.0 no vence por actualizar el servidor: su firma traía todo el inventario
         for (firma,) in self.db.execute("SELECT firma FROM pdfs WHERE clave='general' AND (firma LIKE '%:vendido%' OR firma LIKE '%:reservado%')").fetchall():
             self.db.execute("UPDATE pdfs SET firma=? WHERE clave='general'", (self.firma_del_general(firma),))
+
+    def _sellar_vendidos(self):
+        """Los vendidos de antes del contrato 15 (o de una copia vieja) toman su fecha de la bitácora. El que no la tiene ahí se queda
+        sin fecha. Va también a «cambios», para que Órbita y los teléfonos lo reciban sin recargar todo."""
+        for placa, texto in self.db.execute("SELECT placa, datos FROM unidades").fetchall():
+            u = json.loads(texto)
+            if u.get("estado") != "vendido" or u.get("vendidoEl"):
+                continue
+            f = self.db.execute("SELECT momento, despues FROM eventos WHERE placa=? AND tipo='estado' ORDER BY id DESC LIMIT 1", (placa,)).fetchone()
+            if f and f[1] == "vendido":
+                self.db.execute("UPDATE unidades SET datos=? WHERE placa=?", (json.dumps({**u, "vendidoEl": f[0]}, ensure_ascii=False), placa))
+                self.db.execute("INSERT INTO cambios (momento, placa, tipo, detalle) VALUES (?, ?, 'cambio', ?)", (ahora_iso(), placa, '{"otros": ["vendidoEl"]}'))
+
+    def recien_vendidos(self, ahora: datetime | None = None) -> dict:
+        """Los vendidos hace menos de la ventana. Va una lista entera en cada respuesta (no un sí/no en el vehículo): que se cumpla la
+        ventana no es un cambio del vehículo, y quien sincroniza por partes se quedaría con el «sí» para siempre."""
+        ahora = ahora or datetime.now(timezone.utc)
+        placas = [u["placa"] for u in self.unidades() if (t := datos.a_local(u.get("vendidoEl"))) and ahora - t < timedelta(hours=VENTANA_VENDIDO_H)]
+        return {"recienVendidos": sorted(placas), "ventanaVendidoHoras": VENTANA_VENDIDO_H}
+
+    # ── Precio mínimo (contrato 15), solo del administrador ──
+    def minimos(self) -> dict[str, float]:
+        return datos.minimos_de(self.db)
+
+    def minimos_vigentes(self) -> dict[str, float]:
+        """Los que sirven para negociar: de vehículos del catálogo y sin pasar de su precio (si el precio bajó más, ese mínimo ya no vale)."""
+        m = self.minimos()
+        return {u["placa"]: m[u["placa"]] for u in self.unidades() if u["placa"] in m and m[u["placa"]] <= (u.get("precio") or 0)}
+
+    def guardar_minimo(self, placa: str, precio: float | None, origen: str | None = None) -> None:
+        antes = self.minimos().get(placa)
+        if antes == precio:
+            return
+        if precio is None:
+            self.db.execute("DELETE FROM minimos WHERE placa=?", (placa,))
+        else:
+            self.db.execute("INSERT OR REPLACE INTO minimos VALUES (?, ?, ?)", (placa, precio, ahora_iso()))
+        datos.registrar(self.db, "minimo", placa=placa, unidad=self.unidad(placa), campo="precioMinimo", antes=antes, despues=precio, dispositivo=origen)
+        # «cambios» lo lee todo el equipo: dice que algo cambió (Órbita vuelve a leer), sin el monto
+        self.db.execute("INSERT INTO cambios (momento, placa, tipo, origen) VALUES (?, ?, 'minimo', ?)", (ahora_iso(), placa, (origen or "")[:64] or None))
+        self.db.commit()
 
     def placa_vista(self, placa: str, vehiculo: str, origen: str | None = None) -> dict:
         """Anota que alguien del equipo consultó la placa: la primera vez la crea, después suma una vez y actualiza la
@@ -691,7 +761,8 @@ class Almacen:
     def guardar_unidad(self, u: dict, origen: str | None = None) -> dict:
         """Guarda y devuelve el vehículo. «edicion» la pone el servidor (sube con cada cambio real): los teléfonos la mandan
         de vuelta para saber si alguien más lo cambió mientras tanto. Si nada cambió, no se crea otra edición."""
-        antes, u = self.unidad(u["placa"]), con_decir_vendido(u)
+        antes = self.unidad(u["placa"])
+        u = con_fecha_de_venta(antes, sin_anotar_fuera(con_decir_vendido(u)))
         if antes is not None and mismo_contenido(antes, u):
             return antes
         u = {**u, "edicion": int((antes or {}).get("edicion") or 0) + 1}
@@ -727,7 +798,7 @@ class Almacen:
             (unidades.append(u) if u else borradas.append(p))
         return {"hasta": hasta, "generacion": self.generacion(), "unidades": unidades, "borradas": borradas,
                 "fotos": {u["placa"]: self.fotos(u["placa"]) for u in unidades}, "tarjetas": self.tarjetas([u["placa"] for u in unidades]),
-                **self.con_negocio()}
+                **self.recien_vendidos(), **self.con_negocio()}
 
     # Datos del negocio (v0.46): los mismos del perfil y los ajustes con que la app del administrador dibuja las fotos con
     # precio y el PDF. Los sube esa app; Órbita los lee aquí en vez de tenerlos escritos a mano.
@@ -1625,6 +1696,14 @@ def problema_unidad(u: dict) -> str | None:
         return "«negociable» debe ser sí o no"
     if "decirVendido" in u and not isinstance(u["decirVendido"], bool):
         return "«decirVendido» debe ser sí o no"
+    for campo, valores in ATENCION.items():
+        if not vacio(u.get(campo)) and u[campo] not in valores:
+            return f"«{campo}» debe ser {', '.join(valores)} o quedar vacío"
+    detalles = u.get("detalles")
+    if not vacio(detalles) and (not isinstance(detalles, list) or len(detalles) > MAX_DETALLES or not all(
+            isinstance(d, dict) and set(d) == {"tipo", "texto"} and d["tipo"] in TIPOS_DETALLE and isinstance(d["texto"], str)
+            and d["texto"].strip() and len(d["texto"]) <= CARACTERES_POR_DATO for d in detalles)):
+        return f"los detalles son hasta {MAX_DETALLES}, cada uno con su tipo ({', '.join(TIPOS_DETALLE)}) y un texto de hasta {CARACTERES_POR_DATO} caracteres"
     # Lo que llenan el servidor o las fuentes también se mira: un solo vehículo con «consulta: -1» rompía los indicadores, la
     # exportación y las uniones de todos (RC-33)
     for campo in ("consulta", "amt", "deudaAnterior"):
@@ -1860,14 +1939,20 @@ async def placa_sri(request: web.Request):
 # Catálogo y fotos (con clave) ─────────────────────────────────────────────
 
 CAMPOS_UNIDAD = {"placa", "precio", "agregado", "consulta", "amt", "error", "version", "kilometraje", "color", "transmision", "combustible", "destacados",
-                 "deudas", "negociable", "estado", "decirVendido", "actualizado", "precioAnterior", "manual", "deudaAnterior"}  # precioAnterior y manual se perdían antes de v0.22
+                 "deudas", "negociable", "estado", "decirVendido", "actualizado", "precioAnterior", "manual", "deudaAnterior", *CAMPOS_ATENCION}  # precioAnterior y manual se perdían antes de v0.22
 
 
 @con_clave
 async def catalogo(request: web.Request):
     alm = request.app[CLAVE_APP]
     return json_r({"unidades": alm.unidades(), "fotos": {u["placa"]: alm.fotos(u["placa"]) for u in alm.unidades()}, "revision": alm.revision(),
-                   "hasta": alm.ultimo_cambio(), "generacion": alm.generacion(), "tarjetas": alm.tarjetas(), **alm.con_negocio()})
+                   "hasta": alm.ultimo_cambio(), "generacion": alm.generacion(), "tarjetas": alm.tarjetas(), **alm.recien_vendidos(),
+                   **alm.con_negocio(), **solo_para_admin(request)})
+
+
+def solo_para_admin(request: web.Request) -> dict:
+    """Lo que el catálogo lleva solo si lo pide el administrador: hasta dónde se puede bajar cada precio."""
+    return {"minimos": request.app[CLAVE_APP].minimos_vigentes()} if request.get(CLAVE_ROL) == "admin" else {}
 
 
 CAMPOS_NEGOCIO = ("nombre", "asesor", "telefono", "ubicacion")
@@ -1921,7 +2006,7 @@ async def catalogo_cambios(request: web.Request):
         desde = int(request.query.get("desde", "-1"))
     except ValueError:
         return json_r({"error": "Pedido no válido."}, 400)
-    return json_r(request.app[CLAVE_APP].cambios_desde(desde))
+    return json_r({**request.app[CLAVE_APP].cambios_desde(desde), **solo_para_admin(request)})
 
 
 def idempotente(handler):
@@ -1957,7 +2042,9 @@ async def guardar_unidad(request: web.Request):
     alm, origen = request.app[CLAVE_APP], dispositivo(request)
     if "decirVendido" not in u and (actual := alm.unidad(placa)):
         u["decirVendido"] = actual["decirVendido"]  # una app anterior al contrato 12 no lo manda: se conserva el que estaba
-    u = con_decir_vendido(u)
+    if any(k not in u for k in CAMPOS_ATENCION) and (actual := alm.unidad(placa)):  # igual con los del contrato 15 (borrar uno es mandarlo vacío)
+        u = {**{k: actual[k] for k in CAMPOS_ATENCION if k in actual}, **u}
+    u = sin_anotar_fuera(con_decir_vendido(u))
     base = request.headers.get("X-Edicion-Base")
     if base is not None and request.query.get("modo") != "completar":
         # Control de versión (cola sin conexión y apps al día): nunca gana «el último que sincronizó»
@@ -3063,7 +3150,24 @@ async def ver_indicadores(request: web.Request):
         d, h = fechas_pedidas(request)
     except ValueError:
         return json_r({"error": "Fechas no válidas: usa AAAA-MM-DD."}, 400)
-    return json_r(datos.kpis(request.app[CLAVE_APP].db, d, h))
+    alm = request.app[CLAVE_APP]
+    k = datos.kpis(alm.db, d, h, por_revisar=fotos_por_revisar(alm))
+    datos.anotar_tablero(alm.db, k["tablero"])
+    return json_r(k)
+
+
+def fotos_por_revisar(alm: Almacen) -> tuple[int, int] | None:
+    """(marcadas «Revisar», terminadas) de los disponibles. None si este servidor no prepara fotos o aún no termina ninguna."""
+    listas = [f["procesada"] for u in alm.unidades() if u.get("estado", "disponible") == "disponible" for f in alm.fotos(u["placa"])
+              if (f.get("procesada") or {}).get("estado") == "lista"]
+    return (sum(1 for p in listas if p.get("revisar")), len(listas)) if listas else None
+
+
+@solo_admin
+async def ver_historia(request: web.Request):
+    """Todo lo que le pasó a un vehículo, con la curva de su precio (sale de la bitácora, también si ya no está en el catálogo)."""
+    h = datos.historia(request.app[CLAVE_APP].db, placa_de(request))
+    return json_r(h) if h else json_r({"error": "Esa placa no tiene historia."}, 404)
 
 
 @solo_admin
@@ -3251,7 +3355,25 @@ def pagos_consignacion(alm: "Almacen", ingresos: dict[str, dict]) -> list[dict]:
 async def ver_ingresos(request: web.Request):
     alm = request.app[CLAVE_APP]
     ingresos = alm.ingresos()
-    return json_r({"ingresos": ingresos, "pagos": pagos_consignacion(alm, ingresos)})
+    return json_r({"ingresos": ingresos, "pagos": pagos_consignacion(alm, ingresos), "minimos": alm.minimos()})
+
+
+@solo_admin
+@idempotente
+async def guardar_minimo(request: web.Request):
+    """Hasta dónde se puede bajar el precio de un vehículo; null lo quita. No puede pasar de su precio."""
+    placa, alm = placa_de(request), request.app[CLAVE_APP]
+    u, valor = alm.unidad(placa), (await cuerpo_json(request)).get("precioMinimo")
+    if u is None:
+        return json_r({"error": "Ese vehículo no está en el catálogo."}, 404)
+    if valor in (None, ""):
+        valor = None
+    elif not numero(valor) or valor <= 0:
+        return json_r({"error": "El precio mínimo debe ser un monto mayor que 0."}, 400)
+    elif valor > (u.get("precio") or 0):
+        return json_r({"error": "El precio mínimo no puede ser mayor que el precio del vehículo."}, 400)
+    alm.guardar_minimo(placa, valor, dispositivo(request))
+    return json_r({"placa": placa, "precioMinimo": valor})
 
 
 @solo_admin
@@ -3342,6 +3464,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_post("/catalogo/uso", anotar_uso)
     r.add_get("/catalogo/datos/indicadores", ver_indicadores)
     r.add_get("/catalogo/datos/exportar", exportar_datos)
+    r.add_get("/catalogo/datos/historia/{placa}", ver_historia)
     r.add_get("/catalogo/automatizacion", ver_automatizacion)
     r.add_get("/catalogo/tarjetas", catalogo_tarjetas)
     r.add_get("/catalogo/pdfs", catalogo_pdfs)
@@ -3357,6 +3480,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     r.add_delete("/catalogo/vendedores/{id}", revocar_vendedor)
     r.add_get("/catalogo/ingresos", ver_ingresos)
     r.add_put("/catalogo/ingresos/{placa}", guardar_ingreso)
+    r.add_put("/catalogo/minimos/{placa}", guardar_minimo)
     r.add_get("/cambios", historial_cambios)
     r.add_put("/catalogo/{placa}", guardar_unidad)
     r.add_delete("/catalogo/{placa}", borrar_unidad)

@@ -11,7 +11,7 @@ import { guardarJson, leerJson } from '../servicios/almacen'
 import { cabecerasServidor, configServidor, mismaPuertaConOtroNombre, type ConfigServidor } from '../servicios/servidorPropio'
 import { huellaImagen, sha256Hex } from './huellas'
 import { soltarFoto, urlDeFoto, type Encuadre } from './objetos'
-import { esObjeto, normalizarUnidad, seDiceVendido, type Unidad } from './inventario'
+import { CAMPOS_ATENCION, esObjeto, normalizarUnidad, seDiceVendido, type Unidad } from './inventario'
 import type { ServidorDibuja } from './fotosConPrecio'
 
 /** Dónde está cada foto: solo en el teléfono, en la cola, subiendo, o recibida y verificada (sha256) por el servidor. */
@@ -318,10 +318,16 @@ async function comprobar(r: Response, permitir404 = false): Promise<void> {
   throw reintentable(r.status, j) ? new ErrorReintentable(mensaje, r.status) : new Error(mensaje)
 }
 
-const IGNORAR = new Set(['actualizado', 'edicion'])
+const IGNORAR = new Set(['actualizado', 'edicion', 'vendidoEl'])
 const igual = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
-/** Que falte «decirVendido» (copia guardada antes del contrato 12, servidor anterior) es lo mismo que sin marcar, no un cambio. */
-const valor = (u: Record<string, unknown>, k: string) => (k === 'decirVendido' ? u[k] === true : u[k])
+const SIN_ANOTAR = new Set<string>(CAMPOS_ATENCION)
+/** Que falte «decirVendido» (copia guardada antes del contrato 12, servidor anterior) es lo mismo que sin marcar, no un cambio. Igual con
+ *  los del contrato 15: vacío y ausente son «sin anotar» (el servidor no guarda los vacíos). */
+const valor = (u: Record<string, unknown>, k: string) => (k === 'decirVendido' ? u[k] === true
+  : SIN_ANOTAR.has(k) && (!u[k] || (Array.isArray(u[k]) && !u[k].length)) ? null : u[k])
+/** ¿El servidor respondió «guardado» pero descartó un dato que no conoce? (es de una versión anterior) */
+export const seDescarto = (mia: Unidad, guardada: Partial<Unidad>) => (seDiceVendido(mia) && guardada.decirVendido === undefined)
+  || CAMPOS_ATENCION.some((k) => valor(mia as unknown as Record<string, unknown>, k) !== null && guardada[k] === undefined)
 /** Campos en los que «a» y «b» difieren (sin contar lo que pone el servidor). */
 export function camposDistintos(a: Unidad, b: Unidad | null): string[] {
   const x = a as unknown as Record<string, unknown>, y = (b ?? {}) as Record<string, unknown>
@@ -547,9 +553,9 @@ export function repositorioServidor(c: ConfigServidor): Repositorio {
       if (!j?.placa) throw new ErrorRed(OTRO_RESPONDE) // sin el vehículo en la respuesta no hay prueba de que se guardó
       const guardada = j as Unidad
       await fijarUnidad(guardada)
-      // Un servidor anterior al contrato 12 responde que guardó y descarta la marca «se puede decir que se vendió»: lo demás ya
-      // quedó, pero ella sigue por subir (operación NUEVA sobre la versión recién guardada) hasta que el servidor se actualice
-      const sinLaMarca = seDiceVendido(o.unidad) && guardada.decirVendido === undefined
+      // Un servidor anterior responde que guardó y descarta lo que no conoce (contrato 12: «se puede decir que se vendió»; contrato 15:
+      // detalles, visita…): lo demás ya quedó, pero eso sigue por subir (operación NUEVA sobre la versión recién guardada) hasta que el servidor se actualice
+      const sinLaMarca = seDescarto(o.unidad, guardada)
       if (sinLaMarca) await ponerOp({ ...o, id: crypto.randomUUID(), enviada: false, base: Number(guardada.edicion ?? 0), original: guardada })
       await quitarOp(o.id)
       await ajustarQuitar(o.placa, { edicion: Number(guardada.edicion ?? 0) }) // un cambio PROPIO confirmado no cuenta como ajeno

@@ -12,7 +12,7 @@ describe('catálogo en PDF para Órbita', () => {
   it('la huella no cambia con lo que no se ve: cuándo se guardó, los códigos del SRI, la hora de la consulta (sí el día)', () => {
     const con = (consultado: string, codigoRubro: number, valorRubro: number, mas = {}) => JSON.stringify({ ...u('ABC1234', 2100), consulta: { consultado, sri: { rubros: [{ codigoRubro, valorRubro }] } }, ...mas }, soloLoQueSeVe)
     const base = con('2026-12-23T10:00:00.000Z', 1, 40)
-    expect(con('2026-12-23T19:30:00.000Z', 99, 40, { actualizado: '2026-12-24', edicion: 7, decirVendido: false })).toBe(base)
+    expect(con('2026-12-23T19:30:00.000Z', 99, 40, { actualizado: '2026-12-24', edicion: 7, decirVendido: false, vendidoEl: '2026-12-24T10:00:00.000Z', visita: 'cita', pruebaManejo: 'si', soloContado: 'no', detalles: [{ tipo: 'golpe', texto: 'Parachoques' }] })).toBe(base)
     expect([con('2026-12-24T10:00:00.000Z', 1, 40), con('2026-12-23T10:00:00.000Z', 1, 41), con('2026-12-23T10:00:00.000Z', 1, 40, { color: 'Azul' })].map((x) => x === base)).toEqual([false, false, false])
   })
   it('el general es lo que se ve al abrir el catálogo: solo carros disponibles, por precio', () => {

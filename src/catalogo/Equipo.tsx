@@ -11,6 +11,7 @@ import {
 } from '../servicios/servidorPropio'
 import type { EstadoConexion } from './repositorio'
 import { fechaHace } from './Datos'
+import { precioDeTexto, problemaPrecio } from './inventario'
 
 // ── Rol de este teléfono ──
 /** Sin servidor (solo en este teléfono) el dueño del teléfono puede todo. */
@@ -120,7 +121,8 @@ export interface PagoDueno {
   placa: string; vehiculo: string | null; dueno?: string; telefonoDueno?: string; vendido: string; pagarEl: string; pagado: string | null
   precio: number; comision: number; adelanto: number; aPagar: number
 }
-interface Privado { ingresos: Record<string, Ingreso>; pagos: PagoDueno[]; guardar: (placa: string, i: Ingreso | null) => Promise<void>; error: string }
+interface DatosPrivados { ingresos: Record<string, Ingreso>; pagos: PagoDueno[]; minimos?: Record<string, number> /* falta en un servidor anterior al contrato 15 */ }
+interface Privado extends DatosPrivados { guardarMinimo: (placa: string, precio: number | null) => Promise<void>; guardar: (placa: string, i: Ingreso | null) => Promise<void>; error: string }
 const IngresosCtx = createContext<Privado | null>(null)
 export const NOMBRE_FORMA: Record<FormaIngreso, string> = { compra: 'Compra (del patio)', consignacion: 'Consignación', 'parte-de-pago': 'Parte de pago' }
 export const COMISION_MAXIMA = 300
@@ -129,7 +131,7 @@ export const COMISION_MAXIMA = 300
  *  aparece su pago al dueño). Siempre envuelve la página (sin `c`, inactivo): si se pusiera o quitara al saberse el rol, React
  *  volvería a montar toda la página y se perdería lo que se está escribiendo. */
 export function IngresosProveedor({ c, version, children }: { c: ConfigServidor | null; version: string; children: ReactNode }) {
-  const [d, setD] = useState<{ ingresos: Record<string, Ingreso>; pagos: PagoDueno[] }>({ ingresos: {}, pagos: [] })
+  const [d, setD] = useState<DatosPrivados>({ ingresos: {}, pagos: [] })
   const [error, setError] = useState('')
   const cargar = useCallback(async () => {
     if (!c) return
@@ -145,20 +147,55 @@ export function IngresosProveedor({ c, version, children }: { c: ConfigServidor 
     await pedirJson(c, `/catalogo/ingresos/${placa}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(i ?? {}) })
     await cargar()
   }, [c, cargar])
-  return <IngresosCtx.Provider value={c ? { ...d, guardar, error } : null}>{children}</IngresosCtx.Provider>
+  const guardarMinimo = useCallback(async (placa: string, precioMinimo: number | null) => {
+    if (!c) return
+    await pedirJson(c, `/catalogo/minimos/${placa}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ precioMinimo }) })
+    await cargar()
+  }, [c, cargar])
+  return <IngresosCtx.Provider value={c ? { ...d, guardar, guardarMinimo, error } : null}>{children}</IngresosCtx.Provider>
 }
 
 /** La respuesta de /catalogo/ingresos con la forma esperada, o null (datos dañados o de otro lado: no se usan). */
-export function privadoValido(x: unknown): { ingresos: Record<string, Ingreso>; pagos: PagoDueno[] } | null {
-  const r = x as { ingresos?: unknown; pagos?: unknown } | null
+export function privadoValido(x: unknown): DatosPrivados | null {
+  const r = x as { ingresos?: unknown; pagos?: unknown; minimos?: unknown } | null
   if (!r || typeof r !== 'object' || !r.ingresos || typeof r.ingresos !== 'object' || Array.isArray(r.ingresos) || !Array.isArray(r.pagos)) return null
   const ingresos = Object.fromEntries(Object.entries(r.ingresos as Record<string, Ingreso>).filter(([, i]) => !!i && typeof i === 'object' && i.forma in NOMBRE_FORMA))
   const pagos = (r.pagos as PagoDueno[]).filter((p) => !!p && typeof p.placa === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(String(p.pagarEl)) && /^\d{4}-\d{2}-\d{2}$/.test(String(p.vendido))
     && [p.precio, p.comision, p.adelanto, p.aPagar].every((n) => typeof n === 'number' && Number.isFinite(n)))
-  return { ingresos, pagos }
+  if (!r.minimos || typeof r.minimos !== 'object' || Array.isArray(r.minimos)) return { ingresos, pagos }
+  return { ingresos, pagos, minimos: Object.fromEntries(Object.entries(r.minimos as Record<string, number>).filter(([, n]) => typeof n === 'number' && n > 0)) }
 }
 
 const monto = (t: string) => (t.trim() === '' ? undefined : Number(t.replace(/[^\d.]/g, '')))
+
+/** «Precio mínimo» en la ficha: hasta dónde se puede bajar. Solo lo ve el administrador (y Órbita, si entra con su clave). */
+export function MinimoVehiculo({ placa, precioActual }: { placa: string; precioActual: number }) {
+  const p = useContext(IngresosCtx)
+  const guardado = p?.minimos?.[placa]
+  const [txt, setTxt] = useState<string | null>(null)
+  const [estado, setEstado] = useState('')
+  if (!p?.minimos) return null
+  const escrito = txt ?? (guardado ? String(guardado) : '')
+  const n = precioDeTexto(escrito)
+  const problema = !escrito.trim() ? '' : problemaPrecio(escrito) || (!(n > 0) ? 'Escribe un monto mayor que 0.' : n > precioActual ? `No puede ser mayor que el precio (${precio(precioActual)}).` : '')
+  async function guardar() {
+    setEstado('Guardando…')
+    try { await p!.guardarMinimo(placa, escrito.trim() ? n : null); setTxt(null); setEstado(escrito.trim() ? 'Guardado.' : 'Quitado.') } catch (e) { setEstado((e as Error).message) }
+  }
+  return (
+    <fieldset className="campo minimo-privado">
+      <legend>Precio mínimo <small>(privado: solo tú lo ves; nunca sale en el PDF ni en el anuncio)</small></legend>
+      <label className="campo"><span>Hasta cuánto se puede bajar</span>
+        <input className="entrada" inputMode="decimal" value={escrito} placeholder="Sin anotar" aria-invalid={!!problema} onChange={(e) => { setTxt(e.target.value); setEstado('') }} />
+      </label>
+      {problema && <p className="aviso" role="alert">{problema}{txt === null ? ' Mientras tanto no se usa: escribe uno nuevo.' : ''}</p>}
+      <div className="fila botones">
+        <button type="button" className="boton secundario" disabled={txt === null || !!problema || (!escrito.trim() && !guardado)} onClick={() => void guardar()}>{escrito.trim() || !guardado ? 'Guardar mínimo' : 'Quitar el mínimo'}</button>
+        {estado && <span className="ayuda" role="status">{estado}</span>}
+      </div>
+    </fieldset>
+  )
+}
 
 /** «Cómo ingresó» en la ficha de un vehículo: solo lo ve el administrador. Se guarda con su botón (no al escribir). */
 export function IngresoVehiculo({ placa }: { placa: string }) {

@@ -453,5 +453,21 @@
 .enlace-vendedor .texto-enlace { overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: .85rem; }
 .lista-pagos li { display: block; line-height: 1.5; }
 .lista-pagos li.vencido { border-left: 4px solid var(--peligro, #c0392b); padding-left: .5rem; }
-.ingreso-privado legend small { font-weight: 400; color: var(--texto-2); }
+.ingreso-privado legend small, .minimo-privado legend small { font-weight: 400; color: var(--texto-2); }
 .rol-vendedor { margin: .25rem 0; }
+
+/* Contrato 15: lo que pregunta un cliente, la historia de un vehículo y el tablero del patio */
+.para-contestar, .historia-vehiculo { border: 1px solid var(--borde); border-radius: 12px; padding: .3rem .75rem; margin: .6rem 0; }
+.para-contestar summary, .historia-vehiculo summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.para-contestar summary small { font-weight: 400; color: var(--texto-2); }
+.lista-detalles { list-style: none; margin: .4rem 0; padding: 0; display: grid; gap: .4rem; }
+.lista-detalles li { display: grid; grid-template-columns: minmax(0, 8rem) minmax(0, 1fr) auto; gap: .4rem; }
+.linea-tiempo { list-style: none; margin: .5rem 0; padding: 0; display: grid; gap: .5rem; max-height: 22rem; overflow-y: auto; overflow-wrap: anywhere; }
+.linea-tiempo small, .tablero small { color: var(--texto-2); }
+.tablero { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
+.tablero li { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr); gap: .6rem; align-items: start; padding: .5rem .6rem; border: 1px solid var(--borde); border-left: 4px solid var(--borde); border-radius: 10px; }
+.tablero .nivel { font-weight: 700; }
+.tablero em, .tablero .placas { display: block; font-style: normal; overflow-wrap: anywhere; }
+.tablero li.verde { border-left-color: var(--exito); } .tablero li.verde .nivel { color: var(--exito); }
+.tablero li.amarillo { border-left-color: var(--naranja); } .tablero li.amarillo .nivel { color: var(--alerta); }
+.tablero li.rojo { border-left-color: var(--peligro); } .tablero li.rojo .nivel { color: var(--peligro); }

@@ -14,7 +14,7 @@ const PLACA = 'TST0101'
   const { base, clave } = app.servidor
   const { b, p, errores } = await navegador(raiz + 'catalogo/')
   p.on('dialog', (d) => d.accept())
-  const { exigir, fallar, terminar } = comprobar('roles', 17)
+  const { exigir, fallar, terminar } = comprobar('roles', 25)
   const esperar = (pg, f, arg, ms = 20000) => pg.waitForFunction(f, { timeout: ms, polling: 200 }, arg).then(() => true, () => false)
   const api = async (ruta, init = {}) => (await fetch(base + ruta, { ...init, headers: { 'X-Clave': clave, 'Content-Type': 'application/json', ...(init.headers ?? {}) } })).json()
   const abrirFicha = (pg) => pg.evaluate((pl) => [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes(pl)).click(), PLACA)
@@ -47,6 +47,20 @@ const PLACA = 'TST0101'
     exigir(ing?.forma === 'consignacion' && ing.comision === 300 && ing.dueno === 'Carlos Dueño' && !catalogo.includes('Carlos Dueño'),
       'anota la consignación en la ficha: se guarda aparte, nunca en el catálogo del equipo')
 
+    // ---------- precio mínimo (contrato 15): solo el administrador ----------
+    const MINIMO = '.item-inventario.abierta .minimo-privado'
+    const botonMinimo = () => p.$eval(`${MINIMO} button`, (x) => x.disabled)
+    const casilla = await campo(p, MINIMO, 'Hasta cuánto')
+    await casilla.type('9900')
+    const alto = await esperar(p, (m) => /No puede ser mayor que el precio/.test(document.querySelector(m).textContent), MINIMO) && await botonMinimo()
+    await casilla.click({ clickCount: 3 }); await casilla.type('9111')
+    await esperar(p, (m) => !document.querySelector(`${m} button`).disabled, MINIMO)
+    await p.click(`${MINIMO} button`)
+    const guardado = await esperar(p, (m) => /Guardado\./.test(document.querySelector(m).textContent), MINIMO)
+    const conMinimo = await api('/catalogo')
+    exigir(alto && guardado && conMinimo.minimos?.[PLACA] === 9111 && !JSON.stringify(conMinimo.unidades).includes('9111'),
+      'el administrador anota el precio mínimo: no deja pasar del precio y llega aparte del vehículo')
+
     // ---------- vendedor: otro teléfono, abre SU enlace ----------
     const ctx = await b.createBrowserContext()
     q = await ctx.newPage()
@@ -64,11 +78,12 @@ const PLACA = 'TST0101'
     exigir(await q.evaluate(() => !document.querySelector('.item-inventario.abierta .ingreso-privado') && ![...document.querySelectorAll('.item-inventario.abierta button')].some((x) => x.textContent === 'Quitar del catálogo')),
       'en la ficha no puede quitar el vehículo ni ve cómo ingresó')
 
-    const precio = await q.$('.item-inventario.abierta input[aria-label="Precio"]')
-    await precio.click({ clickCount: 3 }); await precio.type('9500')
-    await q.evaluate(() => document.activeElement.blur())
-    await new Promise((r) => setTimeout(r, 1500))
-    await (await campo(q, '.item-inventario.abierta .campos-unidad', 'Estado')).select('vendido')
+    const deVendedor = enlace.match(/#clave=([^&]+)/)[1]
+    const loQueVe = await (await fetch(`${base}/catalogo`, { headers: { 'X-Clave': decodeURIComponent(deVendedor) } })).json()
+    exigir(loQueVe.unidades?.length === 1 && !JSON.stringify(loQueVe).includes('9111') && !(await q.$(MINIMO)) && !(await q.$('.item-inventario.abierta .historia-vehiculo')),
+      'el vendedor no ve el precio mínimo ni la historia: ni en la ficha ni en lo que le manda el servidor')
+
+    // ---------- «Para contestar a los clientes» (contrato 15): lo escribe el equipo y lo lee Órbita ----------
     const enServidor = async (f) => {
       for (let n = 0; n < 40; n++) {
         if (f((await api('/catalogo')).unidades.find((x) => x.placa === PLACA))) return true
@@ -76,6 +91,26 @@ const PLACA = 'TST0101'
       }
       return false
     }
+    const PARA = '.item-inventario.abierta .para-contestar'
+    await q.click(`${PARA} summary`)
+    await (await campo(q, PARA, '¿Se puede ver?')).select('cita')
+    await (await campo(q, PARA, '¿Prueba de manejo?')).select('si')
+    const agregar = () => q.evaluate((s) => [...document.querySelectorAll(`${s} button`)].find((x) => /Agregar detalle/.test(x.textContent)).click(), PARA)
+    await agregar()
+    await q.select(`${PARA} .lista-detalles select`, 'golpe')
+    await q.type(`${PARA} .lista-detalles input`, 'Parachoques trasero')
+    exigir(await enServidor((u) => u?.visita === 'cita' && u.pruebaManejo === 'si' && !('soloContado' in u) && JSON.stringify(u.detalles) === '[{"tipo":"golpe","texto":"Parachoques trasero"}]'),
+      'el vendedor anota si se puede ver, la prueba de manejo y un detalle; lo que no anotó no aparece')
+    await agregar()
+    await new Promise((r) => setTimeout(r, 1500))
+    exigir((await q.$$(`${PARA} .lista-detalles li`)).length === 2 && await enServidor((u) => u?.detalles?.length === 1), 'una fila sin texto se queda en la ficha y no se manda')
+    exigir(await esperar(p, (s) => document.querySelector(`${s} .lista-detalles input`)?.value === 'Parachoques trasero' && /3 datos anotados/.test(document.querySelector(`${s} summary`).textContent), PARA), 'el administrador lo ve en su teléfono, en vivo')
+
+    const precio = await q.$('.item-inventario.abierta input[aria-label="Precio"]')
+    await precio.click({ clickCount: 3 }); await precio.type('9500')
+    await q.evaluate(() => document.activeElement.blur())
+    await new Promise((r) => setTimeout(r, 1500))
+    await (await campo(q, '.item-inventario.abierta .campos-unidad', 'Estado')).select('vendido')
     exigir(await enServidor((u) => u?.estado === 'vendido' && u.precio === 9500), 'el vendedor cambia el precio y lo marca vendido (llega al servidor)')
 
     // ---------- «Se les puede decir a los clientes que se vendió» (contrato 12, para Órbita) ----------
@@ -108,6 +143,20 @@ const PLACA = 'TST0101'
     await p.bringToFront()
     exigir(await esperar(p, () => { const t = document.querySelector('.pagos-duenos')?.textContent ?? ''; return /Carlos Dueño/.test(t) && /\$9\.200/.test(t) && /Pagar el/.test(t) }),
       'al venderse, el administrador ve el pago al dueño: precio − comisión, a pagar a los 40 días')
+    const vendidoYa = await api('/catalogo')
+    exigir(vendidoYa.recienVendidos?.[0] === PLACA && Date.now() - Date.parse(vendidoYa.unidades[0].vendidoEl) < 600000, 'el servidor selló la fecha de venta y lo da como recién vendido')
+    if (!(await p.$('.item-inventario.abierta .historia-vehiculo'))) {
+      await p.evaluate(() => { const c = [...document.querySelectorAll('.opciones-filtro label')].find((x) => /Mostrar reservados y vendidos/.test(x.textContent)).querySelector('input'); if (!c.checked) c.click() })
+      await esperar(p, (pl) => [...document.querySelectorAll('.item-resumen')].some((x) => x.textContent.includes(pl)), PLACA)
+      await abrirFicha(p)
+      await p.waitForSelector('.item-inventario.abierta .historia-vehiculo')
+    }
+    await p.click('.item-inventario.abierta .historia-vehiculo summary')
+    exigir(await esperar(p, () => { const t = document.querySelector('.item-inventario.abierta .historia-vehiculo').textContent; return /Precio:.*\$9\.800.*→.*\$9\.500/.test(t) && /Juan Pérez/.test(t) && /Precio mínimo.*9111/.test(t) }),
+      'la historia del vehículo muestra la curva del precio, quién hizo cada cosa y el mínimo')
+    await p.evaluate(() => { [...document.querySelectorAll('details > summary')].find((x) => x.textContent === 'Datos y auditoría').parentElement.open = true })
+    exigir(await esperar(p, () => document.querySelectorAll('.tablero li').length === 6 && /Por atender/.test(document.body.textContent)) && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      'el tablero muestra los seis semáforos y «Por atender», sin desbordar en el celular')
     const bitacora = await (await fetch(`${base}/catalogo/datos/exportar?formato=json&conjunto=eventos`, { headers: { 'X-Clave': clave } })).text()
     exigir(/Juan Pérez/.test(bitacora) && /Administrador/.test(bitacora), 'la bitácora dice quién hizo cada cambio (el vendedor y el administrador)')
 

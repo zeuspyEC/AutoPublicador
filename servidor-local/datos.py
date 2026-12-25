@@ -49,7 +49,7 @@ DESCRIPCION = {
     "baja": "Quitado del catálogo (papelera)", "devuelto": "Devuelto al catálogo", "foto-agregada": "Foto agregada",
     "foto-quitada": "Foto quitada", "fotos-ordenadas": "Fotos reordenadas", "tarjeta": "Foto con precio actualizada", "negocio": "Datos del negocio actualizados", "union": "Dos registros unidos",
     "conflicto": "Conflicto entre teléfonos", "consulta": "Placa consultada por el equipo", "fuente": "Consulta a una fuente oficial",
-    "exportacion": "Exportación de datos (auditoría)", **TIPOS_USO,
+    "exportacion": "Exportación de datos (auditoría)", "minimo": "Precio mínimo (privado del administrador)", **TIPOS_USO,
 }
 MAX_TEXTO = 300
 
@@ -99,6 +99,8 @@ def texto(v: Any) -> str | None:
         return None
     if isinstance(v, bool):
         return "sí" if v else "no"
+    if isinstance(v, list) and v and all(isinstance(d, dict) and set(d) == {"tipo", "texto"} for d in v):  # detalles del vehículo
+        return " · ".join(f"{d['tipo']}: {d['texto']}" for d in v)[:MAX_TEXTO]
     s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, sort_keys=True)
     return s[:MAX_TEXTO]
 
@@ -273,7 +275,8 @@ def registrar_uso(db: sqlite3.Connection, eventos: Iterable[Any], dispositivo: s
 
 # ───────────────────────────── Cálculos ─────────────────────────────
 
-def _eventos(db: sqlite3.Connection, desde: str | None = None, hasta: str | None = None, tipos: tuple[str, ...] = ()) -> list[dict]:
+def _eventos(db: sqlite3.Connection, desde: str | None = None, hasta: str | None = None, tipos: tuple[str, ...] = (),
+             placa: str | None = None) -> list[dict]:
     sql, args = "SELECT * FROM eventos WHERE 1=1", []
     if desde:
         sql, args = sql + " AND fecha >= ?", [*args, desde]
@@ -281,6 +284,8 @@ def _eventos(db: sqlite3.Connection, desde: str | None = None, hasta: str | None
         sql, args = sql + " AND fecha <= ?", [*args, hasta]
     if tipos:
         sql, args = sql + f" AND tipo IN ({','.join('?' * len(tipos))})", [*args, *tipos]
+    if placa:
+        sql, args = sql + " AND placa = ?", [*args, placa]
     cur = db.execute(sql + " ORDER BY id", args)
     nombres = [c[0] for c in cur.description]
     return [dict(zip(nombres, f)) for f in cur.fetchall()]
@@ -327,6 +332,8 @@ def vehiculos(db: sqlite3.Connection) -> list[dict]:
     for e in _eventos(db, tipos=("alta", "precio", "estado", "dato", "baja", "devuelto", "foto-agregada", "foto-quitada", "union")):
         if e["placa"]:
             historia.setdefault(e["placa"], []).append(e)
+    # Cuándo se preparó por última vez el texto de su anuncio (generarlo o copiarlo): lo más cerca que hay de «cuándo se publicó»
+    textos = dict(db.execute("SELECT placa, MAX(momento) FROM eventos WHERE tipo IN ('publicacion-generada', 'texto-copiado') AND placa IS NOT NULL GROUP BY placa"))
     ahora = datetime.now(ZONA)
     filas = []
     for placa in sorted(set(unidades) | set(historia)):
@@ -353,6 +360,9 @@ def vehiculos(db: sqlite3.Connection) -> list[dict]:
         fin = vendido or quitado or ahora
         dias = max((fin.date() - ingreso.date()).days, 0) if ingreso else None
         n_fotos = int(fotos.get(placa, 0))
+        # Desde cuándo tiene el precio que tiene: su último cambio real (o el ingreso). Con el precio pendiente no hay nada que contar
+        con_precio = precios[-1]["_hasta"] if precios else ingreso
+        en_venta = u is not None and estado == "disponible"
         bajo = p_inicial is not None and p_actual is not None and p_actual < p_inicial
         filas.append({
             "placa": placa, "vehiculo": resumen_vehiculo(u) if u else next((e["vehiculo"] for e in reversed(ev) if e["vehiculo"]), "sin datos oficiales"),
@@ -363,6 +373,8 @@ def vehiculos(db: sqlite3.Connection) -> list[dict]:
             "precio_inicial": p_inicial, "precio_actual": p_actual,
             "rebajas": len(rebajas), "rebaja_total": (p_inicial - p_actual) if bajo else 0.0,
             "rebaja_pct": round((p_inicial - p_actual) / p_inicial, 4) if bajo and p_inicial else 0.0,
+            "dias_mismo_precio": max((ahora.date() - con_precio.date()).days, 0) if en_venta and p_actual and con_precio else None,
+            "ultimo_texto": a_local(textos.get(placa)), "cargado_por": alta["usuario"] if alta else None,
             "fotos": n_fotos if u else None, "kilometraje": numero((u or {}).get("kilometraje")),
             "color": (u or {}).get("color") or None, "combustible": (u or {}).get("combustible") or None,
             "transmision": (u or {}).get("transmision") or None, "deudas": (u or {}).get("deudas") or None,
@@ -373,6 +385,126 @@ def vehiculos(db: sqlite3.Connection) -> list[dict]:
             "vendido_sin_fecha": estado == "vendido" and vendido is None,
         })
     return filas
+
+
+def historia(db: sqlite3.Connection, placa: str) -> dict | None:
+    """La línea de tiempo de un vehículo (lo más nuevo primero) y la curva de su precio, con las ediciones seguidas juntadas."""
+    ev = [e for e in _eventos(db, placa=placa) if e["tipo"] != "fuente"]
+    fila = next((a for a in vehiculos(db) if a["placa"] == placa), None) if ev else None
+    if not fila:
+        return None
+    iso = lambda t: t.isoformat(timespec="seconds") if t else None  # noqa: E731
+    curva = [{"momento": iso(fila["ingreso"]), "precio": fila["precio_inicial"]}] if fila["precio_inicial"] else []
+    curva += [{"momento": iso(e["_hasta"]), "precio": numero(e["despues"])} for e in precios_netos(ev)]
+    return {"placa": placa, "vehiculo": fila["vehiculo"], "estado": fila["estado"], "en_catalogo": fila["en_catalogo"], "ingreso": iso(fila["ingreso"]),
+            "vendido": iso(fila["vendido"]), "dias_en_catalogo": fila["dias_en_catalogo"], "dias_mismo_precio": fila["dias_mismo_precio"], "precios": curva,
+            "total": len(ev), "hechos": [{"momento": iso(a_local(e["momento"])), "tipo": e["tipo"], "que": DESCRIPCION.get(e["tipo"], e["tipo"]), "campo": e["campo"],
+                                          "antes": e["antes"], "despues": e["despues"], "quien": e["usuario"], "reconstruido": e["fuente"] == "reconstruido"}
+                                         for e in reversed(ev[-MAX_HECHOS:])]}
+
+
+# ───────────────────────────── Qué atender y tablero ─────────────────────────────
+
+MAX_HECHOS = 200
+ETAPAS_ESTANCADO = (90, 60, 30)
+DIAS_REPUBLICAR = 15      # desde que se preparó el último texto de su anuncio
+MIN_REBAJAS = 5           # con menos rebajas en la historia no se sugiere ningún precio
+
+
+def minimos_de(db: sqlite3.Connection) -> dict[str, float]:
+    try:
+        return dict(db.execute("SELECT placa, precio FROM minimos"))
+    except sqlite3.OperationalError:  # base anterior al contrato 15
+        return {}
+
+
+def rebaja_habitual(db: sqlite3.Connection) -> float | None:
+    """Cuánto suele bajar el negocio en cada rebaja (mediana de su propia historia, como fracción)."""
+    pcts = [1 - numero(e["despues"]) / numero(e["antes"]) for e in precios_netos(_eventos(db, tipos=("precio",))) if es_rebaja(e)]
+    return round(statistics.median(pcts), 4) if len(pcts) >= MIN_REBAJAS else None
+
+
+def por_atender(db: sqlite3.Connection, disp: list[dict]) -> list[dict]:
+    """Los disponibles que piden una decisión: estancados con el mismo precio y anuncios viejos. Lo más antiguo primero."""
+    hoy, habitual, minimos, filas = datetime.now(ZONA).date(), rebaja_habitual(db), minimos_de(db), []
+    for a in disp:
+        dias, quieto, precio = a["dias_en_catalogo"], a["dias_mismo_precio"], a["precio_actual"]
+        etapa = next((e for e in ETAPAS_ESTANCADO if min(dias or 0, quieto or 0) >= e), None)
+        texto_hace = (hoy - a["ultimo_texto"].date()).days if a["ultimo_texto"] else None
+        republicar = texto_hace is not None and texto_hace >= DIAS_REPUBLICAR
+        if not etapa and not republicar:
+            continue
+        sugerido = None
+        if etapa and habitual and precio:
+            piso = minimos.get(a["placa"]) or 0
+            sugerido = max(int(precio * (1 - habitual) // 10 * 10), piso)
+            sugerido = sugerido if sugerido < precio else None
+        filas.append({"placa": a["placa"], "vehiculo": a["vehiculo"], "precio": precio, "dias": dias, "dias_mismo_precio": quieto, "etapa": etapa,
+                      "sugerido": sugerido, "texto_hace": texto_hace if republicar else None})
+    return sorted(filas, key=lambda f: (-(f["etapa"] or 0), -(f["dias"] or 0), f["placa"]))
+
+
+# (clave, nombre, unidad, sube_es_malo, límite verde→amarillo, límite amarillo→rojo, qué hacer en rojo). Propuestos por el dueño (2026-12-25)
+REGLAS = (
+    ("antiguedad", "Días en venta (mediana de los disponibles)", "días", 30, 45, "Revisa los precios de «Por atender»: el patio está rotando lento."),
+    ("estancados_60", "Disponibles con más de 60 días", "vehículos", 2, 5, "Revisa el precio y las fotos de esas placas."),
+    ("consultas", "Placas consultadas a mano (últimos 30 días)", "consultas", 5, 15, "Se consulta mucho a mano: conviene mejorar esa parte."),
+    ("fotos", "Fotos por vehículo disponible", "fotos", 10, 8, "Toma más fotos de los que tienen pocas."),
+    ("revisar", "Fotos marcadas «Revisar»", "%", 5, 15, "Míralas en su ficha: puede haber personas o recortes por arreglar."),
+    ("sin_minimo", "Disponibles sin precio mínimo", "vehículos", 0, 5, "Ponles el mínimo en su ficha: sin él, Órbita no sabe hasta dónde bajar."),
+)
+
+
+def nivel(clave: str, v: float | None) -> str | None:
+    """verde, amarillo o rojo. En «consultas» y «revisar» el límite verde ya es amarillo (menos de 5 es verde); en «antigüedad», igual."""
+    if v is None:
+        return None
+    _, _, _, a, b, _ = next(r for r in REGLAS if r[0] == clave)
+    if clave == "fotos":  # aquí lo malo es que baje
+        return "verde" if v > a else "amarillo" if v >= b else "rojo"
+    verde = v < a if clave in ("antiguedad", "consultas", "revisar") else v <= a
+    return "verde" if verde else "amarillo" if v <= b else "rojo"
+
+
+def tablero(db: sqlite3.Connection, disp: list[dict], por_revisar: tuple[int, int] | None = None) -> list[dict]:
+    """Los seis semáforos del dueño, siempre con los datos de hoy. «antes»: la última lectura de una semana anterior."""
+    hoy = datetime.now(ZONA).date()
+    dias = [a["dias_en_catalogo"] for a in disp if a["dias_en_catalogo"] is not None]
+    minimos = minimos_de(db)
+    sin_minimo = [a["placa"] for a in disp if not 0 < minimos.get(a["placa"], 0) <= (a["precio_actual"] or 0)]
+    viejos = [a["placa"] for a in disp if (a["dias_en_catalogo"] or 0) > 60]
+    consultas = db.execute("SELECT COALESCE(SUM(COALESCE(valor, 1)), 0) FROM eventos WHERE tipo='consulta' AND fuente<>'reconstruido' AND fecha > ?",
+                           ((hoy - timedelta(days=30)).isoformat(),)).fetchone()[0]
+    valores = {"antiguedad": _mediana(dias), "estancados_60": len(viejos), "consultas": int(consultas),
+               "fotos": round(sum(a["fotos"] or 0 for a in disp) / len(disp), 1) if disp else None,
+               "revisar": round(100 * por_revisar[0] / por_revisar[1], 1) if por_revisar else None, "sin_minimo": len(sin_minimo)}
+    placas = {"estancados_60": viejos, "sin_minimo": sin_minimo, "fotos": [a["placa"] for a in disp if (a["fotos"] or 0) < 8]}
+    semana, lecturas = _lunes(hoy), _lecturas(db)
+    previa = next((s for s in sorted(lecturas, reverse=True) if s < semana), None)
+    filas = []
+    for clave, nombre, unidad, _, _, accion in REGLAS:
+        n = nivel(clave, valores[clave])
+        filas.append({"regla": clave, "nombre": nombre, "unidad": unidad, "valor": valores[clave], "nivel": n, "accion": accion if n == "rojo" else None,
+                      "placas": sorted(placas.get(clave, []))[:50] if n in ("amarillo", "rojo") else [],
+                      "antes": {"semana": previa, "valor": lecturas[previa].get(clave)} if previa else None})
+    return filas
+
+
+def _lunes(d: date) -> str:
+    return (d - timedelta(days=d.weekday())).isoformat()
+
+
+def _lecturas(db: sqlite3.Connection) -> dict[str, dict]:
+    f = db.execute("SELECT valor FROM meta WHERE clave='tablero'").fetchone()
+    return json.loads(f[0]) if f else {}
+
+
+def anotar_tablero(db: sqlite3.Connection, filas: list[dict]) -> None:
+    """Guarda la lectura de esta semana (se identifica por su lunes; la última vista manda). Quedan las 26 más nuevas."""
+    lecturas = {**_lecturas(db), _lunes(datetime.now(ZONA).date()): {f["regla"]: f["valor"] for f in filas}}
+    lecturas = {s: lecturas[s] for s in sorted(lecturas)[-26:]}
+    db.execute("INSERT OR REPLACE INTO meta VALUES ('tablero', ?)", (json.dumps(lecturas),))
+    db.commit()
 
 
 def periodo(desde: str | None, hasta: str | None, db: sqlite3.Connection) -> tuple[date, date]:
@@ -435,8 +567,9 @@ def _mediana(xs: list) -> float | None:
     return round(statistics.median(xs), 1) if xs else None
 
 
-def kpis(db: sqlite3.Connection, desde: str | None = None, hasta: str | None = None) -> dict:
-    """Todos los indicadores del período (fechas de Ecuador). Los de inventario son de hoy."""
+def kpis(db: sqlite3.Connection, desde: str | None = None, hasta: str | None = None, por_revisar: tuple[int, int] | None = None) -> dict:
+    """Todos los indicadores del período (fechas de Ecuador). Los de inventario, el tablero y lo por atender son de hoy.
+    por_revisar: fotos marcadas y terminadas de los disponibles (las cuenta el servidor, que sabe leer su preparación)."""
     d, h = periodo(desde, hasta, db)
     autos = vehiculos(db)
     en_cat = [a for a in autos if a["en_catalogo"]]
@@ -489,6 +622,10 @@ def kpis(db: sqlite3.Connection, desde: str | None = None, hasta: str | None = N
             if e["valor"] is not None:
                 f["ms"].append(e["valor"])
     sin_fotos = [a for a in en_cat if a["estado"] != "vendido" and not a["fotos"]]
+    cargas: dict[str, list[dict]] = {}
+    for a in en_cat:
+        if a["cargado_por"] and a["estado"] != "vendido":
+            cargas.setdefault(a["cargado_por"], []).append(a)
     total_ev, reconstruidos, primero = db.execute("SELECT COUNT(*), SUM(fuente='reconstruido'), MIN(momento) FROM eventos").fetchone()
     return {
         "periodo": {"desde": d.isoformat(), "hasta": h.isoformat(), "dias": n_dias},
@@ -528,6 +665,11 @@ def kpis(db: sqlite3.Connection, desde: str | None = None, hasta: str | None = N
                     "sin_consulta_oficial": sum(1 for a in en_cat if not a["consulta_oficial"]),
                     "sin_kilometraje": sum(1 for a in en_cat if a["kilometraje"] is None),
                     "completitud_promedio": _prom([a["completitud"] * 100 for a in en_cat if a["completitud"] is not None])},
+        "tablero": tablero(db, disp, por_revisar),
+        "por_atender": por_atender(db, disp),
+        "rebaja_habitual_pct": (h_ * 100 if (h_ := rebaja_habitual(db)) is not None else None),
+        "cargas": sorted(({"quien": q, "vehiculos": len(l), "completitud": _prom([a["completitud"] * 100 for a in l if a["completitud"] is not None]),
+                           "incompletos": sorted(a["placa"] for a in l if (a["completitud"] or 0) < 0.7)} for q, l in cargas.items()), key=lambda c: -c["vehiculos"]),
         "consultas": {"total": int(sum(e["valor"] or 1 for e in consultas)), "placas": len(placas_consultadas), "al_catalogo": len(placas_consultadas & altas),
                       "conversion": round(len(placas_consultadas & altas) / len(placas_consultadas), 4) if placas_consultadas else None},
         "fuentes": [{"fuente": f["fuente"], "consultas": f["consultas"], "exito": round(f["ok"] / f["consultas"], 4), "ms_promedio": _prom(f["ms"])}
@@ -565,6 +707,9 @@ COL_VEHICULOS: list[Columna] = [
     ("rebajas", "Rebajas", "entero", "Cuántas veces bajó el precio."),
     ("rebaja_total", "Rebaja total", "dinero", "Precio inicial menos precio actual (si bajó)."),
     ("rebaja_pct", "Rebaja total %", "porcentaje", "Rebaja total sobre el precio inicial."),
+    ("dias_mismo_precio", "Días con el mismo precio", "entero", "Desde su último cambio de precio, o desde el ingreso si nunca cambió (solo disponibles con precio)."),
+    ("ultimo_texto", "Último texto de anuncio", "fecha_hora", "La última vez que se generó o copió el texto de su publicación (la app no sabe si se llegó a publicar)."),
+    ("cargado_por", "Quién lo cargó", "texto", "«Administrador» o el nombre del vendedor (vacío: de antes de los roles o entró solo por la carpeta)."),
     ("fotos", "Fotos", "entero", "Fotos en el catálogo."),
     ("kilometraje", "Kilometraje", "entero", "Kilometraje escrito por el vendedor."),
     ("color", "Color", "texto", ""), ("combustible", "Combustible", "texto", ""), ("transmision", "Transmisión", "texto", ""),

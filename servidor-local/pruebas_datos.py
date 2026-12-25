@@ -79,6 +79,107 @@ class Bitacora(unittest.TestCase):
         local = datetime.now(datos.ZONA)
         self.assertEqual(venta["fecha"], local.date().isoformat())
 
+    def mover(self, dias, **filtro):
+        """Lleva unos hechos «dias» atrás, como si hubieran pasado entonces."""
+        for e in self.ev(**filtro):
+            t = datetime.fromisoformat(e["momento"].replace("Z", "+00:00")) - timedelta(days=dias)
+            self.alm.db.execute("UPDATE eventos SET momento=?, fecha=? WHERE id=?", (t.isoformat().replace("+00:00", "Z"), t.astimezone(datos.ZONA).date().isoformat(), e["id"]))
+
+    def fila(self, placa):
+        return next(a for a in datos.vehiculos(self.alm.db) if a["placa"] == placa)
+
+    def test_dias_con_el_mismo_precio_y_su_curva(self):
+        self.alm.guardar_unidad(unidad("ABC1234", precio=16500))
+        self.mover(50, tipo="alta")
+        self.assertEqual(self.fila("ABC1234")["dias_mismo_precio"], 50)  # sin cambios, desde el ingreso
+        for p in (1, 139, 15900):  # lo que pasó de verdad: se guarda mientras se escribe
+            self.alm.guardar_unidad(unidad("ABC1234", precio=p))
+        self.mover(20, tipo="precio")
+        self.assertEqual(self.fila("ABC1234")["dias_mismo_precio"], 20)
+        self.alm.guardar_unidad(unidad("ABC1234", precio=15900, color="Rojo"))
+        for p in (1, 15900):  # se escribió y se volvió al mismo: no es un cambio
+            self.alm.guardar_unidad(unidad("ABC1234", precio=p, color="Rojo"))
+        self.assertEqual(self.fila("ABC1234")["dias_mismo_precio"], 20)
+        h = datos.historia(self.alm.db, "ABC1234")
+        self.assertEqual([p["precio"] for p in h["precios"]], [16500, 15900])
+        self.assertEqual((h["dias_en_catalogo"], h["total"]), (50, len(self.ev(placa="ABC1234"))))
+        self.assertEqual(h["hechos"][-1]["tipo"], "alta")
+        self.assertIsNone(datos.historia(self.alm.db, "XYZ0987"))
+        self.alm.guardar_unidad(unidad("ABC1234", precio=15900, color="Rojo", estado="vendido"))
+        self.assertIsNone(self.fila("ABC1234")["dias_mismo_precio"])  # ya no está en venta
+
+    def test_precio_pendiente_no_cuenta_dias(self):
+        self.alm.guardar_unidad(unidad("ABC1234", precio=0))
+        self.mover(40, tipo="alta")
+        self.assertIsNone(self.fila("ABC1234")["dias_mismo_precio"])
+        self.alm.guardar_unidad(unidad("ABC1234", precio=7000))
+        self.assertEqual(self.fila("ABC1234")["dias_mismo_precio"], 0)
+
+    def disponibles(self):
+        return [a for a in datos.vehiculos(self.alm.db) if a["en_catalogo"] and a["estado"] == "disponible"]
+
+    def test_por_atender_estancados_con_rebaja_de_la_propia_historia(self):
+        for i, dias in enumerate((95, 61, 31, 29)):
+            self.alm.guardar_unidad(unidad(f"ABC100{i}", precio=10000))
+            self.mover(dias, tipo="alta", placa=f"ABC100{i}")
+        filas = datos.por_atender(self.alm.db, self.disponibles())
+        self.assertEqual([(f["placa"], f["etapa"], f["sugerido"]) for f in filas], [("ABC1000", 90, None), ("ABC1001", 60, None), ("ABC1002", 30, None)])  # sin historia no se sugiere
+        for i in range(datos.MIN_REBAJAS):  # rebajas del 5 % en vehículos ya vendidos
+            self.alm.guardar_unidad(unidad(f"XYZ200{i}", precio=1000))
+            self.alm.guardar_unidad(unidad(f"XYZ200{i}", precio=950, estado="vendido"))
+        self.alm.guardar_minimo("ABC1001", 9800)
+        filas = datos.por_atender(self.alm.db, self.disponibles())
+        self.assertEqual([f["sugerido"] for f in filas], [9500, 9800, 9500])  # nunca por debajo de su mínimo
+        self.alm.guardar_minimo("ABC1001", 10000)
+        self.assertIsNone(datos.por_atender(self.alm.db, self.disponibles())[1]["sugerido"])
+        self.alm.guardar_unidad(unidad("ABC1000", precio=9900))  # se acaba de rebajar: ya no pide otra
+        self.assertNotIn("ABC1000", [f["placa"] for f in datos.por_atender(self.alm.db, self.disponibles())])
+
+    def test_por_atender_anuncios_viejos_solo_si_se_sabe(self):
+        for p in ("ABC1234", "XYZ0987", "PRB0123"):
+            self.alm.guardar_unidad(unidad(p))
+        datos.registrar(self.alm.db, "texto-copiado", placa="ABC1234", fuente="app")
+        datos.registrar(self.alm.db, "publicacion-generada", placa="XYZ0987", fuente="app")
+        self.mover(15, tipo="texto-copiado")
+        self.mover(14, tipo="publicacion-generada")
+        self.assertEqual([(f["placa"], f["texto_hace"], f["etapa"]) for f in datos.por_atender(self.alm.db, self.disponibles())], [("ABC1234", 15, None)])
+
+    def test_niveles_del_tablero_en_sus_bordes(self):
+        for clave, casos in {"antiguedad": ((29.9, "verde"), (30, "amarillo"), (45, "amarillo"), (45.1, "rojo")), "estancados_60": ((2, "verde"), (3, "amarillo"), (5, "amarillo"), (6, "rojo")),
+                             "consultas": ((4, "verde"), (5, "amarillo"), (15, "amarillo"), (16, "rojo")), "fotos": ((10.1, "verde"), (10, "amarillo"), (8, "amarillo"), (7.9, "rojo")),
+                             "revisar": ((4.9, "verde"), (5, "amarillo"), (15, "amarillo"), (15.1, "rojo")), "sin_minimo": ((0, "verde"), (1, "amarillo"), (5, "amarillo"), (6, "rojo"))}.items():
+            for v, n in casos:
+                self.assertEqual(datos.nivel(clave, v), n, (clave, v))
+        self.assertIsNone(datos.nivel("revisar", None))
+
+    def test_tablero_con_datos_y_su_lectura_de_la_semana_pasada(self):
+        vacio = {f["regla"]: f for f in datos.tablero(self.alm.db, [])}
+        self.assertEqual((vacio["antiguedad"]["nivel"], vacio["fotos"]["nivel"], vacio["sin_minimo"]["valor"]), (None, None, 0))
+        for i in range(7):
+            self.alm.guardar_unidad(unidad(f"ABC100{i}", precio=1000))
+        self.alm.guardar_minimo("ABC1000", 900)
+        self.alm.guardar_minimo("ABC1001", 1000)
+        self.alm.guardar_unidad(unidad("ABC1001", precio=800))  # su mínimo quedó por encima del precio: no sirve
+        self.mover(70, tipo="alta", placa="ABC1002")
+        filas = datos.tablero(self.alm.db, self.disponibles(), (1, 10))
+        t = {f["regla"]: f for f in filas}
+        self.assertEqual((t["sin_minimo"]["valor"], t["sin_minimo"]["nivel"], "ABC1001" in t["sin_minimo"]["placas"]), (6, "rojo", True))
+        self.assertEqual((t["estancados_60"]["valor"], t["revisar"]["valor"], t["revisar"]["nivel"], t["fotos"]["nivel"]), (1, 10.0, "amarillo", "rojo"))
+        self.assertTrue(t["sin_minimo"]["accion"] and t["revisar"]["accion"] is None and t["antiguedad"]["antes"] is None)
+        datos.anotar_tablero(self.alm.db, filas)
+        self.assertIsNone(datos.tablero(self.alm.db, self.disponibles())[0]["antes"])  # la de esta semana no es «antes»
+        pasada = datos._lunes(HOY - timedelta(days=7))
+        self.alm.db.execute("UPDATE meta SET valor=? WHERE clave='tablero'", (json.dumps({pasada: {"sin_minimo": 9}}),))
+        t = {f["regla"]: f for f in datos.tablero(self.alm.db, self.disponibles())}
+        self.assertEqual(t["sin_minimo"]["antes"], {"semana": pasada, "valor": 9})
+
+    def test_quien_cargo_y_que_tan_completo(self):
+        marca = datos.USUARIO.set("Juan Pérez")
+        self.addCleanup(datos.USUARIO.reset, marca)
+        self.alm.guardar_unidad(unidad("ABC1234"))
+        c, = datos.kpis(self.alm.db)["cargas"]
+        self.assertEqual((c["quien"], c["vehiculos"], c["incompletos"]), ("Juan Pérez", 1, ["ABC1234"]))
+
     def test_quitar_guarda_lo_que_era_y_no_se_recorta(self):
         self.alm.guardar_unidad(unidad("ABC1234", estado="vendido"))
         self.alm.borrar_unidad("ABC1234", "tel-1111")

@@ -9,6 +9,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from aiohttp.test_utils import AioHTTPTestCase
@@ -3367,6 +3368,189 @@ class Roles(AioHTTPTestCase):
         self.assertEqual(db2.execute("SELECT COUNT(*) FROM eventos").fetchone()[0], antes)
         self.assertEqual(db2.execute("SELECT usuario FROM eventos WHERE placa='OLD0001'").fetchone(), (None,))
         db2.close()
+
+
+class ParaElPatio(AioHTTPTestCase):
+    """Contrato 15 (pedido del dueño, 2026-12-25): fecha de venta, precio mínimo privado y lo que un cliente pregunta antes de venir."""
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        app = s.crear_app(Path(self.tmp.name))
+        self.clave, self.alm = app[s.CLAVE_ACCESO], app[s.CLAVE_APP]
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.tmp.cleanup()
+
+    async def pedir(self, metodo, ruta, cuerpo=None, clave=None, **cab):
+        r = await self.client.request(metodo, ruta, json=cuerpo, headers={"X-Clave": clave or self.clave, **cab})
+        return r.status, await r.json()
+
+    async def poner(self, placa="PRB0123", clave=None, base=None, **campos):
+        u = {"placa": placa, "precio": 5000, "estado": "disponible", "agregado": "2026-12-01", **campos}
+        return await self.pedir("PUT", f"/catalogo/{placa}", u, clave, **({"X-Edicion-Base": str(base)} if base is not None else {}))
+
+    async def vendedor(self):
+        return (await self.pedir("POST", "/catalogo/vendedores", {"nombre": "Juan Pérez"}))[1]["clave"]
+
+    # ── vendidoEl ──
+    async def test_la_fecha_de_venta_se_sella_una_vez_y_se_quita_si_vuelve_a_la_venta(self):
+        _, u = await self.poner()
+        self.assertNotIn("vendidoEl", u)
+        _, u = await self.poner(estado="reservado")
+        self.assertNotIn("vendidoEl", u)
+        _, u = await self.poner(estado="vendido")
+        sello = u["vendidoEl"]
+        self.assertLess(abs((datetime.now(timezone.utc) - datetime.fromisoformat(sello.replace("Z", "+00:00"))).total_seconds()), 30)
+        await asyncio.sleep(0.02)
+        _, u = await self.poner(estado="vendido", color="Rojo")
+        self.assertEqual((u["vendidoEl"], u["color"]), (sello, "Rojo"))  # guardar otra cosa no la mueve
+        _, u = await self.poner(estado="disponible", color="Rojo")
+        self.assertNotIn("vendidoEl", u)
+        _, u = await self.poner(estado="vendido", color="Rojo")
+        self.assertGreater(u["vendidoEl"], sello)  # se vendió otra vez: fecha nueva
+
+    async def test_la_fecha_no_la_pone_un_telefono_ni_se_inventa(self):
+        falsa = "2020-01-01T00:00:00.000Z"
+        _, u = await self.poner(vendidoEl=falsa)
+        self.assertNotIn("vendidoEl", u)
+        _, u = await self.poner(estado="vendido", vendidoEl=falsa)
+        self.assertNotEqual(u["vendidoEl"], falsa)
+        _, u = await self.poner("TST4567", estado="vendido", vendidoEl=falsa)  # entra ya vendido: no se sabe cuándo
+        self.assertNotIn("vendidoEl", u)
+        self.assertEqual((await self.pedir("GET", "/catalogo"))[1]["recienVendidos"], ["PRB0123"])
+
+    async def test_un_telefono_que_no_conoce_la_fecha_no_crea_ediciones_ni_conflictos(self):
+        await self.poner()
+        _, u = await self.poner(estado="vendido", base=1)
+        sin = {k: v for k, v in u.items() if k not in ("vendidoEl", "placa")}
+        estado, r = await self.poner(**sin, base=1)  # reintenta con la edición vieja y sin la fecha: es lo mismo
+        self.assertEqual((estado, r["edicion"], r["vendidoEl"]), (200, 2, u["vendidoEl"]))
+        estado, r = await self.poner(**{**sin, "color": "Rojo"}, base=1)
+        self.assertEqual((estado, r["campos"]), (409, ["color"]))
+
+    async def test_ventana_de_recien_vendido_con_su_borde(self):
+        await self.poner()
+        _, u = await self.poner(estado="vendido")
+        t = datetime.fromisoformat(u["vendidoEl"].replace("Z", "+00:00"))
+        dentro, borde = t + timedelta(hours=48, seconds=-1), t + timedelta(hours=48)
+        self.assertEqual(self.alm.recien_vendidos(dentro), {"recienVendidos": ["PRB0123"], "ventanaVendidoHoras": 48})
+        self.assertEqual(self.alm.recien_vendidos(borde)["recienVendidos"], [])
+        # Órbita lo recibe también cuando no hay ningún cambio que traer
+        hasta = self.alm.ultimo_cambio()
+        d = (await self.pedir("GET", f"/catalogo/cambios?desde={hasta}"))[1]
+        self.assertEqual((d["unidades"], d["recienVendidos"]), ([], ["PRB0123"]))
+        self.assertIs(self.alm.unidad("PRB0123")["decirVendido"], False)  # sigue mandando lo que el dueño deja decir
+
+    async def test_quitar_y_devolver_conserva_la_fecha(self):
+        await self.poner()
+        _, u = await self.poner(estado="vendido")
+        await self.pedir("DELETE", "/catalogo/PRB0123")
+        quitado = (await self.pedir("GET", "/catalogo/papelera"))[1][0]["quitado"]
+        self.assertEqual((await self.pedir("POST", "/catalogo/papelera/PRB0123", {"quitado": quitado}))[0], 200)
+        self.assertEqual(self.alm.unidad("PRB0123")["vendidoEl"], u["vendidoEl"])
+
+    async def test_los_vendidos_de_antes_toman_su_fecha_de_la_bitacora(self):
+        await self.poner()
+        await self.poner(estado="vendido")
+        await self.poner("TST4567", estado="vendido")
+        db = self.alm.db
+        for placa, texto in db.execute("SELECT placa, datos FROM unidades").fetchall():  # como los guardaba la 1.20.0
+            db.execute("UPDATE unidades SET datos=? WHERE placa=?", (json.dumps({k: v for k, v in json.loads(texto).items() if k != "vendidoEl"}), placa))
+        db.execute("UPDATE eventos SET momento='2026-12-23T19:25:00.000Z' WHERE tipo='estado'")
+        hasta, hechos = self.alm.ultimo_cambio(), db.execute("SELECT COUNT(*) FROM eventos").fetchone()
+        db.commit()
+        s.Almacen(Path(self.tmp.name)).db.close()  # como al encender el servidor con la versión nueva
+        self.assertEqual(self.alm.unidad("PRB0123")["vendidoEl"], "2026-12-23T19:25:00.000Z")
+        self.assertNotIn("vendidoEl", self.alm.unidad("TST4567"))  # la bitácora no sabe cuándo: queda sin fecha
+        self.assertEqual([u["placa"] for u in self.alm.cambios_desde(hasta)["unidades"]], ["PRB0123"])
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM eventos").fetchone(), hechos)  # no es un hecho del negocio
+        otra_vez = self.alm.ultimo_cambio()
+        s.Almacen(Path(self.tmp.name)).db.close()
+        self.assertEqual(self.alm.ultimo_cambio(), otra_vez)
+
+    async def test_nada_de_esto_vence_el_catalogo_en_pdf(self):
+        await self.poner()
+        antes = s.lo_que_se_ve(self.alm.unidad("PRB0123"))
+        await self.poner(visita="cita", pruebaManejo="si", soloContado="no", detalles=[{"tipo": "pintura", "texto": "Rayón en la puerta"}])
+        self.assertEqual(s.lo_que_se_ve(self.alm.unidad("PRB0123")), antes)
+        await self.poner(estado="vendido")
+        self.assertEqual({k: v for k, v in s.lo_que_se_ve(self.alm.unidad("PRB0123")).items() if k != "estado"}, {k: v for k, v in antes.items() if k != "estado"})
+
+    # ── Precio mínimo ──
+    async def test_el_minimo_solo_lo_ve_el_administrador(self):
+        clave = await self.vendedor()
+        await self.poner()
+        ws = await self.client.ws_connect("/ws")
+        await ws.send_json({"tipo": "clave", "clave": clave})
+        await ws.receive_json()
+        hasta = self.alm.ultimo_cambio()
+        self.assertEqual(await self.pedir("PUT", "/catalogo/minimos/PRB0123", {"precioMinimo": 4321}), (200, {"placa": "PRB0123", "precioMinimo": 4321}))
+        await self.poner(precio=4900, clave=clave)
+        self.assertNotIn("4321", json.dumps(await ws.receive_json(timeout=5)))
+        for ruta in ("/catalogo", f"/catalogo/cambios?desde={hasta}"):
+            self.assertEqual((await self.pedir("GET", ruta))[1]["minimos"], {"PRB0123": 4321}, ruta)
+        for ruta in ("/catalogo", f"/catalogo/cambios?desde={hasta}", "/catalogo/cambios?desde=0", "/cambios?placa=PRB0123", "/cambios"):
+            estado, d = await self.pedir("GET", ruta, clave=clave)
+            self.assertEqual(estado, 200)
+            self.assertNotIn("4321", json.dumps(d), ruta)
+            self.assertNotIn("minimos", d, ruta)
+        for metodo, ruta in (("PUT", "/catalogo/minimos/PRB0123"), ("GET", "/catalogo/ingresos"), ("GET", "/catalogo/datos/historia/PRB0123")):
+            self.assertEqual((await self.pedir(metodo, ruta, {"precioMinimo": 1} if metodo == "PUT" else None, clave=clave))[0], 403, ruta)
+        self.assertEqual((await self.pedir("GET", "/catalogo/ingresos"))[1]["minimos"], {"PRB0123": 4321})
+        # Tampoco se cuela en el vehículo aunque alguien lo mande ahí
+        await self.poner(precio=4900, precioMinimo=4321)
+        self.assertNotIn("4321", json.dumps(self.alm.unidades()))
+
+    async def test_el_minimo_se_valida_se_quita_y_deja_de_valer_si_el_precio_baja_mas(self):
+        self.assertEqual((await self.pedir("PUT", "/catalogo/minimos/PRB0123", {"precioMinimo": 100}))[0], 404)
+        await self.poner()
+        for malo in (0, -1, 5001, "4000", True):
+            self.assertEqual((await self.pedir("PUT", "/catalogo/minimos/PRB0123", {"precioMinimo": malo}))[0], 400, malo)
+        await self.pedir("PUT", "/catalogo/minimos/PRB0123", {"precioMinimo": 5000})
+        self.assertEqual(self.alm.minimos_vigentes(), {"PRB0123": 5000})
+        await self.poner(precio=4500)
+        self.assertEqual((self.alm.minimos_vigentes(), self.alm.minimos()), ({}, {"PRB0123": 5000}))
+        await self.pedir("PUT", "/catalogo/minimos/PRB0123", {"precioMinimo": None})
+        self.assertEqual(self.alm.minimos(), {})
+        filas = self.alm.db.execute("SELECT antes, despues, usuario FROM eventos WHERE tipo='minimo' ORDER BY id").fetchall()
+        self.assertEqual(filas, [(None, "5000", "Administrador"), ("5000", None, "Administrador")])
+
+    # ── Detalles, visita, prueba de manejo y solo contado ──
+    async def test_atencion_se_guarda_se_borra_y_una_app_anterior_no_la_pierde(self):
+        datos_ = {"visita": "cita", "pruebaManejo": "no", "soloContado": "si", "detalles": [{"tipo": "golpe", "texto": "Parachoques trasero"}]}
+        await self.poner(**datos_)
+        _, u = await self.poner(precio=4800)  # app 0.53.1: no los manda
+        self.assertEqual({k: u.get(k) for k in datos_}, datos_)
+        edicion = u["edicion"]
+        _, u = await self.poner(precio=4800, **{**datos_, "visita": "", "detalles": []})
+        self.assertEqual(("visita" in u, "detalles" in u, u["pruebaManejo"], u["edicion"]), (False, False, "no", edicion + 1))
+        _, u = await self.poner(precio=4800, visita="", detalles=[], pruebaManejo="no", soloContado="si")
+        filas = self.alm.db.execute("SELECT antes, despues FROM eventos WHERE campo='detalles'").fetchall()
+        self.assertEqual(filas, [("golpe: Parachoques trasero", None)])  # legible en la historia, no en JSON
+        self.assertEqual(u["edicion"], edicion + 1)  # vacío y sin anotar es lo mismo: no es otro cambio
+
+    async def test_atencion_rechaza_lo_que_no_es(self):
+        bien = {"tipo": "motor", "texto": "Cambio de banda"}
+        for malo in ({"visita": "mañana"}, {"pruebaManejo": True}, {"soloContado": "tal vez"}, {"detalles": "rayón"}, {"detalles": [{"tipo": "motor"}]},
+                     {"detalles": [{**bien, "tipo": "x"}]}, {"detalles": [{**bien, "texto": "  "}]}, {"detalles": [{**bien, "texto": "x" * 201}]},
+                     {"detalles": [{**bien, "otro": 1}]}, {"detalles": [bien] * 21}):
+            self.assertEqual((await self.poner(**malo))[0], 400, malo)
+        self.assertEqual((await self.poner(detalles=[bien] * 20))[0], 200)
+        d = json.loads((Path(s.__file__).resolve().parent.parent / "src" / "contrato.json").read_text(encoding="utf-8"))["atencion"]
+        self.assertEqual({k: tuple(d[k]) for k in s.ATENCION}, s.ATENCION)
+        self.assertEqual((tuple(d["tiposDetalle"]), d["maximoDetalles"]), (s.TIPOS_DETALLE, s.MAX_DETALLES))
+
+    async def test_historia_y_tablero_por_la_api(self):
+        self.assertEqual((await self.pedir("GET", "/catalogo/datos/historia/PRB0123"))[0], 404)
+        await self.poner()
+        await self.poner(estado="vendido")
+        h = (await self.pedir("GET", "/catalogo/datos/historia/PRB0123"))[1]
+        self.assertEqual([(x["tipo"], x["despues"], x["quien"]) for x in h["hechos"]], [("estado", "vendido", "Administrador"), ("alta", "disponible", "Administrador")])
+        k = (await self.pedir("GET", "/catalogo/datos/indicadores"))[1]
+        self.assertEqual([t["regla"] for t in k["tablero"]], [r[0] for r in s.datos.REGLAS])
+        self.assertEqual(len(s.datos._lecturas(self.alm.db)), 1)
 
 
 class DatosDelNegocio(AioHTTPTestCase):

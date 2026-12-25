@@ -17,9 +17,10 @@ import { registrarConsulta } from '../servicios/registroPlacas'
 import { dinero, fechaLarga, precio, precioVenta } from '../dominio/formato'
 import {
   alertasDe, camposDe, candidatosHistorial, completarConHistorial, esMoto, cuentasDe, faltantesDe, filtrar, FILTRO_INICIAL, FILTRO_VACIO, fuentesDe, LIMITES, leerLista, listaFuentes,
-  nombreCorto, normalizarUnidad, odometroDe, oficialesDe, versionDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, seDiceVendido, seOfrece, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
-  type Orden, type Unidad,
+  NOMBRE_DETALLE, NOMBRES_CAMPO, nombreCorto, normalizarUnidad, odometroDe, oficialesDe, versionDe, ordenar, paginasIndice, precioDeTexto, problemaPrecio, recortar, recortarAmt, seDiceVendido, seOfrece, textoWhatsApp, UNIDAD_VACIA, valorFicha, type CampoManual, type Filtro,
+  type Detalle, type Orden, type TipoDetalle, type Unidad,
 } from './inventario'
+import contrato from '../contrato.json'
 import { camposCambiados, precioAnteriorTras } from '../dominio/sincronia'
 import { unidadAlHistorial } from '../servicios/sincronizar'
 import { CAMPOS_PENDIENTE, completarUnidad, pendientes } from '../dominio/pendientes'
@@ -32,8 +33,8 @@ import { anotarSiEsFalla, anotarUso } from '../servicios/uso'
 import { carpetasEnEspera, crearRepositorio, leerUnidadesLocales, MAX_FOTOS, type Conflicto, type Datos as DatosCatalogo, type EstadoCola, type EstadoConexion, type Foto, type Repositorio, type NoAceptado, type Quitado, type Automatizacion, type ProgresoFoto, type Procesamiento, conProgreso, fotosDetenidas, resumenMarketplace } from './repositorio'
 import { migrarAlServidor, todoEnServidor, ultimoInforme, type InformeMigracion } from './migracion'
 import { InformeMigracionVista, RevisionCatalogo } from './Revision'
-import { Datos } from './Datos'
-import { IngresosProveedor, IngresoVehiculo, PagosDuenos, RolCtx, useEsAdmin, useIdentidad, Vendedores } from './Equipo'
+import { Datos, HistoriaVehiculo } from './Datos'
+import { IngresosProveedor, IngresoVehiculo, MinimoVehiculo, PagosDuenos, RolCtx, useEsAdmin, useIdentidad, Vendedores } from './Equipo'
 import { FotoServidor, SERVIDOR_CONECTADO } from './FotoServidor'
 import { fecha, kilometraje } from '../placas/informe'
 
@@ -751,13 +752,58 @@ function EditorUnidad({ u, cambiar, quitar, reintentar, reintentando, alertas, p
       <label className="campo"><span>Puntos a favor (uno por línea, salen en «Por qué este precio»)</span>
         <textarea className="entrada" rows={3} maxLength={LIMITES.caracteresDestacados} value={u.destacados} onChange={(e) => cambiar({ destacados: e.target.value })} placeholder={'Llantas nuevas\nRecién afinado'} />
       </label>
+      <ParaContestar u={u} cambiar={cambiar} />
       <p className="ayuda">Datos oficiales: {fuentes.length ? listaFuentes(fuentes) : 'sin consultar'}{u.consulta ? ` · ${new Date(u.consulta.consultado).toLocaleDateString('es-EC')}` : ''}</p>
       <div className="fila botones">
         <button type="button" className="boton secundario" disabled={reintentando} onClick={() => void reintentar()}>{reintentando ? 'Consultando…' : 'Actualizar datos oficiales'}</button>
         {esAdmin && <button type="button" className="boton peligro" onClick={() => { if (confirm(configServidor() ? `¿Quitar ${u.placa} del catálogo? Queda 30 días en «Quitados» con sus fotos, por si hay que devolverlo.` : `¿Quitar ${u.placa} del catálogo con sus fotos? En este teléfono no se puede deshacer.`)) quitar() }}>Quitar del catálogo</button>}
       </div>
+      {esAdmin && conServidor && <MinimoVehiculo placa={u.placa} precioActual={u.precio} />}
       {esAdmin && conServidor && <IngresoVehiculo placa={u.placa} />}
+      {esAdmin && conServidor && <HistoriaVehiculo c={configServidor()!} placa={u.placa} version={u.edicion} />}
     </div>
+  )
+}
+
+/** Lo que un cliente pregunta antes de venir. Órbita lo contesta con esto; lo que quede sin anotar, dice que lo confirma. */
+function ParaContestar({ u, cambiar }: { u: Unidad; cambiar: (c: Partial<Unidad>, inmediato?: boolean) => void }) {
+  // Una fila recién agregada, sin texto, vive solo aquí: al servidor van las que ya dicen algo
+  const conTexto = (l: Detalle[]) => l.filter((d) => d.texto.trim())
+  const [filas, setFilas] = useState<Detalle[]>(u.detalles)
+  const guardados = JSON.stringify(u.detalles)
+  useEffect(() => { setFilas((f) => (JSON.stringify(conTexto(f)) === guardados ? f : JSON.parse(guardados) as Detalle[])) }, [guardados])
+  const poner = (l: Detalle[], inmediato = false) => { setFilas(l); if (JSON.stringify(conTexto(l)) !== guardados) cambiar({ detalles: conTexto(l) }, inmediato) }
+  const anotados = [u.visita, u.pruebaManejo, u.soloContado].filter(Boolean).length + u.detalles.length
+  const elegir = (campo: 'visita' | 'pruebaManejo' | 'soloContado', etiqueta: string, opciones: [string, string][]) => (
+    <label className="campo"><span>{etiqueta}</span>
+      <select className="entrada" value={u[campo]} onChange={(e) => cambiar({ [campo]: e.target.value }, true)}>
+        <option value="">Sin anotar</option>{opciones.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+      </select>
+    </label>
+  )
+  return (
+    <details className="para-contestar">
+      <summary>Para contestar a los clientes <small>{anotados ? `${anotados} ${anotados === 1 ? 'dato anotado' : 'datos anotados'}` : 'sin anotar'}</small></summary>
+      <p className="ayuda">Lo usa Órbita por WhatsApp. No sale en el PDF ni en el anuncio. Lo que dejes sin anotar, Órbita no lo sabe.</p>
+      <div className="campos-unidad">
+        {elegir('visita', '¿Se puede ver?', [['patio', 'Sí, en el patio'], ['cita', 'Solo con cita'], ['no', 'Todavía no']])}
+        {elegir('pruebaManejo', '¿Prueba de manejo?', [['si', 'Sí'], ['no', 'No']])}
+        {elegir('soloContado', '¿Solo de contado?', [['si', 'Sí: sin tarjeta ni otro vehículo'], ['no', 'No']])}
+      </div>
+      <strong>Detalles de su estado</strong>
+      <ul className="lista-detalles">
+        {filas.map((d, i) => (
+          <li key={i}>
+            <select className="entrada" aria-label={`Tipo del detalle ${i + 1}`} value={d.tipo} onChange={(e) => poner(filas.map((x, n) => (n === i ? { ...x, tipo: e.target.value as TipoDetalle } : x)), true)}>
+              {(Object.keys(NOMBRE_DETALLE) as TipoDetalle[]).map((t) => <option key={t} value={t}>{NOMBRE_DETALLE[t]}</option>)}
+            </select>
+            <input className="entrada" aria-label={`Detalle ${i + 1}`} value={d.texto} maxLength={LIMITES.caracteresPorDato} placeholder="Rayón en la puerta derecha" onChange={(e) => poner(filas.map((x, n) => (n === i ? { ...x, texto: e.target.value } : x)))} />
+            <button type="button" className="boton secundario" aria-label={`Quitar el detalle ${i + 1}`} onClick={() => poner(filas.filter((_, n) => n !== i), true)}><Ico i={X} /></button>
+          </li>
+        ))}
+      </ul>
+      <button type="button" className="boton secundario" disabled={filas.length >= contrato.atencion.maximoDetalles || filas.some((d) => !d.texto.trim())} onClick={() => poner([...filas, { tipo: 'pintura', texto: '' }])}>＋ Agregar detalle</button>
+    </details>
   )
 }
 
@@ -984,14 +1030,9 @@ function AutomatizacionVista({ repo }: { repo: Repositorio }) {
   )
 }
 
-const NOMBRES_CAMPO: Record<string, string> = {
-  precio: 'Precio', precioAnterior: 'Precio anterior', kilometraje: 'Kilometraje', color: 'Color', transmision: 'Transmisión', combustible: 'Combustible',
-  version: 'Versión', destacados: 'Puntos a favor', deudas: 'Valores pendientes', negociable: 'Negociable', estado: 'Estado', decirVendido: 'Se puede decir que se vendió', manual: 'Correcciones de la ficha',
-  consulta: 'Datos oficiales', amt: 'Revisión técnica (AMT)', agregado: 'Fecha de alta', error: 'Consulta fallida',
-}
 const valorLegible = (v: unknown) => (v === undefined || v === null || v === '' ? '—' : typeof v === 'boolean' ? (v ? 'Sí' : 'No')
   : typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) ? new Date(v).toLocaleString('es-EC', { dateStyle: 'medium', timeStyle: 'short' })
-  : typeof v === 'number' ? v.toLocaleString('es-EC') : typeof v === 'object' ? 'datos distintos' : String(v))
+  : typeof v === 'number' ? v.toLocaleString('es-EC') : Array.isArray(v) ? v.map((d: Partial<Detalle>) => d?.texto ?? '…').join(' · ') || '—' : typeof v === 'object' ? 'datos distintos' : String(v))
 
 /** Otro teléfono cambió los mismos datos mientras este no tenía señal: se elige qué queda en cada dato (nada se pisa solo). */
 const QUE_ES: Record<string, string> = { guardar: 'Datos', borrar: 'Quitar del catálogo', foto: 'Foto nueva', borrarFoto: 'Quitar una foto', ordenar: 'Orden de las fotos' }

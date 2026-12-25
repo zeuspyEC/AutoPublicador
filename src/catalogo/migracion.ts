@@ -10,7 +10,7 @@ import { pedirJson, type ConfigServidor } from '../servicios/servidorPropio'
 import { guardarJson, leerJson } from '../servicios/almacen'
 import { distanciaHuellas, huellaImagen, sha256Hex, UMBRAL_PARECIDA } from './huellas'
 import { placaCanonica } from '../servicios/placa'
-import { seDiceVendido, type Unidad } from './inventario'
+import { CAMPOS_ATENCION, seDiceVendido, type Unidad } from './inventario'
 import { imagenesLocales, leerUnidadesLocales } from './repositorio'
 
 export interface FotoServidor { id: string; placa: string; orden: number; url: string; sha256?: string | null; huella?: string | null; estado?: string }
@@ -75,7 +75,7 @@ const vacio = (v: unknown) => v === null || v === undefined || v === '' || (Arra
 // Datos del vehículo que un pase puede completar. Nada más cuenta como «falta» (RC-31): ni campos de versiones viejas que el
 // servidor no guarda («foto», de la 0.17), ni los avisos que él pone y quita (AVISOS_TEMPORALES en servidor-local/servidor.py)
 const SE_COMPLETA: readonly (keyof Unidad)[] = ['precio', 'consulta', 'amt', 'version', 'kilometraje', 'color', 'transmision', 'combustible',
-  'destacados', 'deudas', 'negociable', 'estado', 'decirVendido', 'precioAnterior', 'manual']
+  'destacados', 'deudas', 'negociable', 'estado', 'decirVendido', 'precioAnterior', 'manual', ...CAMPOS_ATENCION]
 
 /**
  * Pasa al servidor lo de este teléfono. Con `soloRevisar` NO envía nada: compara igual (placa exacta o escrita de otra forma;

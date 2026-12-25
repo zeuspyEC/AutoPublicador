@@ -1,8 +1,9 @@
 # Datos, auditoría e indicadores (desde la v0.25.0, 2026-12-03)
 
-> Vigente en v0.53.1 (comprobado el 2026-12-24 contra `datos.py`, `uso.ts` y `Datos.tsx`). Lo que se sumó desde la v0.25: los errores que ve la persona en la app (`error`, v0.39);
+> Vigente en v0.54.0 (comprobado el 2026-12-25 contra `datos.py`, `uso.ts` y `Datos.tsx`). Lo que se sumó desde la v0.25: los errores que ve la persona en la app (`error`, v0.39);
 > **quién** hizo cada cosa, «Administrador» o el nombre del vendedor (`usuario`, v0.43); los datos de ingreso y los vendedores creados o revocados (`ingreso`, `vendedor`, v0.43);
 > las fotos con precio (`tarjeta`, v0.45) y los datos del negocio (`negocio`, v0.46). Desde los roles, esta pantalla y las descargas son **solo del administrador**.
+> El precio mínimo (`minimo`, v0.54) queda solo aquí y en su tabla: el historial que lee el equipo dice que cambió, sin el monto. Copiar un título o una descripción anota la placa (v0.54).
 > El evento `pdf-generado` anota vehículos, hojas, si lleva hoja de fotos, cómo se entregó (compartido, descargado, app) y los MB.
 
 Todo lo que pasa en el catálogo y en las tres apps queda en una **bitácora permanente** con fecha y hora. De ella salen los
@@ -25,6 +26,30 @@ indicadores del negocio, que se pueden ver en el teléfono y descargar para audi
 
 Cada descarga también queda en la bitácora: quién la pidió y desde qué teléfono, cuándo, en qué formato y de qué
 período.
+
+## Tablero y «Por atender» (v0.54)
+
+Siempre con los datos de hoy, sea cual sea el período elegido. El color va con su palabra: Bien, Atento o Actúa.
+
+| Regla | Bien | Atento | Actúa |
+|---|---|---|---|
+| Días en venta (mediana de los disponibles) | menos de 30 | 30 a 45 | más de 45 |
+| Disponibles con más de 60 días | 0 a 2 | 3 a 5 | más de 5 |
+| Placas consultadas a mano en los últimos 30 días | menos de 5 | 5 a 15 | más de 15 |
+| Fotos por vehículo disponible | más de 10 | 8 a 10 | menos de 8 |
+| Fotos marcadas «Revisar», de las ya preparadas | menos de 5 % | 5 a 15 % | más de 15 % |
+| Disponibles sin precio mínimo que sirva | 0 | 1 a 5 | más de 5 |
+
+Los límites los propuso el dueño (2026-12-25) y están en `REGLAS` (`datos.py`). Al abrir la pantalla se guarda la lectura de la semana (tabla `meta`, clave
+`tablero`, las 26 últimas) y se muestra al lado la de la anterior. Una semana en que nadie la abre no deja lectura.
+
+**«Por atender»** junta los disponibles que piden una decisión:
+- **Estancado (30, 60 o 90 días):** lleva ese tiempo en venta **y** con el mismo precio. Una rebaja vuelve a empezar la cuenta; corregir el precio y dejarlo igual, no.
+- **Rebaja para pensar:** la mediana de las rebajas propias, solo si hay 5 o más en la historia, y nunca por debajo del precio mínimo. Nada cambia solo.
+- **Anuncio viejo:** hace 15 días o más que se generó o copió su texto. La app no sabe si se llegó a publicar en Facebook, y de un vehículo sin ese registro no se avisa nada.
+
+**Quién cargó cada ficha y qué tan completa está** sale en «Calidad». En la hoja Vehículos hay tres columnas nuevas: días con el mismo precio, último texto de
+anuncio y quién lo cargó. Lo que entró antes de los roles, o solo por la carpeta, no tiene nombre.
 
 ## El libro de Excel
 
@@ -93,7 +118,7 @@ costos) o de servicios externos quedan para después.
 | 21 | Precio final real de la venta (distinto del publicado) | |
 | 22 | Costo de compra y gastos de cada vehículo (margen) | ◐ cómo ingresó y los montos, privados del administrador (v0.43, CAT-09); falta el margen |
 | 23 | Visitas y preguntas de clientes por vehículo | |
-| 24 | Dónde se publicó cada vehículo (Marketplace, grupos) y cuándo | |
+| 24 | Dónde se publicó cada vehículo (Marketplace, grupos) y cuándo | ◐ cuándo se preparó su último texto (v0.54); falta dónde y si se publicó |
 | 25 | Cuántas veces se envió cada vehículo en un PDF | |
 | 26 | Firma encadenada de la bitácora (cada fila con la huella de la anterior: detecta cambios a mano) | |
 | 27 | Copia de la bitácora fuera del teléfono | |
@@ -125,7 +150,7 @@ costos) o de servicios externos quedan para después.
 | 48 | Margen por vehículo (necesita la idea 22) | |
 | 49 | Embudo: consulta → catálogo → PDF → venta | |
 | 50 | Vehículos que más se envían en PDF y no se venden | |
-| 51 | Cumplimiento de la ficha por vendedor (necesita la idea 19) | |
+| 51 | Cumplimiento de la ficha por vendedor (v0.54) | ✔ |
 | 52 | Tiempo entre la consulta de la placa y el ingreso al catálogo | |
 | 53 | Temporada: ventas por mes del año | |
 | 54 | Pronóstico de ventas del mes | |
@@ -167,11 +192,11 @@ costos) o de servicios externos quedan para después.
 |---|---|---|
 | 81 | Pantalla «Datos y auditoría» con indicadores, gráfico diario o semanal, marcas y descargas | ✔ |
 | 82 | En la app instalada, el archivo se comparte con el menú de Android | ✔ |
-| 83 | Aviso de vehículos estancados (más de 60 días) | |
-| 84 | Aviso de fichas incompletas a quien las cargó | |
+| 83 | Aviso de vehículos estancados: 30, 60 y 90 días («Por atender», v0.54) | ✔ |
+| 84 | Aviso de fichas incompletas a quien las cargó | ◐ el administrador ve cuáles y de quién (v0.54); falta avisarle a la persona |
 | 85 | Meta mensual de ventas con avance | |
 | 86 | Comparar con el período anterior | |
-| 87 | Ver la historia de un vehículo (su línea de tiempo) desde su ficha | |
+| 87 | Ver la historia de un vehículo (su línea de tiempo) desde su ficha (v0.54) | ✔ |
 | 88 | Ranking de vendedores (necesita la idea 19) | |
 | 89 | Mapa de calor por hora y día | |
 | 90 | Widget del inventario en la pantalla de inicio | |
@@ -182,7 +207,7 @@ costos) o de servicios externos quedan para después.
 | 95 | Panel de datos en la PC (panel de administración) | |
 | 96 | Búsqueda en la bitácora por placa, fecha o tipo | |
 | 97 | Comparar dos vehículos parecidos | |
-| 98 | Sugerencia de precio según la historia propia | |
+| 98 | Sugerencia de precio según la historia propia | ◐ rebaja sugerida a los estancados (v0.54); el precio inicial necesita más ventas |
 | 99 | Exportar un vehículo con toda su historia para el comprador | |
 | 100 | Recordatorio de exportar el mes para la contabilidad | |
 

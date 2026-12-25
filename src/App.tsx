@@ -693,7 +693,7 @@ export default function App() {
 
                 <section className="tarjeta paso" ref={listaRef}>
                   <h2><span className="numero">4</span> Publicación lista</h2>
-                  <Resultados v={v} titulos={titulos} descripciones={descripciones}
+                  <Resultados v={v} placa={placaNormal || undefined} titulos={titulos} descripciones={descripciones}
                     seleccion={seleccion} cambiar={setSeleccion} guardada={guardada} etiquetas={etiquetasFB}
                     alGuardar={() => { almacen.guardarEnHistorial(publicacion()); setHistorial(almacen.historial()) }} />
                 </section>

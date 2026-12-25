@@ -1,7 +1,7 @@
 {
   "name": "autopublicador",
   "private": true,
-  "version": "0.53.1",
+  "version": "0.54.0",
   "license": "MIT",
   "type": "module",
   "scripts": {

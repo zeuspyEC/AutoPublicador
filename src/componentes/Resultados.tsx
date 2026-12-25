@@ -13,6 +13,7 @@ import { guardarTexto, leerTexto, useModoNegrita } from '../servicios/almacen'
 
 interface Props {
   v: Vehiculo
+  placa?: string // para saber cuándo se preparó por última vez el anuncio de cada vehículo
   titulos: Variante[]
   descripciones: Variante[]
   seleccion: Seleccion
@@ -24,7 +25,7 @@ interface Props {
 
 
 /** Variantes listas para copiar: el vendedor elige un título y una descripción (y puede retocarlos). */
-export function Resultados({ v, titulos, descripciones, seleccion, cambiar, guardada, alGuardar, etiquetas }: Props) {
+export function Resultados({ v, placa, titulos, descripciones, seleccion, cambiar, guardada, alGuardar, etiquetas }: Props) {
   // Se elige por id (no por posición): al marcar o quitar etiquetas la lista cambia y la elección se conserva
   const t = titulos.find((x) => x.id === seleccion.tituloId) ?? titulos[0]
   const d = descripciones.find((x) => x.id === seleccion.descId) ?? descripciones[0]
@@ -81,7 +82,7 @@ export function Resultados({ v, titulos, descripciones, seleccion, cambiar, guar
               <textarea className="texto-titulo" aria-label={`Título ${visibles.indexOf(x) + 1}: edítalo si quieres`} rows={Math.max(2, Math.ceil(largo / 28))} value={texto} onChange={(e) => retocar('t:' + x.id, e.target.value, x.texto)} />
               <div className="fila">
                 <span className={`largo ${largo > LIMITE_TITULO ? 'excede' : ''}`}>{largo}/{LIMITE_TITULO}</span>
-                <Copiar texto={enNegrita(texto, 'titulo')} alCopiar={() => anotarUso('autopublicador', 'texto-copiado', { detalle: { que: 'titulo', negritas: modo, recomendado: !!x.recomendado } })} />
+                <Copiar texto={enNegrita(texto, 'titulo')} alCopiar={() => anotarUso('autopublicador', 'texto-copiado', { placa, detalle: { que: 'titulo', negritas: modo, recomendado: !!x.recomendado } })} />
               </div>
               {x === t && modo !== 'ninguna' && <p className="vista-negrita" aria-label="Así se pega el título">{enNegrita(texto, 'titulo')}</p>}
             </li>
@@ -104,8 +105,8 @@ export function Resultados({ v, titulos, descripciones, seleccion, cambiar, guar
           <span className="contador">{[...textoDe('d', d)].length} caracteres · {textoDe('d', d).split('\n').length} líneas</span>
           {tieneNumeroLimpio(textoDe('d', d)) && <p className="aviso"><Ico i={TriangleAlert} /> Hay un número escrito seguido: Facebook podría ocultarlo. Sepáralo con guiones o puntos.</p>}
           <div className="fila">
-            <Copiar texto={enNegrita(textoDe('d', d), 'descripcion')} etiqueta="Copiar descripción" principal alCopiar={() => anotarUso('autopublicador', 'texto-copiado', { detalle: { que: 'descripcion' } })} />
-            <Copiar texto={completo} etiqueta="Copiar título + descripción" alCopiar={() => anotarUso('autopublicador', 'texto-copiado', { detalle: { que: 'titulo-y-descripcion' } })} />
+            <Copiar texto={enNegrita(textoDe('d', d), 'descripcion')} etiqueta="Copiar descripción" principal alCopiar={() => anotarUso('autopublicador', 'texto-copiado', { placa, detalle: { que: 'descripcion' } })} />
+            <Copiar texto={completo} etiqueta="Copiar título + descripción" alCopiar={() => anotarUso('autopublicador', 'texto-copiado', { placa, detalle: { que: 'titulo-y-descripcion' } })} />
             <a className="boton secundario" href={`https://wa.me/?text=${encodeURIComponent(completo)}`} target="_blank" rel="noreferrer">Enviar por WhatsApp</a>
             <button type="button" className="boton secundario" disabled={guardada} onClick={alGuardar}>
               {guardada ? <><Ico i={Check} /> En el historial (se actualiza sola)</> : 'Guardar en el historial'}

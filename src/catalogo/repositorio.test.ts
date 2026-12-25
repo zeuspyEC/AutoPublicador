@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { UNIDAD_VACIA, type Unidad } from './inventario'
-import { aplicarCambioFotos, camposDistintos, carpetasEnEspera, combinar, conProgreso, fotosDetenidas, type Procesamiento, resumenMarketplace, type Foto } from './repositorio'
+import { aplicarCambioFotos, camposDistintos, carpetasEnEspera, combinar, conProgreso, fotosDetenidas, seDescarto, type Procesamiento, resumenMarketplace, type Foto } from './repositorio'
 
 const u = (cambios: Partial<Unidad> = {}): Unidad => ({ ...UNIDAD_VACIA, placa: 'TST4567', precio: 5000, agregado: '2026-11-29T00:00:00Z', ...cambios })
 
@@ -40,6 +40,25 @@ describe('sin conexión: combinar lo de dos teléfonos (nunca gana solo el últi
     expect([b.choques, b.unida.decirVendido, b.unida.color]).toEqual([[], true, 'Rojo'])
     expect(camposDistintos(u({ estado: 'vendido' }), sin(original))).toEqual([])
     expect(camposDistintos(u({ estado: 'vendido', decirVendido: true }), sin(original))).toEqual(['decirVendido'])
+  })
+
+  it('lo que se contesta a los clientes: vacío y ausente son «sin anotar»; se combina como lo demás (contrato 15)', () => {
+    const sin = (x: Unidad) => { const { detalles: _, visita: __, pruebaManejo: ___, soloContado: ____, ...resto } = x; return resto as Unidad }
+    expect(camposDistintos(u(), sin(u()))).toEqual([]) // el servidor no guarda los vacíos
+    expect(camposDistintos(u({ visita: 'cita', detalles: [{ tipo: 'golpe', texto: 'Puerta' }] }), sin(u())).sort()).toEqual(['detalles', 'visita'])
+    const { unida, choques } = combinar(u({ edicion: 1, color: 'Rojo' }), sin(u({ edicion: 1 })), sin(u({ edicion: 2 })) && { ...sin(u({ edicion: 2 })), visita: 'patio' })
+    expect([choques, unida.visita, unida.color]).toEqual([[], 'patio', 'Rojo'])
+  })
+
+  it('la fecha de venta la pone el servidor: no es un cambio ni un conflicto', () => {
+    expect(camposDistintos(u({ estado: 'vendido', vendidoEl: '2026-12-24T10:00:00.000Z' }), u({ estado: 'vendido' }))).toEqual([])
+  })
+
+  it('un servidor anterior que contesta «guardado» y descarta un dato nuevo se nota', () => {
+    const { detalles: _, visita: __, pruebaManejo: ___, soloContado: ____, ...anterior } = u({ precio: 4000 })
+    expect(seDescarto(u({ precio: 4000 }), anterior)).toBe(false) // nada anotado: nada que perder
+    expect(seDescarto(u({ precio: 4000, soloContado: 'si' }), anterior)).toBe(true)
+    expect(seDescarto(u({ precio: 4000, soloContado: 'si' }), { ...anterior, soloContado: 'si' })).toBe(false)
   })
 
   it('los dos llegaron al mismo valor: no es conflicto', () => {

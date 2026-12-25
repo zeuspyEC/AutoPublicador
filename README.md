@@ -5,7 +5,7 @@ técnicos reales (con fuente), consulta oficial de la placa y un **catálogo en 
 
 **Usar ahora:** https://zeuspyec.github.io/AutoPublicador/ (pensada para el celular)
 
-![Versión](https://img.shields.io/badge/app-0.53.1-0b1f5c) ![Servidor del teléfono](https://img.shields.io/badge/servidor-1.20.0-0b1f5c) ![Contrato](https://img.shields.io/badge/contrato-14-0b1f5c) ![Licencia MIT](https://img.shields.io/badge/licencia-MIT-ffd400)
+![Versión](https://img.shields.io/badge/app-0.54.0-0b1f5c) ![Servidor del teléfono](https://img.shields.io/badge/servidor-1.21.0-0b1f5c) ![Contrato](https://img.shields.io/badge/contrato-15-0b1f5c) ![Licencia MIT](https://img.shields.io/badge/licencia-MIT-ffd400)
 
 | Publicar en segundos | Consulta de placas | Catálogo: carros y motos | Sin señal, sin perder nada |
 |---|---|---|---|
@@ -113,8 +113,8 @@ documenta [ServidorMovil](https://github.com/zeuspyEC/ServidorMovil); este repos
 
 | Pieza | Versión | Dónde corre |
 |---|---|---|
-| App | 0.53.1 (`package.json`) | GitHub Pages; `version.txt` dice qué commit está publicado |
-| Servidor del negocio | 1.20.0 (`servidor-local/servidor.py`) · contrato 14 | Galaxy S7 (Termux), detrás de la puerta de Cloudflare |
+| App | 0.54.0 (`package.json`) | GitHub Pages; `version.txt` dice qué commit está publicado |
+| Servidor del negocio | 1.21.0 (`servidor-local/servidor.py`) · contrato 15 | Galaxy S7 (Termux), detrás de la puerta de Cloudflare |
 | Puerta y consulta de placas | `servidor/` | Cloudflare Workers |
 
 Qué se comprobó, qué falta y en qué quedó cada trabajo: [`CONTEXTO.md` §0](CONTEXTO.md) y la bitácora (§11).

@@ -4,11 +4,17 @@
 import { useEffect, useState } from 'react'
 import { cabecerasServidor, pedirJson, type ConfigServidor } from '../servicios/servidorPropio'
 import { precio } from '../dominio/formato'
+import { NOMBRES_CAMPO } from './inventario'
 import { entregarArchivo } from './pdf'
 
 interface Dia { fecha: string; ingresados: number; vendidos: number; disponibles: number }
 interface Marca { marca: string; ingresados: number; vendidos: number; en_catalogo: number; precio_promedio: number | null; dias_venta_promedio: number | null }
+interface Semaforo { regla: string; nombre: string; unidad: string; valor: number | null; nivel: 'verde' | 'amarillo' | 'rojo' | null; accion: string | null; placas: string[]; antes: { semana: string; valor: number | null } | null }
+interface PorAtender { placa: string; vehiculo: string; precio: number | null; dias: number | null; dias_mismo_precio: number | null; etapa: 30 | 60 | 90 | null; sugerido: number | null; texto_hace: number | null }
 export interface Indicadores {
+  // Desde el contrato 15 (un servidor anterior no los trae)
+  tablero?: Semaforo[]; por_atender?: PorAtender[]; rebaja_habitual_pct?: number | null
+  cargas?: { quien: string; vehiculos: number; completitud: number | null; incompletos: string[] }[]
   periodo: { desde: string; hasta: string; dias: number }
   inventario: { disponibles: number; reservados: number; valor_disponible: number; precio_mediano: number | null; antiguedad_mediana: number | null; estancados_60: number; estancados_90: number }
   flujo: { ingresados: number; vendidos: number; conversion: number | null; ingresos_por_dia: number; ventas_por_semana: number; dias_venta_mediana: number | null
@@ -84,6 +90,83 @@ function Cifra({ valor, nombre, detalle }: { valor: string; nombre: string; deta
   return <div className="cifra"><strong>{valor}</strong><span>{nombre}</span>{detalle && <small>{detalle}</small>}</div>
 }
 
+const NIVEL = { verde: 'Bien', amarillo: 'Atento', rojo: 'Actúa' } as const
+const diaCorto = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`
+
+/** Los seis semáforos del patio: el color siempre va con su palabra (no todos distinguen verde de rojo). */
+function Tablero({ filas }: { filas: Semaforo[] }) {
+  return (
+    <ul className="tablero">
+      {filas.map((f) => (
+        <li key={f.regla} className={f.nivel ?? 'sin-dato'}>
+          <span className="nivel">{f.nivel ? NIVEL[f.nivel] : 'Sin dato'}</span>
+          <span><strong>{f.valor == null ? '—' : `${num(f.valor)} ${f.unidad}`}</strong> · {f.nombre}
+            {f.antes?.valor != null && <small> · antes {num(f.antes.valor)} (semana del {diaCorto(f.antes.semana)})</small>}
+            {f.accion && <em>{f.accion}</em>}
+            {f.placas.length > 0 && <small className="placas">{f.placas.join(', ')}</small>}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function ListaPorAtender({ filas, habitual }: { filas: PorAtender[]; habitual?: number | null }) {
+  if (!filas.length) return <p className="ayuda">Nada pendiente: ningún disponible lleva 30 días con el mismo precio ni tiene un anuncio viejo.</p>
+  return (
+    <>
+      <ul className="lista-datos por-atender">
+        {filas.map((f) => (
+          <li key={f.placa}><strong>{f.vehiculo}</strong> ({f.placa}){f.precio ? ` · ${precio(f.precio)}` : ''}
+            {f.etapa && <><br />{f.dias} días en venta y {f.dias_mismo_precio} con el mismo precio.{f.sugerido ? <> Rebaja para pensar: <strong>{precio(f.sugerido)}</strong>.</> : null}</>}
+            {f.texto_hace != null && <><br />Su anuncio se preparó hace {f.texto_hace} días: toca renovarlo.</>}</li>
+        ))}
+      </ul>
+      <p className="ayuda">{habitual ? `La rebaja sale de lo que tú sueles bajar cada vez (${num(habitual)} %) y nunca pasa de tu precio mínimo.` : 'Todavía hay pocas rebajas en tu historia para sugerir un precio.'} Nada cambia solo.</p>
+    </>
+  )
+}
+
+interface Historia {
+  dias_en_catalogo: number | null; dias_mismo_precio: number | null; total: number; precios: { momento: string; precio: number }[]
+  hechos: { momento: string; tipo: string; que: string; campo: string | null; antes: string | null; despues: string | null; quien: string | null; reconstruido: boolean }[]
+}
+
+/** «Historia de este vehículo» (solo el administrador): la curva de su precio y todo lo que le pasó, de la bitácora. */
+export function HistoriaVehiculo({ c, placa, version }: { c: ConfigServidor; placa: string; version?: number }) {
+  const [abierto, setAbierto] = useState(false)
+  const [h, setH] = useState<Historia | null>(null)
+  const [error, setError] = useState('')
+  const { url, clave } = c
+  useEffect(() => {
+    if (!abierto) return
+    let vivo = true
+    setError('')
+    pedirJson<Historia>({ url, clave }, `/catalogo/datos/historia/${placa}`).then((x) => { if (vivo) setH(x) }, (e: Error) => { if (vivo) setError(`No se pudo leer su historia: ${e.message}`) })
+    return () => { vivo = false }
+  }, [abierto, url, clave, placa, version])
+  const cuando = (iso: string) => `${diaCorto(iso)} ${iso.slice(11, 16)}`
+  const dato = (x: string | null) => (x == null ? '—' : x.length > 60 ? `${x.slice(0, 60)}…` : x)
+  return (
+    <details className="historia-vehiculo" onToggle={(e) => setAbierto((e.target as HTMLDetailsElement).open)}>
+      <summary>Historia de este vehículo</summary>
+      {error && <p className="aviso" role="alert">{error}</p>}
+      {!h && !error && abierto && <p className="ayuda">Leyendo…</p>}
+      {h && (
+        <>
+          {h.precios.length > 0 && <p><strong>Precio:</strong> {h.precios.map((p) => `${precio(p.precio)} (${diaCorto(p.momento)})`).join(' → ')}{h.dias_mismo_precio != null && <> · <strong>{h.dias_mismo_precio}</strong> {h.dias_mismo_precio === 1 ? 'día' : 'días'} sin moverse</>}</p>}
+          <ol className="linea-tiempo" tabIndex={0} aria-label="Todo lo que le pasó, lo más nuevo primero">
+            {h.hechos.map((x, i) => (
+              <li key={i}><small>{cuando(x.momento)}{x.quien ? ` · ${x.quien}` : ''}</small><br />{x.que}{x.campo && !['precio', 'estado'].includes(x.tipo) ? `: ${NOMBRES_CAMPO[x.campo] ?? x.campo}` : ''}
+                {x.antes != null || (x.despues != null && x.tipo !== 'alta') ? ` · ${dato(x.antes)} → ${dato(x.despues)}` : ''}</li>
+            ))}
+          </ol>
+          {h.total > h.hechos.length && <p className="ayuda">Los últimos {h.hechos.length} de {h.total}: el resto está en «Datos y auditoría», en la bitácora completa.</p>}
+        </>
+      )}
+    </details>
+  )
+}
+
 export function Datos({ c }: { c: ConfigServidor }) {
   const [abierto, setAbierto] = useState(false)
   const [dias, setDias] = useState<number>(30)
@@ -130,6 +213,8 @@ export function Datos({ c }: { c: ConfigServidor }) {
       {k && f && inv && (
         <>
           <p className="ayuda periodo-datos">Del {k.periodo.desde.split('-').reverse().join('/')} al {k.periodo.hasta.split('-').reverse().join('/')} ({k.periodo.dias} {k.periodo.dias === 1 ? 'día' : 'días'}).</p>
+          {k.tablero && <><h3>Tablero</h3><Tablero filas={k.tablero} /></>}
+          {k.por_atender && <><h3>Por atender</h3><ListaPorAtender filas={k.por_atender} habitual={k.rebaja_habitual_pct} /></>}
           <h3>Inventario hoy</h3>
           <div className="cifras">
             <Cifra valor={String(inv.disponibles)} nombre="Disponibles" detalle={inv.reservados ? `${inv.reservados} reservados` : undefined} />
@@ -165,6 +250,7 @@ export function Datos({ c }: { c: ConfigServidor }) {
             <li>Fichas completas en promedio: <strong>{num(k.calidad.completitud_promedio, ' %')}</strong>{k.calidad.sin_fotos ? <> · <strong>{k.calidad.sin_fotos}</strong> sin fotos ({k.calidad.sin_fotos_placas.slice(0, 6).join(', ')}{k.calidad.sin_fotos > 6 ? '…' : ''})</> : null}{k.calidad.pocas_fotos ? <> · {k.calidad.pocas_fotos} con menos de 5 fotos</> : null}</li>
             <li>Placas consultadas: <strong>{k.consultas.placas}</strong> ({k.consultas.total} consultas) · entraron al catálogo: <strong>{k.consultas.al_catalogo}</strong> ({pct(k.consultas.conversion)})</li>
             <li>Publicaciones generadas: <strong>{k.uso.publicacion_generada}</strong> · textos copiados: {k.uso.texto_copiado} · PDF del catálogo: <strong>{k.uso.pdf_generado}</strong></li>
+            {k.cargas?.map((x) => <li key={x.quien}>Cargados por {x.quien}: <strong>{x.vehiculos}</strong> · fichas completas {num(x.completitud, ' %')}{x.incompletos.length > 0 && <> · por completar: {x.incompletos.slice(0, 8).join(', ')}{x.incompletos.length > 8 ? '…' : ''}</>}</li>)}
             {k.fuentes.length > 0 && <li>Fuentes oficiales: {k.fuentes.map((x) => `${x.fuente} ${pct(x.exito)} con respuesta${x.ms_promedio != null ? ` (${num(x.ms_promedio / 1000)} s)` : ''}`).join(' · ')}</li>}
             <li>Acciones del equipo: <strong>{k.actividad.acciones}</strong> desde {k.actividad.dispositivos.length} {k.actividad.dispositivos.length === 1 ? 'teléfono' : 'teléfonos'}</li>
             {f.vendidos_sin_fecha > 0 && <li>{f.vendidos_sin_fecha} vendidos se marcaron antes de que existiera la bitácora: no tienen día de venta y no cuentan en «Hasta venderse».</li>}

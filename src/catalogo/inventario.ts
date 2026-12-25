@@ -18,6 +18,15 @@ export const LIMITES = contrato.limites
 export type Deudas = 'aparte' | 'incluidas'
 export type EstadoUnidad = 'disponible' | 'reservado' | 'vendido'
 
+/** Un detalle de su estado que conviene decirle al cliente antes de que venga («Rayón en la puerta»). */
+export type TipoDetalle = 'pintura' | 'golpe' | 'llantas' | 'motor' | 'mantenimiento' | 'interior' | 'otro'
+export interface Detalle { tipo: TipoDetalle; texto: string }
+export const NOMBRE_DETALLE: Record<TipoDetalle, string> = {
+  pintura: 'Pintura', golpe: 'Golpe', llantas: 'Llantas', motor: 'Motor', mantenimiento: 'Mantenimiento', interior: 'Interior', otro: 'Otro',
+}
+/** Lo que un cliente pregunta antes de venir (contrato 15). Lo lee Órbita; no sale en el PDF ni rehace nada. Vacío = no se sabe. */
+export const CAMPOS_ATENCION = ['detalles', 'visita', 'pruebaManejo', 'soloContado'] as const
+
 export interface Unidad {
   placa: string
   precio: number
@@ -36,6 +45,11 @@ export interface Unidad {
   negociable: boolean
   estado: EstadoUnidad
   decirVendido: boolean // ¿Órbita les puede decir a los clientes que se vendió? Sin marcar, les dice que está reservado
+  detalles: Detalle[]
+  visita: '' | 'patio' | 'cita' | 'no' // ¿se puede ver?
+  pruebaManejo: '' | 'si' | 'no'
+  soloContado: '' | 'si' | 'no'
+  vendidoEl?: string // cuándo pasó a vendido: la pone el servidor (UTC); un teléfono no la cambia
   actualizado?: string
   edicion?: number // versión del registro en el servidor del negocio (la pone el servidor; sube con cada cambio)
   precioAnterior?: number // si el precio bajó: se muestra «Antes $X» en el PDF, WhatsApp y AutoPublicador
@@ -89,7 +103,15 @@ export function formatoCilindraje(s: string, moto = false): string {
 
 export const UNIDAD_VACIA: Omit<Unidad, 'placa' | 'precio' | 'agregado'> = {
   version: '', kilometraje: '', color: '', transmision: '', combustible: '', destacados: '', deudas: 'aparte', negociable: true, estado: 'disponible',
-  decirVendido: false,
+  decirVendido: false, detalles: [], visita: '', pruebaManejo: '', soloContado: '',
+}
+
+/** Cómo se llama cada dato en los avisos de conflicto y en la historia del vehículo. */
+export const NOMBRES_CAMPO: Record<string, string> = {
+  precio: 'Precio', precioAnterior: 'Precio anterior', kilometraje: 'Kilometraje', color: 'Color', transmision: 'Transmisión', combustible: 'Combustible',
+  version: 'Versión', destacados: 'Puntos a favor', deudas: 'Valores pendientes', negociable: 'Negociable', estado: 'Estado', decirVendido: 'Se puede decir que se vendió', manual: 'Correcciones de la ficha',
+  consulta: 'Datos oficiales', amt: 'Revisión técnica (AMT)', agregado: 'Fecha de alta', error: 'Consulta fallida',
+  detalles: 'Detalles', visita: 'Se puede ver', pruebaManejo: 'Prueba de manejo', soloContado: 'Solo de contado', precioMinimo: 'Precio mínimo',
 }
 
 /** «Se les puede decir a los clientes que se vendió» solo vale en un vendido: si deja de estarlo vuelve a no, y un vehículo
@@ -110,6 +132,7 @@ export function normalizarUnidad(u: Unidad): Unidad {
   const x: Unidad = { ...UNIDAD_VACIA, ...u }
   if (typeof x.precio !== 'number') x.precio = 0 // 0 = «sin precio»: se ve y se corrige; sin número la página se caía
   x.decirVendido = seDiceVendido(x)
+  if (!Array.isArray(x.detalles)) x.detalles = []
   const c: unknown = x.consulta
   if (esObjeto(c)) {
     x.consulta = { ...c, sri: esObjeto(c.sri) ? c.sri : { encontrada: false }, atm: esObjeto(c.atm) ? c.atm : { encontrada: false } } as unknown as RespuestaConsulta
