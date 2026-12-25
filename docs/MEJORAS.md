@@ -1,7 +1,7 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-258 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado (210 hechas, 11 a medias, 10 pendientes, 23 en plan y 4 descartadas). Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Revisado entero: 2026-12-24 (v0.53.1); las de la 0.54.0, el 2026-12-25: probadas, aún sin publicar.
+259 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado (210 hechas, 11 a medias, 11 pendientes, 23 en plan y 4 descartadas). Contexto y fases en
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Revisado entero: 2026-12-24 (v0.53.1); las de la 0.54.0, el 2026-12-25.
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura) · ✖ descartada o quitada (con el motivo).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
@@ -248,6 +248,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | OBS-09 | No se sabe cuánto tarda cada etapa ni se comparan versiones sin un programa aparte | Tiempo por etapa e informe único | Srv, Cmd | FOT-26 | M | 317 fotos: 0 diferencias | ◇ decide el dueño |
 | OBS-10 | Los errores que la app le muestra al vendedor («Failed to fetch», «jsPDF.scale»…) solo se veían en su pantalla (pedido del dueño, 2026-12-16) | Cada aviso de falla y cada error sin atrapar llega al servidor como evento `error` (sin la clave, sin repetirse en 30 s, con la cola sin conexión) y se escribe en el registro en vivo del panel | App (`servicios/uso.ts`), Srv (`datos.py`, `servidor.py`) | OBS-02 | B | `uso.test.ts` + `pruebas_datos` + Chrome real + S7 | ✔ 0.39 (falta ver un error real en el registro del S7) |
 | OBS-11 | El registro del S7 juntaba avisos «never awaited» (31): consultas al SRI creadas y sin usar | Se eligen antes de crearlas | Srv | — | B | `test_no_crea_consultas_que_no_va_a_hacer` | ✔ 0.53.0 |
+| OBS-12 | «Datos y auditoría» tarda 4,1 s en calcularse en el S7 (medido el 2026-12-25, igual en la 0.53.1 y la 0.54.0), y el cálculo corre en el mismo hilo que atiende a todos | Leer la bitácora una sola vez por cálculo (hoy, 5) y hacerlo fuera de ese hilo | Srv | OBS-01 | B | pruebas_datos + medición en el S7 | ○ |
 
 ## PRU · Pruebas y calidad
 
