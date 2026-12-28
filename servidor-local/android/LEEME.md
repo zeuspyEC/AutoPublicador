@@ -133,8 +133,8 @@ autopublicador limpiar | verificar | dependencias | rotar | publico | publico-ce
    relevos): no se abre ningún puerto ni acceso nuevo.
 3. Una carpeta por vehículo. **La placa en el nombre es opcional** (v0.44): `PBA1234`, `PBA-1234 Corolla rojo` o solo
    `Toyota Corolla 8500`. Sin placa, el servidor la **lee en las fotos** (`placas_foto.py`, 13 MB de modelos que instala
-   `autopublicador actualizar`) y la da por buena cuando la misma placa sale en **2 fotos o más** de la carpeta, con
-   todas sus fotos ya leídas; si no, la carpeta queda «Buscando la placa» con el motivo y la pista (escribirla junta en
+   `autopublicador actualizar`) y la da por buena cuando la misma placa sale en **2 fotos o más** de la carpeta, o en
+   **una sola tomada de cerca** con la placa clara y centrada (lo normal en una moto), con todas sus fotos ya leídas; si no, la carpeta queda «Buscando la placa» con el motivo y la pista (escribirla junta en
    el nombre). El **precio también puede ir en el nombre** («8500», «$8.500», «8500 usd»; el año no se confunde); si no
    va, el vehículo entra igual con **«Precio pendiente»** y el catálogo lo avisa al abrirlo. En la cámara del iPhone,
    formato «Más compatible» (JPEG): HEIC no se puede leer y queda anotado.

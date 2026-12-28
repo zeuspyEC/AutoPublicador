@@ -1178,7 +1178,7 @@ class Entrada(unittest.TestCase):
         def lec(texto, conf=0.99, area=4.0, mayor=True):
             return {"texto": texto, "confianza": conf, "area": area, "mayor": mayor}
         self.assertEqual(pf.decidir({"a": [lec("PBA1234")], "b": [lec("PBA1234")], "c": []})[0], "PBA1234")
-        self.assertEqual(pf.decidir({"a": [lec("PBA1234")], "b": []}), (None, "la placa se leyó en 1 foto de 2 (hacen falta 2)"))
+        self.assertEqual(pf.decidir({"a": [lec("PBA1234")], "b": []}), (None, "la placa se leyó en 1 foto de 2 (hacen falta 2, o una foto de cerca)"))
         # Otro carro del patio: placa chica o que no es la mayor de su foto, no cuenta
         self.assertEqual(pf.decidir({"a": [lec("PBA1234"), lec("MRB0327", area=0.5, mayor=False)], "b": [lec("PBA1234")],
                                      "c": [lec("MRB0327", area=0.6)], "d": [lec("MRB0327", area=0.9)]})[0], "PBA1234")
@@ -1196,6 +1196,29 @@ class Entrada(unittest.TestCase):
         # Placa antigua de 3 números: «PRB220» y «PRB0220» son la misma; motos también
         self.assertEqual(pf.decidir({"a": [lec("PRB220")], "b": [lec("PRB0220")]})[0], "PRB0220")
         self.assertEqual(pf.decidir({"a": [lec("IA123B")], "b": [lec("IA123B")]})[0], "IA123B")
+
+    def test_una_sola_foto_basta_si_es_la_de_la_placa(self):
+        """RC-44: una moto con 17 fotos y la placa en una, de cerca; al fondo de otra, la de un carro."""
+        import placas_foto as pf
+        def lec(texto="IA123B", **cambio):
+            return {"texto": texto, "confianza": 0.995, "area": 26.0, "mayor": True, "centro": 0.51, "firme": 0.98, **cambio}
+        fondo = lec("PBA1234", area=2.0, centro=0.1, confianza=1.0)
+        fondo.pop("firme")
+        nada = {f"n{i}": [] for i in range(15)}
+        self.assertEqual(pf.decidir({**nada, "a": [fondo], "b": [lec()]}), ("IA123B", "leída en 1 foto de 17, de cerca y muy clara"))
+        for por_que, mala in {"de lejos": lec(area=9.0), "en la orilla: el carro de al lado": lec(centro=0.13), "titubea al releerla": lec(firme=0.87),
+                              "se lee distinto al releerla": lec(firme=0.0), "una letra dudosa": lec(confianza=0.93), "no es la mayor": lec(mayor=False)}.items():
+            with self.subTest(por_que):
+                self.assertIsNone(pf.decidir({"a": [mala], "b": []})[0])
+        sin_comprobar = lec()
+        sin_comprobar.pop("firme")
+        self.assertIsNone(pf.decidir({"a": [sin_comprobar]})[0])
+        # Otra placa que se ve casi igual de grande, aunque se lea mal: no se adivina
+        self.assertIsNone(pf.decidir({"a": [lec()], "b": [lec("PBA1234", area=12.0, confianza=0.6)]})[0])
+        self.assertIsNone(pf.decidir({"a": [lec()], "b": [lec("PBA1234")]})[0])
+        # Dos fotos o más siguen mandando sobre una sola de cerca
+        dos = {"texto": "PBA1234", "confianza": 0.99, "area": 4.0, "mayor": True}
+        self.assertEqual(pf.decidir({"a": [dos], "b": [dos], "c": [lec()]})[0], "PBA1234")
 
     def test_solo_entrega_lo_que_termino_de_copiarse(self):
         import entrada as en
@@ -1717,6 +1740,24 @@ class CarpetaSinPlaca(AioHTTPTestCase):
         self.assertEqual([f["ancho"] for f in alm.fotos("PBA1234")], [1601, 1602], "en orden: la portada es la primera")
         self.assertEqual(L.leidas, 2, "sin volver a leer las fotos")
         self.assertEqual(reevaluar(), [], "lo ya recibido no se toca")
+
+    async def test_con_una_foto_de_cerca_entra_sola_y_lo_que_esperaba_se_relee(self):
+        """RC-44, de punta a punta: esperaba con la versión anterior; al arrancar la nueva se relee, se decide y entra con su precio."""
+        import entrada as en
+        import placas_foto as pf
+        L, alm, carpeta = self.lector, self.app[s.CLAVE_APP], "2014 marca aventura 1000cc $9900"
+        fotos = [L.foto(1701, ("PBA1234", 2.0)), L.foto(1702), L.foto(1703, ("IA123B", 26.0))]
+        for i, f in enumerate(fotos):
+            self.poner(carpeta, f"{i}.jpg", f)
+        self.assertEqual(await self.recibir_todo(), ["buscando"] * 3)
+        self.assertEqual(alm.unidades(), [])
+        alm.db.execute("UPDATE lecturas_placa SET version=?", (pf.VERSION - 1,))
+        L.placas[fotos[2]][0].update(centro=0.5, firme=0.98)
+        self.assertEqual(en.reevaluar_en_espera(alm.db, self.entrada, pf.VERSION, pf.decidir), [], "primero hay que releerlas")
+        self.assertEqual(await self.recibir_todo(), ["buscando"] * 3)
+        self.assertEqual(await self.recibir_todo(), ["recibida"] * 3)
+        self.assertEqual([(u["placa"], u["precio"]) for u in alm.unidades()], [("IA123B", 9900)], "y nada del carro del fondo")
+        self.assertEqual([f["ancho"] for f in alm.fotos("IA123B")], [1701, 1702, 1703], "la portada sigue siendo la primera")
 
     async def test_empate_entre_dos_placas_no_adivina(self):
         L, alm = self.lector, self.app[s.CLAVE_APP]

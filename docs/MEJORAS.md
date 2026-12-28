@@ -1,7 +1,7 @@
 # Catálogo de mejoras — AutoPublicador / Tu Primer Carro
 
-260 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado (211 hechas, 11 a medias, 11 pendientes, 23 en plan y 4 descartadas). Contexto y fases en
-[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Revisado entero: 2026-12-24 (v0.53.1); las de la 0.54.0, el 2026-12-25.
+261 mejoras con su problema, beneficio, componentes, dependencias, riesgo, prueba y estado (212 hechas, 11 a medias, 11 pendientes, 23 en plan y 4 descartadas). Contexto y fases en
+[AUDITORIA-Y-PLAN.md](AUDITORIA-Y-PLAN.md). Revisado entero: 2026-12-24 (v0.53.1); las de la 0.54.0, el 2026-12-25; FOT-43, el 2026-12-28.
 
 **Estados:** ✔ hecho (versión) · ◐ parcial · ○ pendiente (falta una acción concreta) · ◇ plan (fase futura) · ✖ descartada o quitada (con el motivo).
 **Riesgo:** de introducir el cambio (B bajo, M medio, A alto).
@@ -55,6 +55,7 @@
 | FOT-40 | Los PDF para Órbita y las fotos con precio solo se armaban con la app abierta en algún teléfono: tras una venta, un cliente se quedó sin catálogo; y si se corregía un color, un modelo o una transmisión, la ficha y la foto viejas seguían valiendo | El propio S7 los rehace solo cuando cambia algo que se ve: abre la página de siempre en un navegador sin ventana (`dibujante.py`), con su clave de vendedor «PC catálogo»; si falla, queda lo anterior, avisa y la app abierta toma el relevo | Srv, App | FOT-39 | A | servidor (11) + E2E `dibujante` (20) + banco en el S7 | ✔ 0.53.0 |
 | FOT-42 | El PDF general vencía por cambios que no salen en él (motos, vendidos, reservados) y Órbita se quedaba sin catálogo (RC-40) | Su firma lleva solo los carros disponibles, igual en la app y en el servidor; el guardado y el de una app sin actualizar siguen valiendo | App, Srv | FOT-39 | A | `paridad.general` + servidor + E2E `pdfs` | ✔ 0.52.0 |
 | FOT-41 | Una carpeta compartida sin placa en el nombre se quedaba esperando aunque la placa se viera en varias fotos (RC-39) | Una lectura segura se confirma con otra de 0,8 o más; se reevalúa al arrancar; aviso visible en el catálogo | Srv, Cat | RF43 | S | medición con 443 fotos reales + servidor + E2E `carpeta` | ✔ 0.50.1 |
+| FOT-43 | Una carpeta de moto se quedaba esperando con la placa clara en una sola foto (RC-44) | Una foto de cerca, centrada y firme basta; con 2 o más, como siempre | Srv | FOT-41 | M | 483 fotos reales de 39 vehículos y la moto: 37 bien, 0 mal, 3 sin decidir; 12 000 carpetas al azar, 0 equivocadas; en el S7, 17 fotos en 10 s | ✔ 0.54.1 |
 | FOT-18 | Cada foto había que recortarla y limpiarla para Marketplace | Cadena de pasos en segundo plano: encuadre 4:3 adaptado a cada foto, personas fuera o borradas, tamaño final, con registro por foto | Srv | FOT-13 | M | Procesado + 317 fotos reales (PC y S7: 317 listas, 0 errores, 0,94 s/foto) | ✔ 0.35 |
 | FOT-19 | Bajar las fotos una por una para publicarlas | ZIP por vehículo solo con las listas, nombres ordenados | Srv, App | FOT-18 | B | Automatizacion | ✔ 0.35 |
 | FOT-20 | Borrar personas pesa (SAM 2.1 + LaMa) | Opcional con `autopublicador relleno`; modelos cargados de a uno y soltados tras cada foto | Cmd, Srv | FOT-18 | M | S7 (carpeta de prueba): pico 1,1 GB, 85-175 s por foto con personas | ◐ 0.36 medido; instalar lo decide el dueño |

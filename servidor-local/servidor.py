@@ -60,7 +60,7 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.21.0"
+VERSION = "1.21.1"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 15  # 15: fecha de venta («vendidoEl», «recienVendidos»), precio mínimo privado (/catalogo/minimos, «minimos» solo al administrador), detalles, visita, prueba de manejo y solo contado en cada vehículo, e historia de un vehículo (/catalogo/datos/historia) · 14: el servidor rehace solo el catálogo, las fichas y las fotos con precio («servidor» en /catalogo/pdfs y /catalogo/tarjetas, /catalogo/dibujante/…, horario y ventajas en PUT /catalogo/negocio) · 13: el general en PDF vence solo por lo que sale en él (X-Firma: los carros disponibles) · 12: «decirVendido» en cada vehículo (¿Órbita les puede decir a los clientes que se vendió?) · 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
@@ -2950,7 +2950,7 @@ _tareas_sueltas: set[asyncio.Task] = set()
 
 
 async def placa_de_la_carpeta(app: web.Application, a: "ent.Archivo") -> tuple[str | None, str | None]:
-    """(placa, None), o (None, estado anotado). La del nombre si va bien escrita; si no, la que se lea en 2 fotos o más de
+    """(placa, None), o (None, estado anotado). La del nombre si va bien escrita; si no, la que se lea en 2 fotos o más (o en una de cerca) de
     la carpeta (placas_foto.py). Mientras no se sabe, la foto espera («buscando») y vuelve a entrar cuando se decide."""
     alm, lector = app[CLAVE_APP], app[CLAVE_LECTOR_PLACAS]
     carpeta = a.carpeta or ""

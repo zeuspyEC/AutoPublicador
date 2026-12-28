@@ -12,7 +12,7 @@ Aquí solo vive lo que no depende del servidor: qué archivos están listos (cop
 registro de lo que ya se recibió (tabla «recepciones»), para no recibir dos veces lo mismo aunque el servidor se reinicie.
 
 Desde v0.44 la carpeta puede no llevar la placa (pedido del dueño: «Toyota Corolla 8500»): el servidor la lee en las fotos
-(placas_foto.py) y, cuando la misma placa sale en 2 fotos o más, anota la carpeta como de ese vehículo (tabla «carpetas»)
+(placas_foto.py) y, cuando la misma placa sale en 2 fotos o más (o en una sola, de cerca y muy clara), anota la carpeta como de ese vehículo (tabla «carpetas»)
 y deja entrar las fotos que esperaban. Las lecturas se guardan (tabla «lecturas_placa») para no leer dos veces la misma
 foto. El precio también puede ir en el nombre; si no va, el vehículo entra igual con el precio pendiente.
 Lo que hace con cada foto (agregarla al vehículo, crearlo si no existe, analizarla) está en servidor.py: recibir_archivo().
@@ -43,7 +43,7 @@ ESTADOS = {
     "recibida": "Agregada al vehículo",
     "repetida": "Ya estaba en el vehículo (no se duplica)",
     "sin-placa": "La carpeta no tiene una placa válida en el nombre",
-    "buscando": "Buscando la placa en las fotos (hace falta que se lea en 2 o más)",
+    "buscando": "Buscando la placa en las fotos (que se lea en 2 o más, o en una de cerca y muy clara)",
     "formato": "Formato no admitido (usa JPEG: en la cámara, «Más compatible»)",
     "no-valida": "No es una foto válida o es demasiado grande",
     "lleno": "El vehículo ya tiene el máximo de fotos",

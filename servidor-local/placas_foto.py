@@ -6,13 +6,19 @@ placa». Dos modelos pequeños en ONNX, los dos con licencia MIT, del mismo auto
   · lector CCT-S v2 global (fast-plate-ocr; 5,3 MB): las letras y números de la placa recortada.
 Corren con lo que el teléfono-servidor ya tiene (numpy, Pillow y ONNX Runtime): sin OpenCV ni servicios externos.
 
-Una placa se da por buena SOLO si sale en 2 fotos o más de la misma carpeta (pedido del dueño) y le gana a cualquier otra;
+Una placa se da por buena si sale en 2 fotos o más de la misma carpeta (pedido del dueño) y le gana a cualquier otra;
 al menos una de esas lecturas tiene que ser segura (CONF_MIN) y las demás pueden confirmarla (CONF_CONFIRMA).
 En las fotos del patio salen otros carros, así que de cada foto cuenta solo la placa más grande, si es lo bastante grande
 (el carro principal, no los del fondo) y si se leyó con confianza en cada carácter. Medido con las 428 fotos reales de los
 35 vehículos del catálogo (2026-12-20): 32 bien, 0 mal y 3 sin decidir (2 motos y una sin placa visible); con 2 a 12 fotos
 por carpeta tomadas al azar 25 000 veces, 0 equivocadas. Lo que no se decide queda como antes: «ponle la placa en el
 nombre de la carpeta». Nunca se adivina.
+
+También basta UNA foto si es la de la placa (pedido del dueño, 2026-12-28; RC-44): de cerca (AREA_CERCA), en el centro y no en la
+orilla, y que se lea igual con la placa recortada de otras tres maneras (FIRME_MIN). Una moto solo la lleva atrás, y se toma
+una sola foto de ahí. Cada condición sale de un error real: en la orilla asoma el carro de al lado, y una letra mal leída
+(T por I, E por F) titubea al cambiar el recorte. Medido con las 483 fotos de los 39 vehículos y la moto que lo destapó:
+37 bien, 0 mal y 3 sin decidir (antes 35, 0 y 5); 12 000 carpetas al azar de 1 a 12 fotos, 0 equivocadas.
 """
 from __future__ import annotations
 
@@ -29,7 +35,7 @@ DETECTOR_SHA256 = "888397b96d761c89db40bc9c305838e8652660f5e282c2cadebbe8d2951a7
 LECTOR = "placas-cct-s-v2.onnx"
 LECTOR_URL = "https://github.com/ankandrew/cnn-ocr-lp/releases/download/arg-plates/cct_s_v2_global.onnx"
 LECTOR_SHA256 = "384bbbd2cea3ef54761d3df70822ef3a349ee1a112aeafddbe0e3ba06bc6e47b"
-VERSION = 1  # sube si cambia cómo se lee (las lecturas guardadas de otra versión se vuelven a hacer)
+VERSION = 2  # sube si cambia cómo se lee (las lecturas guardadas de otra versión se vuelven a hacer)
 
 TAM = 384  # entrada del detector
 ALFABETO = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_"  # el de cct_s_v2_global_plate_config.yaml: 10 casillas, «_» de relleno
@@ -43,6 +49,13 @@ CONF_MIN = 0.9  # la del carácter menos seguro
 # (un número leído de más, F por E, I por T). No bajar sin volver a medir.
 CONF_CONFIRMA = 0.8
 FOTOS_MIN = 2
+# La foto de la placa: vale ella sola. No bajar sin volver a medir (con 6 ‰ y 0,9 ya salen equivocadas).
+AREA_CERCA = 10  # ‰ de la foto; la propia placa en una foto normal del carro: mediana 5,7
+CONF_CERCA = 0.95
+FIRME_MIN = 0.9  # lo menos seguro de las otras lecturas de esa placa
+CENTRO = (0.2, 0.8)  # dónde cae el centro de la placa, a lo ancho
+VECES_RIVAL = 3  # la placa clara tiene que verse por lo menos así de grande frente a cualquier otra de la carpeta
+RECORTES = ((0.08, 0.12), (0.02, 0.15), (0.10, 0.04))  # aire alrededor de la placa, a lo ancho y a lo alto, para releerla
 
 PATRON = re.compile(r"[A-Z]{3}\d{3,4}|[A-Z]{2}\d{3}[A-Z]")  # el mismo formato que placa_valida() del servidor
 
@@ -100,17 +113,26 @@ class Lector:
         if not cajas:
             return []
         mayor = (cajas[0][2] - cajas[0][0]) * (cajas[0][3] - cajas[0][1])
-        lecturas = []
-        for x1, y1, x2, y2 in cajas:
-            mw, mh = (x2 - x1) * 0.04, (y2 - y1) * 0.08  # un poco de aire: el detector a veces corta el borde
+
+        def letras(caja, aire_w: float, aire_h: float) -> tuple[str, float]:
+            x1, y1, x2, y2 = caja
+            mw, mh = (x2 - x1) * aire_w, (y2 - y1) * aire_h
             recorte = im.crop((max(0, x1 - mw), max(0, y1 - mh), min(w, x2 + mw), min(h, y2 + mh))).resize((128, 64), Image.BILINEAR)
             p = lector.run(["plate"], {"input": np.asarray(recorte, dtype=np.uint8)[None]})[0][0]  # (10 casillas, 37)
-            idx = p.argmax(1)
-            texto = "".join(ALFABETO[i] for i in idx).rstrip("_")
-            confianza = float(p.max(1)[: max(1, len(texto))].min())
+            texto = "".join(ALFABETO[i] for i in p.argmax(1)).rstrip("_")
+            return texto.replace("_", ""), round(float(p.max(1)[: max(1, len(texto))].min()), 3)  # tipos de Python: van a JSON
+
+        lecturas = []
+        for caja in cajas:
+            x1, y1, x2, y2 = caja
+            texto, confianza = letras(caja, 0.04, 0.08)  # un poco de aire: el detector a veces corta el borde
             area = (x2 - x1) * (y2 - y1)
-            lecturas.append({"texto": texto.replace("_", ""), "confianza": round(confianza, 3),  # tipos de Python: van a JSON
-                             "area": round(float(1000 * area / (w * h)), 2), "mayor": bool(area >= mayor * 0.99)})
+            lec = {"texto": texto, "confianza": confianza, "area": round(float(1000 * area / (w * h)), 2),
+                   "mayor": bool(area >= mayor * 0.99), "centro": round(float((x1 + x2) / 2 / w), 3)}
+            if lec["area"] >= AREA_CERCA and placa_de_lectura(lec, CONF_CERCA):  # podría bastar ella sola: se comprueba
+                otras = [letras(caja, *aire) for aire in RECORTES]
+                lec["firme"] = min(c for _t, c in otras) if all(t == texto for t, _c in otras) else 0.0
+            lecturas.append(lec)
         return lecturas
 
 
@@ -132,7 +154,29 @@ def decidir(lecturas_por_foto: dict[str, list[dict]]) -> tuple[str | None, str]:
         confirmada, motivo = _decidir_con(lecturas_por_foto, CONF_CONFIRMA)
         if confirmada and any(placa_de_lectura(lec) == confirmada for lecturas in lecturas_por_foto.values() for lec in lecturas):
             return confirmada, motivo
+        if clara := _de_cerca(lecturas_por_foto):
+            return clara, f"leída en 1 foto de {len(lecturas_por_foto)}, de cerca y muy clara"
     return placa, por_que
+
+
+def _de_cerca(lecturas_por_foto: dict[str, list[dict]]) -> str | None:
+    """La placa de una sola foto, si esa foto es la de la placa: de cerca, centrada y firme, y ninguna otra se le acerca."""
+    mayores: dict[str, float] = defaultdict(float)
+    claras: set[str] = set()
+    for lecturas in lecturas_por_foto.values():
+        for lec in lecturas:
+            texto = str(lec.get("texto") or "")
+            if len(texto) > 8 or not (m := PATRON.fullmatch(texto)):
+                continue
+            placa, area = placa_canonica(m.group()), lec.get("area", 0)
+            mayores[placa] = max(mayores[placa], area)  # también las dudosas: si otra se ve grande, no se adivina
+            if (area >= AREA_CERCA and placa_de_lectura(lec, CONF_CERCA) and lec.get("firme", 0) >= FIRME_MIN
+                    and CENTRO[0] <= lec.get("centro", 0) <= CENTRO[1]):
+                claras.add(placa)
+    if len(claras) != 1:
+        return None
+    placa = claras.pop()
+    return placa if all(a * VECES_RIVAL <= mayores[placa] for p, a in mayores.items() if p != placa) else None
 
 
 def _decidir_con(lecturas_por_foto: dict[str, list[dict]], minima: float) -> tuple[str | None, str]:
@@ -146,7 +190,7 @@ def _decidir_con(lecturas_por_foto: dict[str, list[dict]], minima: float) -> tup
     orden = sorted(((len(v), p) for p, v in fotos.items()), reverse=True)
     n, placa = orden[0]
     if n < FOTOS_MIN:
-        return None, f"la placa se leyó en {n} foto de {len(lecturas_por_foto)} (hacen falta {FOTOS_MIN})"
+        return None, f"la placa se leyó en {n} foto de {len(lecturas_por_foto)} (hacen falta {FOTOS_MIN}, o una foto de cerca)"
     if len(orden) > 1 and orden[1][0] >= n:
         return None, f"dos placas distintas en {n} fotos cada una (otro carro en las fotos)"
     return placa, f"leída en {n} de {len(lecturas_por_foto)} fotos"
