@@ -82,7 +82,7 @@ CAMPOS: dict[str, dict[str, Any]] = {
                           "ayuda": "Cuántas copias completas diarias se conservan (cada una lleva todas las fotos; los puntos de restauración guardan 6 meses sin repetirlas)."},
     "HORA_RESPALDO": {"tipo": "entero", "min": 0, "max": 23, "defecto": "3", "aplica": "", "ayuda": "Hora del respaldo diario (0–23)."},
     "ACTUALIZAR_SOLO": {"tipo": "bool", "defecto": "1", "aplica": "",
-                        "ayuda": "1 = el servidor sigue solo a la versión publicada de la app (la que pasó todas las pruebas), revisando cada 10 min; si una versión falla se revierte sola. 0 = solo a mano."},
+                        "ayuda": "1 = el servidor sigue solo a la versión publicada de la app (la que pasó todas las pruebas), revisando cada minuto; si una versión falla se revierte sola. 0 = solo a mano."},
     "ADMIN_SOLO_TAILSCALE": {"tipo": "bool", "defecto": "1", "aplica": "",
                              "ayuda": "1 = el panel solo acepta conexiones por Tailscale (y del propio teléfono), no de la red Wi-Fi."},
     "APP_SOLO_TAILSCALE": {"tipo": "bool", "defecto": "1", "aplica": "servidor",

@@ -98,6 +98,10 @@ class Api(AioHTTPTestCase):
         self.assertEqual(r.headers.get("Access-Control-Allow-Origin"), "https://zeuspyec.github.io")
         self.assertEqual(r.headers.get("Access-Control-Allow-Private-Network"), "true")
         self.assertIn("X-Clave", r.headers.get("Access-Control-Allow-Headers"))
+        # RC-45: abrir la app o mirar /salud no es usarla; pedir fotos o guardar, sí
+        self.assertGreater((await (await self.client.get("/salud")).json())["sinUso"], 3600)
+        await self.client.get("/fotos/PBA1234")
+        self.assertLess((await (await self.client.get("/salud")).json())["sinUso"], 5)
         r = await self.client.get("/salud", headers={"Origin": "https://otro-sitio.com"})
         self.assertNotIn("Access-Control-Allow-Origin", r.headers)
         self.assertEqual((await self.client.get("/consulta/AB12")).status, 400)

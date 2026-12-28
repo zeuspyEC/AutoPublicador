@@ -228,7 +228,7 @@ Medido con el catálogo real (24 vehículos, 302 fotos, 52 hojas) por la puerta 
 | PDF-12 | Fotos como base64 dentro del SVG (~3,3 s por hoja de fotos en celular) | Recortadas con `createImageBitmap` fuera del hilo principal y pintadas encima | Cat | — | M | Traza + comparación con la foto original | ✔ 0.30 |
 | PDF-13 | Compresión JPEG en el hilo principal | Trabajador en otro núcleo; lienzo entregado sin copiar | Cat | — | M | Traza | ✔ 0.30 |
 | PDF-14 | Armar el PDF tardaba más que la ventana de Chrome para compartir | PDF completo armado por adelantado; si tarda, «PDF listo: tocar para compartir» | Cat | PDF-06 | B | Medición (0,4 s) | ✔ 0.28 |
-| PDF-15 | El teléfono se actualizaba en pleno uso (fotos fallaban ~30 s) | Espera a que nadie use la app (máx. 12 h; luego de madrugada) | Cmd | — | B | pruebas_comando | ✔ 0.29 |
+| PDF-15 | El teléfono se actualizaba en pleno uso (fotos fallaban ~30 s) | Espera mientras alguien guarda o carga fotos, como mucho 10 min; tener la app abierta ya no la detiene (RC-45) | Cmd, Srv | — | B | pruebas_comando + servidor | ✔ 0.29 · 0.54.2 |
 | PDF-16 | Página abierta antes de publicar: «Failed to fetch … jspdf» | El trabajador sin conexión guarda todos los archivos y conserva la versión anterior; recarga si falta uno | App | — | B | Compilación + manual | ✔ 0.29 |
 | PDF-17 | Cifras medidas en PC (con CPU 4× lenta), no en el celular del dueño | Medir en su teléfono con el catálogo real | Cat | Acción del dueño | B | Manual | ○ |
 | PDF-18 | El túnel gratuito limita los pedidos simultáneos y no tiene garantía | Túnel con nombre (dominio propio) | Wkr, Cmd | Acción del dueño (dominio) | M | Producción | ◇ F |

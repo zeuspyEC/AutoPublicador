@@ -240,33 +240,28 @@ respaldos_py() { "$VENV/bin/python" "$CODIGO/servidor-local/respaldos.py" "$@"; 
 # Ensayo de restauración semanal: el último punto se restaura de verdad en un servidor aparte (carpeta temporal, otro
 # puerto, solo dentro del teléfono) y se comprueban vehículos y fotos; producción no se toca. Un respaldo no vale hasta
 # que se prueba que restaura. De madrugada (3 a 6 h) o en cuanto se atrase un día más; si falla, avisa.
-# Sigue SOLO a la versión publicada (revisa cada 10 min): la app del equipo se publica en GitHub Pages apenas pasan las
+# Sigue SOLO a la versión publicada (revisa cada minuto): la app del equipo se publica en GitHub Pages apenas pasan las
 # pruebas y el servidor del teléfono la alcanza en minutos, así no quedan desfasados. Si una versión falla al actualizar
 # (se revierte sola), no se reintenta esa misma. Se apaga con ACTUALIZAR_SOLO=0 en ajustes.conf (o desde el panel).
 actualizar_si_hay() {
   [ "${ACTUALIZAR_SOLO:-1}" = 1 ] || return 0
   ! actualizando || return 0
   local marca="$BASE/ultima-revision-version" publicada instalada
-  [ -f "$marca" ] && [ $(( $(date +%s) - $(stat -c %Y "$marca") )) -lt 600 ] && return 0
+  [ -f "$marca" ] && [ $(( $(date +%s) - $(stat -c %Y "$marca") )) -lt 50 ] && return 0
   touch "$marca"
   publicada="$(version_publicada)"; instalada="$(git -C "$CODIGO" rev-parse HEAD 2>/dev/null)"
   [ -n "$publicada" ] && [ -n "$instalada" ] || return 0
   case "$instalada" in "$publicada"*) return 0 ;; esac
   [ "$(cat "$BASE/version-fallida" 2>/dev/null)" = "$publicada" ] && return 0
   # Actualizar reinicia el servidor (~30 s sin fotos ni catálogo). El 2026-12-05 se reinició mientras el dueño armaba un
-  # PDF frente a un cliente: las fotos no cargaron. Si hay alguien con la app abierta se espera a que no haya nadie; si
-  # la espera pasa de 12 h, se actualiza de madrugada (1 a 5 h).
-  local conectados desde hora contrato_nuevo contrato_actual; conectados="$(salud | dato conectados)"
-  # Excepción: si la versión publicada pide un contrato MAYOR que el de este servidor, la app nueva ya está esperando a
-  # este servidor (guarda los cambios hasta que se ponga al día): esperar a que nadie la use la dejaría trabada.
-  git -C "$CODIGO" fetch -q origin 2>/dev/null
-  contrato_nuevo="$(git -C "$CODIGO" show "$publicada:src/contrato.json" 2>/dev/null | "$VENV/bin/python" -c 'import json,sys; print(json.load(sys.stdin)["version"])' 2>/dev/null)"
-  contrato_actual="$(salud | dato contrato)"
-  if [ -n "$contrato_nuevo" ] && [ -n "$contrato_actual" ] && [ "$contrato_nuevo" -gt "$contrato_actual" ] 2>/dev/null; then conectados=0; fi
-  if [ "${conectados:-0}" -gt 0 ] 2>/dev/null; then
-    [ "$(cut -d' ' -f1 "$BASE/version-en-espera" 2>/dev/null)" = "$publicada" ] || { echo "$publicada $(date +%s)" > "$BASE/version-en-espera"; anotar "Hay una versión publicada nueva ($publicada): se espera a que nadie esté usando la app ($conectados conectados)."; }
-    desde="$(cut -d' ' -f2 "$BASE/version-en-espera" 2>/dev/null)"; hora=$((10#$(date +%H)))
-    if [ $(( $(date +%s) - ${desde:-0} )) -lt 43200 ] || [ "$hora" -lt 1 ] || [ "$hora" -ge 5 ]; then return 0; fi
+  # PDF frente a un cliente. Por eso se esperaba a que nadie tuviera la app ABIERTA, y un arreglo publicado no llegaba al dueño
+  # justo porque la tenía abierta para ver si había llegado (RC-45, 2026-12-28). Ahora solo se espera mientras alguien está
+  # guardando, subiendo o cargando fotos: 30 s sin eso y se actualiza; y nunca más de 10 minutos.
+  local conectados sin_uso desde; conectados="$(salud | dato conectados)"; sin_uso="$(salud | dato sinUso)"
+  if [ "${conectados:-0}" -gt 0 ] 2>/dev/null && [ "${sin_uso:-99}" -lt 30 ] 2>/dev/null; then
+    [ "$(cut -d' ' -f1 "$BASE/version-en-espera" 2>/dev/null)" = "$publicada" ] || { echo "$publicada $(date +%s)" > "$BASE/version-en-espera"; anotar "Hay una versión publicada nueva ($publicada): se espera a que terminen lo que están haciendo ($conectados conectados)."; }
+    desde="$(cut -d' ' -f2 "$BASE/version-en-espera" 2>/dev/null)"
+    [ $(( $(date +%s) - ${desde:-0} )) -ge 600 ] || return 0
   fi
   rm -f "$BASE/version-en-espera"
   anotar "Hay una versión publicada nueva ($publicada): se actualiza sola."

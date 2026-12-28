@@ -60,7 +60,7 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.21.1"
+VERSION = "1.21.2"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
 CONTRATO = 15  # 15: fecha de venta («vendidoEl», «recienVendidos»), precio mínimo privado (/catalogo/minimos, «minimos» solo al administrador), detalles, visita, prueba de manejo y solo contado en cada vehículo, e historia de un vehículo (/catalogo/datos/historia) · 14: el servidor rehace solo el catálogo, las fichas y las fotos con precio («servidor» en /catalogo/pdfs y /catalogo/tarjetas, /catalogo/dibujante/…, horario y ventajas en PUT /catalogo/negocio) · 13: el general en PDF vence solo por lo que sale en él (X-Firma: los carros disponibles) · 12: «decirVendido» en cada vehículo (¿Órbita les puede decir a los clientes que se vendió?) · 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
@@ -1385,6 +1385,7 @@ CLAVE_APP = web.AppKey("almacen", Almacen)
 CLAVE_FUENTES = web.AppKey("fuentes", Fuentes)
 CLAVE_ACCESO = web.AppKey("clave", str)
 CLAVE_CLIENTES = web.AppKey("clientes", set)
+CLAVE_USO = web.AppKey("uso", dict)  # cuándo guardó, subió o pidió fotos alguien por última vez
 CLAVE_WS_VENDEDOR = web.AppKey("ws_vendedor", dict)  # conexión en vivo de un vendedor → su id (al revocarlo se cierra)
 CLAVE_ROL = web.RequestKey("rol", str)  # «admin» o «vendedor» (lo pone revisar_clave)
 CLAVE_USUARIO = web.RequestKey("usuario", object)  # el vendedor {id, nombre}; None si es el administrador
@@ -1432,6 +1433,8 @@ async def red(request: web.Request, handler):
     # túnel no puede usarla directamente
     if por_tunel(request) and os.environ.get("AP_PUERTA_SECRETO") and not de_la_puerta(request):
         return web.json_response({"ok": False, "error": "Entra por la dirección del negocio."}, status=403)
+    if request.method in ("PUT", "POST", "DELETE") or request.path.startswith("/fotos"):
+        request.app[CLAVE_USO]["ultimo"] = time.monotonic()  # tener la app abierta sin tocarla no cuenta como uso (RC-45)
     resp = await handler(request)
     if not resp.prepared:  # marca de este servidor: la puerta distingue un error propio de un túnel caído
         resp.headers["X-AP-Servidor"] = "1"
@@ -1754,6 +1757,7 @@ async def salud(request: web.Request):
     return json_r({"ok": True, "servicio": "AutoPublicador · servidor propio", "version": VERSION, "contrato": CONTRATO,
                    "capacidades": ["sri", "atm", "amt", "catalogo", "fotos", "tiempo-real"],
                    "fuentes": f.estado, "sriDirecto": time.time() >= f.sri_sin_acceso_hasta, "conectados": len(request.app[CLAVE_CLIENTES]),
+                   "sinUso": int(time.monotonic() - request.app[CLAVE_USO].get("ultimo", -86400)),  # segundos desde la última vez
                    "consultasConClave": request.app[CLAVE_PROTEGIDAS], "red": f"http://{ip_local()}:{PUERTO}",
                    # «ok» solo dice que el servidor atiende. Si las fotos avanzan o no, lo dice esto:
                    "procesamiento": procesamiento(request.app), "tareas": {n: t.estado for n, t in request.app[CLAVE_TAREAS].items()},
@@ -3404,6 +3408,7 @@ def crear_app(carpeta: Path = DATOS, sesion: ClientSession | None = None, encuad
     app[CLAVE_WS_VENDEDOR] = {}
     app[CLAVE_PROTEGIDAS] = CONSULTAS_CON_CLAVE
     app[CLAVE_CLIENTES] = set()
+    app[CLAVE_USO] = {}
     app[CLAVE_CADENA] = cadena_del_servidor(carpeta) if cadena == "del-servidor" else cadena
     app[CLAVE_APP].firma_procesado = proc.firma(*app[CLAVE_CADENA]) if app[CLAVE_CADENA] else None
     app[CLAVE_AVISO_PROCESADO] = asyncio.Event()

@@ -247,9 +247,9 @@ teléfono-servidor ──túnel de SALIDA (cloudflared)──┘  se registra co
 * **Nada.** Todo arranca solo al encender (Termux:Boot), los vigilantes lo levantan si se cae y el resucitador lo revisa
   cada 15 minutos. El PC puede estar apagado.
 * **Actualizaciones:** cuando se publica una versión nueva de la app (GitHub Pages, `version.txt`), el teléfono la toma
-  solo en unos 10 minutos, **pero espera a que nadie tenga la app abierta**: actualizar reinicia el servidor (~30 s sin
-  fotos ni catálogo). Si la espera pasa de 12 h, se actualiza de madrugada (1 a 5 h). Si la versión nueva falla, vuelve
-  sola a la anterior. Si la versión nueva de la app necesita algo nuevo del servidor (contrato mayor), no espera. A mano: `autopublicador actualizar`.
+  solo en uno o dos minutos, **aunque la app esté abierta** (v0.54.2). Actualizar reinicia el servidor (~30 s sin fotos ni
+  catálogo; la app guarda los cambios y los sube al volver), así que solo espera mientras alguien está guardando, subiendo
+  o cargando fotos, y nunca más de 10 minutos. Si la versión nueva falla, vuelve sola a la anterior. A mano: `autopublicador actualizar`.
 * **Encuadre de las fotos:** cada foto nueva se analiza sola en segundo plano (~0,5 s) para que el vehículo se vea centrado
   en el catálogo y el PDF; usa `python-numpy` y `python-onnxruntime` de Termux (los instala `autopublicador actualizar` o
   `autopublicador dependencias`). Es solo automático: no hay que tocar nada en la app.

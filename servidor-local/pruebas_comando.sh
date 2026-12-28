@@ -161,6 +161,14 @@ anotar() { echo "$*" >> "$SIM/anotado"; }; dato() { echo 0; }; rm -f "$BASE/ulti
 con_turno revertir_a_mano >/dev/null 2>&1; r="$?$(cat "$CODIGO/nota")"; actualizar_si_hay; sola="$(grep -c 'se actualiza sola' "$SIM/anotado")"
 echo siete > "$ORIGEN/nota"; git_prueba commit -qam siete; git_prueba rev-parse HEAD > "$SIM/publicada"; rm -f "$BASE/ultima-revision-version"; actualizar_si_hay
 exigir '[ "${r%$(printf "\r")}" = 0cinco ] && [ "$sola" = 0 ] && [ "$(grep -c "se actualiza sola" "$SIM/anotado")" = 1 ]' "volver atrás a mano se respeta: la misma versión no se reinstala sola, una más nueva sí"
+# RC-45: tener la app abierta no detiene la actualización; estar guardando o cargando fotos, sí, y como mucho 10 minutos.
+salud() { echo '{}'; }; uso=0; dato() { case "$1" in conectados) echo 2 ;; sinUso) echo "$uso" ;; esac; }
+rm -f "$BASE/actualizando" "$BASE/version-en-espera"
+intenta() { rm -f "$BASE/ultima-revision-version" "$SIM/anotado"; actualizar_si_hay; grep -c "se actualiza sola" "$SIM/anotado" 2>/dev/null; }
+echo ocho > "$ORIGEN/nota"; git_prueba commit -qam ocho; git_prueba rev-parse HEAD > "$SIM/publicada"
+ocupada="$(intenta)"; sigue="$(intenta)"; echo "$(cat "$SIM/publicada") $(( $(date +%s) - 601 ))" > "$BASE/version-en-espera"; cansada="$(intenta)"
+rm -f "$BASE/actualizando"; uso=45; abierta="$(intenta)"; uso=""; vieja="$(intenta)"
+exigir '[ "$ocupada" = 0 ] && [ "${sigue:-0}" = 0 ] && [ "$cansada" = 1 ] && [ "$abierta" = 1 ] && [ "$vieja" = 1 ]' "la app abierta no detiene la actualización; en pleno uso espera, y no más de 10 minutos (RC-45)"
 ( exit 0 ) & muerto=$!; wait "$muerto"; echo "$muerto" > "$BASE/actualizando"; con_turno true; r=$?
 echo $$ > "$BASE/actualizando"; con_turno true; vivo=$?
 touch -d '-40 minutes' "$BASE/actualizando"; con_turno true; viejo=$?
