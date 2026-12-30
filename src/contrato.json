@@ -29,7 +29,7 @@
   },
   "_noSeVe_que_es": "Datos de un vehículo que cambian sin que se note en el PDF, las fichas ni las fotos con precio: cuándo se guardó y los códigos que el SRI inventa en cada consulta. Con ellos la app decide qué rehacer y el servidor cuándo abrirla (NO_SE_VE en servidor.py).",
   "noSeVeEnElPdf": ["actualizado", "edicion", "decirVendido", "vendidoEl", "detalles", "visita", "pruebaManejo", "soloContado", "aire", "codigoRubro", "codigoConsultaComponente"],
-  "_atencion_que_es": "Lo que un cliente pregunta antes de venir (contrato 15; el aire acondicionado, 16): lo escribe el equipo en la ficha y lo lee Órbita; no sale en el PDF. Que un dato falte significa «no se sabe», nunca «no».",
+  "_atencion_que_es": "Lo que un cliente pregunta antes de venir (contrato 15; el aire acondicionado, 16): lo escribe el equipo en la ficha y lo lee Órbita; no sale en el PDF. Que un dato falte significa «no se sabe», nunca «no»; salvo pruebaManejo, que sin anotar vale «si» (dueño, 2026-12-29).",
   "atencion": {
     "visita": ["patio", "cita", "no"],
     "pruebaManejo": ["si", "no"],

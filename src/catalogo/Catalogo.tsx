@@ -774,21 +774,21 @@ function ParaContestar({ u, cambiar }: { u: Unidad; cambiar: (c: Partial<Unidad>
   useEffect(() => { setFilas((f) => (JSON.stringify(conTexto(f)) === guardados ? f : JSON.parse(guardados) as Detalle[])) }, [guardados])
   const poner = (l: Detalle[], inmediato = false) => { setFilas(l); if (JSON.stringify(conTexto(l)) !== guardados) cambiar({ detalles: conTexto(l) }, inmediato) }
   const anotados = [u.aire, u.visita, u.pruebaManejo, u.soloContado].filter(Boolean).length + u.detalles.length
-  const elegir = (campo: 'aire' | 'visita' | 'pruebaManejo' | 'soloContado', etiqueta: string, opciones: [string, string][]) => (
+  const elegir = (campo: 'aire' | 'visita' | 'pruebaManejo' | 'soloContado', etiqueta: string, opciones: [string, string][], siempre = '') => (
     <label className="campo"><span>{etiqueta}</span>
-      <select className="entrada" value={u[campo]} onChange={(e) => cambiar({ [campo]: e.target.value }, true)}>
-        <option value="">Sin anotar</option>{opciones.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+      <select className="entrada" value={u[campo] || siempre} onChange={(e) => cambiar({ [campo]: e.target.value }, true)}>
+        {!siempre && <option value="">Sin anotar</option>}{opciones.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
       </select>
     </label>
   )
   return (
     <details className="para-contestar">
       <summary>Para contestar a los clientes <small>{anotados ? `${anotados} ${anotados === 1 ? 'dato anotado' : 'datos anotados'}` : 'sin anotar'}</small></summary>
-      <p className="ayuda">Lo usa Órbita por WhatsApp. No sale en el PDF ni en el anuncio. Lo que dejes sin anotar, Órbita no lo sabe.</p>
+      <p className="ayuda">Lo usa Órbita por WhatsApp. No sale en el PDF ni en el anuncio. La prueba de manejo vale «Sí» mientras no la cambies. Lo demás que dejes sin anotar, Órbita dice que lo confirma.</p>
       <div className="campos-unidad">
         {elegir('aire', '¿Tiene aire acondicionado?', [['funciona', 'Sí, funcionando a toda prueba'], ['mantenimiento', 'Sí, falta mantenimiento y recargar el gas'], ['no', 'No tiene']])}
         {elegir('visita', '¿Se puede ver?', [['patio', 'Sí, en el patio'], ['cita', 'Solo con cita'], ['no', 'Todavía no']])}
-        {elegir('pruebaManejo', '¿Prueba de manejo?', [['si', 'Sí'], ['no', 'No']])}
+        {elegir('pruebaManejo', '¿Prueba de manejo?', [['si', 'Sí'], ['no', 'No']], 'si')}
         {elegir('soloContado', '¿Solo de contado?', [['si', 'Sí: sin tarjeta ni otro vehículo'], ['no', 'No']])}
       </div>
       <strong>Detalles de su estado</strong>

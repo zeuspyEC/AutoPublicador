@@ -14,7 +14,7 @@ const PLACA = 'TST0101'
   const { base, clave } = app.servidor
   const { b, p, errores } = await navegador(raiz + 'catalogo/')
   p.on('dialog', (d) => d.accept())
-  const { exigir, fallar, terminar } = comprobar('roles', 25)
+  const { exigir, fallar, terminar } = comprobar('roles', 26)
   const esperar = (pg, f, arg, ms = 20000) => pg.waitForFunction(f, { timeout: ms, polling: 200 }, arg).then(() => true, () => false)
   const api = async (ruta, init = {}) => (await fetch(base + ruta, { ...init, headers: { 'X-Clave': clave, 'Content-Type': 'application/json', ...(init.headers ?? {}) } })).json()
   const abrirFicha = (pg) => pg.evaluate((pl) => [...document.querySelectorAll('.item-resumen')].find((x) => x.textContent.includes(pl)).click(), PLACA)
@@ -95,12 +95,13 @@ const PLACA = 'TST0101'
     await q.click(`${PARA} summary`)
     await (await campo(q, PARA, '¿Tiene aire acondicionado?')).select('mantenimiento')
     await (await campo(q, PARA, '¿Se puede ver?')).select('cita')
-    await (await campo(q, PARA, '¿Prueba de manejo?')).select('si')
+    exigir(await (await campo(q, PARA, '¿Prueba de manejo?')).evaluate((x) => x.value) === 'si', 'la prueba de manejo sale en «Sí» sin que nadie la anote')
+    await (await campo(q, PARA, '¿Prueba de manejo?')).select('no')
     const agregar = () => q.evaluate((s) => [...document.querySelectorAll(`${s} button`)].find((x) => /Agregar detalle/.test(x.textContent)).click(), PARA)
     await agregar()
     await q.select(`${PARA} .lista-detalles select`, 'golpe')
     await q.type(`${PARA} .lista-detalles input`, 'Parachoques trasero')
-    exigir(await enServidor((u) => u?.aire === 'mantenimiento' && u.visita === 'cita' && u.pruebaManejo === 'si' && !('soloContado' in u) && JSON.stringify(u.detalles) === '[{"tipo":"golpe","texto":"Parachoques trasero"}]'),
+    exigir(await enServidor((u) => u?.aire === 'mantenimiento' && u.visita === 'cita' && u.pruebaManejo === 'no' && !('soloContado' in u) && JSON.stringify(u.detalles) === '[{"tipo":"golpe","texto":"Parachoques trasero"}]'),
       'el vendedor anota el aire, si se puede ver, la prueba de manejo y un detalle; lo que no anotó no aparece')
     await agregar()
     await new Promise((r) => setTimeout(r, 1500))
