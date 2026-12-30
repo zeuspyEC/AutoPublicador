@@ -4,6 +4,8 @@
 # puerta se simulan). Sirve en la PC (Git Bash) y en Linux. No prueba Termux: lo de Android se comprueba en el teléfono.
 #   bash servidor-local/pruebas_comando.sh
 set -u
+# Dentro del gancho pre-push, git pasa la ruta del repositorio (GIT_DIR…) y los commits de mentira de abajo se hacían en el de verdad (RC-47)
+unset $(git rev-parse --local-env-vars 2>/dev/null)
 AQUI="$(cd "$(dirname "$0")" && pwd)"
 cd "$AQUI" || exit 1  # el Python de abajo importa servidor.py de esta carpeta (funciona desde cualquier lugar)
 SCRIPT="$AQUI/android/autopublicador"
