@@ -25,7 +25,7 @@ export const NOMBRE_DETALLE: Record<TipoDetalle, string> = {
   pintura: 'Pintura', golpe: 'Golpe', llantas: 'Llantas', motor: 'Motor', mantenimiento: 'Mantenimiento', interior: 'Interior', otro: 'Otro',
 }
 /** Lo que un cliente pregunta antes de venir (contrato 15). Lo lee Órbita; no sale en el PDF ni rehace nada. Vacío = no se sabe. */
-export const CAMPOS_ATENCION = ['detalles', 'visita', 'pruebaManejo', 'soloContado'] as const
+export const CAMPOS_ATENCION = ['detalles', 'visita', 'pruebaManejo', 'soloContado', 'aire'] as const
 
 export interface Unidad {
   placa: string
@@ -49,6 +49,7 @@ export interface Unidad {
   visita: '' | 'patio' | 'cita' | 'no' // ¿se puede ver?
   pruebaManejo: '' | 'si' | 'no'
   soloContado: '' | 'si' | 'no'
+  aire: '' | 'funciona' | 'mantenimiento' | 'no' // aire acondicionado: enfría, hay que recargarlo, o no tiene (contrato 16)
   vendidoEl?: string // cuándo pasó a vendido: la pone el servidor (UTC); un teléfono no la cambia
   actualizado?: string
   edicion?: number // versión del registro en el servidor del negocio (la pone el servidor; sube con cada cambio)
@@ -103,7 +104,7 @@ export function formatoCilindraje(s: string, moto = false): string {
 
 export const UNIDAD_VACIA: Omit<Unidad, 'placa' | 'precio' | 'agregado'> = {
   version: '', kilometraje: '', color: '', transmision: '', combustible: '', destacados: '', deudas: 'aparte', negociable: true, estado: 'disponible',
-  decirVendido: false, detalles: [], visita: '', pruebaManejo: '', soloContado: '',
+  decirVendido: false, detalles: [], visita: '', pruebaManejo: '', soloContado: '', aire: '',
 }
 
 /** Cómo se llama cada dato en los avisos de conflicto y en la historia del vehículo. */
@@ -111,7 +112,7 @@ export const NOMBRES_CAMPO: Record<string, string> = {
   precio: 'Precio', precioAnterior: 'Precio anterior', kilometraje: 'Kilometraje', color: 'Color', transmision: 'Transmisión', combustible: 'Combustible',
   version: 'Versión', destacados: 'Puntos a favor', deudas: 'Valores pendientes', negociable: 'Negociable', estado: 'Estado', decirVendido: 'Se puede decir que se vendió', manual: 'Correcciones de la ficha',
   consulta: 'Datos oficiales', amt: 'Revisión técnica (AMT)', agregado: 'Fecha de alta', error: 'Consulta fallida',
-  detalles: 'Detalles', visita: 'Se puede ver', pruebaManejo: 'Prueba de manejo', soloContado: 'Solo de contado', precioMinimo: 'Precio mínimo',
+  detalles: 'Detalles', visita: 'Se puede ver', pruebaManejo: 'Prueba de manejo', soloContado: 'Solo de contado', aire: 'Aire acondicionado', precioMinimo: 'Precio mínimo',
 }
 
 /** «Se les puede decir a los clientes que se vendió» solo vale en un vendido: si deja de estarlo vuelve a no, y un vehículo

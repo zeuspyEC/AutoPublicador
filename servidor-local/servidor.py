@@ -60,10 +60,10 @@ import tareas  # vigila las tareas de fondo: ninguna muere callada (v0.38)
 import datos  # bitácora de auditoría, indicadores y exportación (lo comparte el panel)
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-VERSION = "1.21.2"
+VERSION = "1.22.0"
 # Versión del contrato con la app (src/contrato.json → «version»): la app la lee en /salud y, si este servidor quedó atrás,
 # avisa que hay que actualizarlo en vez de fallar. La prueba src/contrato.test.ts exige que coincidan.
-CONTRATO = 15  # 15: fecha de venta («vendidoEl», «recienVendidos»), precio mínimo privado (/catalogo/minimos, «minimos» solo al administrador), detalles, visita, prueba de manejo y solo contado en cada vehículo, e historia de un vehículo (/catalogo/datos/historia) · 14: el servidor rehace solo el catálogo, las fichas y las fotos con precio («servidor» en /catalogo/pdfs y /catalogo/tarjetas, /catalogo/dibujante/…, horario y ventajas en PUT /catalogo/negocio) · 13: el general en PDF vence solo por lo que sale en él (X-Firma: los carros disponibles) · 12: «decirVendido» en cada vehículo (¿Órbita les puede decir a los clientes que se vendió?) · 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
+CONTRATO = 16  # 16: «aire» en cada vehículo (funciona, mantenimiento o no) · 15: fecha de venta («vendidoEl», «recienVendidos»), precio mínimo privado (/catalogo/minimos, «minimos» solo al administrador), detalles, visita, prueba de manejo y solo contado en cada vehículo, e historia de un vehículo (/catalogo/datos/historia) · 14: el servidor rehace solo el catálogo, las fichas y las fotos con precio («servidor» en /catalogo/pdfs y /catalogo/tarjetas, /catalogo/dibujante/…, horario y ventajas en PUT /catalogo/negocio) · 13: el general en PDF vence solo por lo que sale en él (X-Firma: los carros disponibles) · 12: «decirVendido» en cada vehículo (¿Órbita les puede decir a los clientes que se vendió?) · 11: el PDF general llega entero (antes, más de 6 MB → 413) y GET /catalogo/pdfs?anterior=1 · 10: catálogo y fichas en PDF para Órbita (PUT /catalogo/pdf, PUT /fotos/{placa}/ficha, GET /catalogo/pdfs, cabecera X-Firma) · 9: datos del negocio en el servidor (PUT /catalogo/negocio, «negocio» en /catalogo y /catalogo/cambios) · 8: fotos con precio en el servidor (PUT /fotos/{placa}/tarjeta, /catalogo/tarjetas, «tarjetas» en /catalogo) · 7: roles (administrador y vendedores con clave propia: /catalogo/yo, /catalogo/vendedores) e ingresos privados (/catalogo/ingresos) · 6: fotos para Marketplace (campo «procesada», ZIP, /catalogo/automatizacion) y recepción desde carpeta · 5: encuadre automático de las fotos (campo «encuadre») · 4: bitácora, indicadores y exportación (/catalogo/uso, /catalogo/datos/…) · 3: historial de placas del equipo (/catalogo/placas) · 2: papelera, quitar con versión (X-Fotos-Base), fotos solo de vehículos que existen, generación
 RAIZ = Path(__file__).resolve().parent
 DATOS = Path(os.environ.get("AP_DATOS", RAIZ / "datos"))
 PUERTO = int(os.environ.get("AP_PUERTO", "8790"))
@@ -368,7 +368,7 @@ def leer_detalle_amt(det: dict) -> dict | None:
 
 # Campos cuyo historial se guarda (precio, precio anterior, datos que completa el vendedor y correcciones)
 CAMPOS_HISTORIAL = ("precio", "precioAnterior", "deudaAnterior", "version", "kilometraje", "color", "transmision", "combustible", "destacados", "deudas",
-                    "negociable", "estado", "decirVendido", "manual", "detalles", "visita", "pruebaManejo", "soloContado")
+                    "negociable", "estado", "decirVendido", "manual", "detalles", "visita", "pruebaManejo", "soloContado", "aire")
 # Campos que la app llena con valores por defecto: si difieren no se tratan como conflicto (el servidor conserva el suyo)
 CAMPOS_POR_DEFECTO = ("deudas", "negociable", "estado", "decirVendido")
 UMBRAL_PARECIDA = 4  # bits de diferencia (de 64) entre huellas visuales: la misma foto con otro tamaño o compresión da 0–3
@@ -390,7 +390,8 @@ IGNORAR_AL_COMPARAR = ("actualizado", "edicion", "vendidoEl")
 
 # Lo que un cliente pregunta antes de venir (contrato 15). Lo lee Órbita; no sale en el PDF, las fichas ni las fotos. Sin anotar no
 # se guarda: que falte significa «no se sabe», nunca «no». Los mismos valores están en src/contrato.json (atencion)
-ATENCION = {"visita": ("patio", "cita", "no"), "pruebaManejo": ("si", "no"), "soloContado": ("si", "no")}
+ATENCION = {"visita": ("patio", "cita", "no"), "pruebaManejo": ("si", "no"), "soloContado": ("si", "no"),
+            "aire": ("funciona", "mantenimiento", "no")}
 TIPOS_DETALLE = ("pintura", "golpe", "llantas", "motor", "mantenimiento", "interior", "otro")
 MAX_DETALLES = 20
 CAMPOS_ATENCION = ("detalles", *ATENCION)
@@ -426,7 +427,7 @@ def con_decir_vendido(u: dict) -> dict:
 
 # Lo que cambia sin que se note en el PDF, las fichas ni las fotos con precio: los momentos en que se guardó y los códigos que el SRI
 # inventa en cada consulta. La misma lista está en src/contrato.json (noSeVeEnElPdf) y la usa la app para no rehacer en vano.
-NO_SE_VE = ("actualizado", "edicion", "decirVendido", "vendidoEl", "detalles", "visita", "pruebaManejo", "soloContado", "codigoRubro", "codigoConsultaComponente")
+NO_SE_VE = ("actualizado", "edicion", "decirVendido", "vendidoEl", "detalles", "visita", "pruebaManejo", "soloContado", "aire", "codigoRubro", "codigoConsultaComponente")
 
 
 def lo_que_se_ve(v: Any) -> Any:

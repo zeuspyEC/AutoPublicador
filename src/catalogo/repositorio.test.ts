@@ -43,7 +43,7 @@ describe('sin conexión: combinar lo de dos teléfonos (nunca gana solo el últi
   })
 
   it('lo que se contesta a los clientes: vacío y ausente son «sin anotar»; se combina como lo demás (contrato 15)', () => {
-    const sin = (x: Unidad) => { const { detalles: _, visita: __, pruebaManejo: ___, soloContado: ____, ...resto } = x; return resto as Unidad }
+    const sin = (x: Unidad) => { const { detalles: _, visita: __, pruebaManejo: ___, soloContado: ____, aire: _____, ...resto } = x; return resto as Unidad }
     expect(camposDistintos(u(), sin(u()))).toEqual([]) // el servidor no guarda los vacíos
     expect(camposDistintos(u({ visita: 'cita', detalles: [{ tipo: 'golpe', texto: 'Puerta' }] }), sin(u())).sort()).toEqual(['detalles', 'visita'])
     const { unida, choques } = combinar(u({ edicion: 1, color: 'Rojo' }), sin(u({ edicion: 1 })), sin(u({ edicion: 2 })) && { ...sin(u({ edicion: 2 })), visita: 'patio' })
@@ -55,10 +55,11 @@ describe('sin conexión: combinar lo de dos teléfonos (nunca gana solo el últi
   })
 
   it('un servidor anterior que contesta «guardado» y descarta un dato nuevo se nota', () => {
-    const { detalles: _, visita: __, pruebaManejo: ___, soloContado: ____, ...anterior } = u({ precio: 4000 })
+    const { detalles: _, visita: __, pruebaManejo: ___, soloContado: ____, aire: _____, ...anterior } = u({ precio: 4000 })
     expect(seDescarto(u({ precio: 4000 }), anterior)).toBe(false) // nada anotado: nada que perder
     expect(seDescarto(u({ precio: 4000, soloContado: 'si' }), anterior)).toBe(true)
     expect(seDescarto(u({ precio: 4000, soloContado: 'si' }), { ...anterior, soloContado: 'si' })).toBe(false)
+    expect(seDescarto(u({ precio: 4000, aire: 'mantenimiento' }), anterior)).toBe(true)
   })
 
   it('los dos llegaron al mismo valor: no es conflicto', () => {

@@ -93,18 +93,19 @@ const PLACA = 'TST0101'
     }
     const PARA = '.item-inventario.abierta .para-contestar'
     await q.click(`${PARA} summary`)
+    await (await campo(q, PARA, '¿Tiene aire acondicionado?')).select('mantenimiento')
     await (await campo(q, PARA, '¿Se puede ver?')).select('cita')
     await (await campo(q, PARA, '¿Prueba de manejo?')).select('si')
     const agregar = () => q.evaluate((s) => [...document.querySelectorAll(`${s} button`)].find((x) => /Agregar detalle/.test(x.textContent)).click(), PARA)
     await agregar()
     await q.select(`${PARA} .lista-detalles select`, 'golpe')
     await q.type(`${PARA} .lista-detalles input`, 'Parachoques trasero')
-    exigir(await enServidor((u) => u?.visita === 'cita' && u.pruebaManejo === 'si' && !('soloContado' in u) && JSON.stringify(u.detalles) === '[{"tipo":"golpe","texto":"Parachoques trasero"}]'),
-      'el vendedor anota si se puede ver, la prueba de manejo y un detalle; lo que no anotó no aparece')
+    exigir(await enServidor((u) => u?.aire === 'mantenimiento' && u.visita === 'cita' && u.pruebaManejo === 'si' && !('soloContado' in u) && JSON.stringify(u.detalles) === '[{"tipo":"golpe","texto":"Parachoques trasero"}]'),
+      'el vendedor anota el aire, si se puede ver, la prueba de manejo y un detalle; lo que no anotó no aparece')
     await agregar()
     await new Promise((r) => setTimeout(r, 1500))
     exigir((await q.$$(`${PARA} .lista-detalles li`)).length === 2 && await enServidor((u) => u?.detalles?.length === 1), 'una fila sin texto se queda en la ficha y no se manda')
-    exigir(await esperar(p, (s) => document.querySelector(`${s} .lista-detalles input`)?.value === 'Parachoques trasero' && /3 datos anotados/.test(document.querySelector(`${s} summary`).textContent), PARA), 'el administrador lo ve en su teléfono, en vivo')
+    exigir(await esperar(p, (s) => document.querySelector(`${s} .lista-detalles input`)?.value === 'Parachoques trasero' && /4 datos anotados/.test(document.querySelector(`${s} summary`).textContent), PARA), 'el administrador lo ve en su teléfono, en vivo')
 
     const precio = await q.$('.item-inventario.abierta input[aria-label="Precio"]')
     await precio.click({ clickCount: 3 }); await precio.type('9500')

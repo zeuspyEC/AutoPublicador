@@ -773,8 +773,8 @@ function ParaContestar({ u, cambiar }: { u: Unidad; cambiar: (c: Partial<Unidad>
   const guardados = JSON.stringify(u.detalles)
   useEffect(() => { setFilas((f) => (JSON.stringify(conTexto(f)) === guardados ? f : JSON.parse(guardados) as Detalle[])) }, [guardados])
   const poner = (l: Detalle[], inmediato = false) => { setFilas(l); if (JSON.stringify(conTexto(l)) !== guardados) cambiar({ detalles: conTexto(l) }, inmediato) }
-  const anotados = [u.visita, u.pruebaManejo, u.soloContado].filter(Boolean).length + u.detalles.length
-  const elegir = (campo: 'visita' | 'pruebaManejo' | 'soloContado', etiqueta: string, opciones: [string, string][]) => (
+  const anotados = [u.aire, u.visita, u.pruebaManejo, u.soloContado].filter(Boolean).length + u.detalles.length
+  const elegir = (campo: 'aire' | 'visita' | 'pruebaManejo' | 'soloContado', etiqueta: string, opciones: [string, string][]) => (
     <label className="campo"><span>{etiqueta}</span>
       <select className="entrada" value={u[campo]} onChange={(e) => cambiar({ [campo]: e.target.value }, true)}>
         <option value="">Sin anotar</option>{opciones.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
@@ -786,6 +786,7 @@ function ParaContestar({ u, cambiar }: { u: Unidad; cambiar: (c: Partial<Unidad>
       <summary>Para contestar a los clientes <small>{anotados ? `${anotados} ${anotados === 1 ? 'dato anotado' : 'datos anotados'}` : 'sin anotar'}</small></summary>
       <p className="ayuda">Lo usa Órbita por WhatsApp. No sale en el PDF ni en el anuncio. Lo que dejes sin anotar, Órbita no lo sabe.</p>
       <div className="campos-unidad">
+        {elegir('aire', '¿Tiene aire acondicionado?', [['funciona', 'Sí, funcionando a toda prueba'], ['mantenimiento', 'Sí, falta mantenimiento y recargar el gas'], ['no', 'No tiene']])}
         {elegir('visita', '¿Se puede ver?', [['patio', 'Sí, en el patio'], ['cita', 'Solo con cita'], ['no', 'Todavía no']])}
         {elegir('pruebaManejo', '¿Prueba de manejo?', [['si', 'Sí'], ['no', 'No']])}
         {elegir('soloContado', '¿Solo de contado?', [['si', 'Sí: sin tarjeta ni otro vehículo'], ['no', 'No']])}

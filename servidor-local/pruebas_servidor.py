@@ -3518,7 +3518,7 @@ class ParaElPatio(AioHTTPTestCase):
     async def test_nada_de_esto_vence_el_catalogo_en_pdf(self):
         await self.poner()
         antes = s.lo_que_se_ve(self.alm.unidad("PRB0123"))
-        await self.poner(visita="cita", pruebaManejo="si", soloContado="no", detalles=[{"tipo": "pintura", "texto": "Rayón en la puerta"}])
+        await self.poner(visita="cita", pruebaManejo="si", soloContado="no", aire="mantenimiento", detalles=[{"tipo": "pintura", "texto": "Rayón en la puerta"}])
         self.assertEqual(s.lo_que_se_ve(self.alm.unidad("PRB0123")), antes)
         await self.poner(estado="vendido")
         self.assertEqual({k: v for k, v in s.lo_que_se_ve(self.alm.unidad("PRB0123")).items() if k != "estado"}, {k: v for k, v in antes.items() if k != "estado"})
@@ -3564,21 +3564,21 @@ class ParaElPatio(AioHTTPTestCase):
 
     # ── Detalles, visita, prueba de manejo y solo contado ──
     async def test_atencion_se_guarda_se_borra_y_una_app_anterior_no_la_pierde(self):
-        datos_ = {"visita": "cita", "pruebaManejo": "no", "soloContado": "si", "detalles": [{"tipo": "golpe", "texto": "Parachoques trasero"}]}
+        datos_ = {"visita": "cita", "pruebaManejo": "no", "soloContado": "si", "aire": "mantenimiento", "detalles": [{"tipo": "golpe", "texto": "Parachoques trasero"}]}
         await self.poner(**datos_)
         _, u = await self.poner(precio=4800)  # app 0.53.1: no los manda
         self.assertEqual({k: u.get(k) for k in datos_}, datos_)
         edicion = u["edicion"]
         _, u = await self.poner(precio=4800, **{**datos_, "visita": "", "detalles": []})
         self.assertEqual(("visita" in u, "detalles" in u, u["pruebaManejo"], u["edicion"]), (False, False, "no", edicion + 1))
-        _, u = await self.poner(precio=4800, visita="", detalles=[], pruebaManejo="no", soloContado="si")
+        _, u = await self.poner(precio=4800, visita="", detalles=[], pruebaManejo="no", soloContado="si", aire="mantenimiento")
         filas = self.alm.db.execute("SELECT antes, despues FROM eventos WHERE campo='detalles'").fetchall()
         self.assertEqual(filas, [("golpe: Parachoques trasero", None)])  # legible en la historia, no en JSON
         self.assertEqual(u["edicion"], edicion + 1)  # vacío y sin anotar es lo mismo: no es otro cambio
 
     async def test_atencion_rechaza_lo_que_no_es(self):
         bien = {"tipo": "motor", "texto": "Cambio de banda"}
-        for malo in ({"visita": "mañana"}, {"pruebaManejo": True}, {"soloContado": "tal vez"}, {"detalles": "rayón"}, {"detalles": [{"tipo": "motor"}]},
+        for malo in ({"visita": "mañana"}, {"pruebaManejo": True}, {"soloContado": "tal vez"}, {"aire": "si"}, {"aire": True}, {"detalles": "rayón"}, {"detalles": [{"tipo": "motor"}]},
                      {"detalles": [{**bien, "tipo": "x"}]}, {"detalles": [{**bien, "texto": "  "}]}, {"detalles": [{**bien, "texto": "x" * 201}]},
                      {"detalles": [{**bien, "otro": 1}]}, {"detalles": [bien] * 21}):
             self.assertEqual((await self.poner(**malo))[0], 400, malo)

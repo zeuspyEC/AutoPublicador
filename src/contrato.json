@@ -1,7 +1,7 @@
 {
   "_que_es": "Contrato ÚNICO entre la app (src), el servidor del teléfono (servidor-local/servidor.py), la puerta de Cloudflare (servidor/src) y las pruebas (pruebas/e2e). La app y las pruebas lo leen de aquí; servidor.py y la puerta tienen sus propias copias y la prueba src/contrato.test.ts falla si alguna se desfasa. Si cambias algo, cámbialo AQUÍ primero.",
   "_version_que_es": "Sube en 1 cada vez que la app necesite algo NUEVO del servidor del teléfono (ruta, cabecera, comportamiento). El servidor la informa en /salud; si es menor que la de la app, la app avisa que hay que actualizar el servidor en vez de fallar.",
-  "version": 15,
+  "version": 16,
   "baseDeDatosTelefono": {
     "nombre": "ap-catalogo",
     "version": 3,
@@ -28,12 +28,13 @@
     "precioMaximo": 10000000
   },
   "_noSeVe_que_es": "Datos de un vehículo que cambian sin que se note en el PDF, las fichas ni las fotos con precio: cuándo se guardó y los códigos que el SRI inventa en cada consulta. Con ellos la app decide qué rehacer y el servidor cuándo abrirla (NO_SE_VE en servidor.py).",
-  "noSeVeEnElPdf": ["actualizado", "edicion", "decirVendido", "vendidoEl", "detalles", "visita", "pruebaManejo", "soloContado", "codigoRubro", "codigoConsultaComponente"],
-  "_atencion_que_es": "Lo que un cliente pregunta antes de venir (contrato 15): lo escribe el equipo en la ficha y lo lee Órbita; no sale en el PDF. Que un dato falte significa «no se sabe», nunca «no».",
+  "noSeVeEnElPdf": ["actualizado", "edicion", "decirVendido", "vendidoEl", "detalles", "visita", "pruebaManejo", "soloContado", "aire", "codigoRubro", "codigoConsultaComponente"],
+  "_atencion_que_es": "Lo que un cliente pregunta antes de venir (contrato 15; el aire acondicionado, 16): lo escribe el equipo en la ficha y lo lee Órbita; no sale en el PDF. Que un dato falte significa «no se sabe», nunca «no».",
   "atencion": {
     "visita": ["patio", "cita", "no"],
     "pruebaManejo": ["si", "no"],
     "soloContado": ["si", "no"],
+    "aire": ["funciona", "mantenimiento", "no"],
     "tiposDetalle": ["pintura", "golpe", "llantas", "motor", "mantenimiento", "interior", "otro"],
     "maximoDetalles": 20
   },
